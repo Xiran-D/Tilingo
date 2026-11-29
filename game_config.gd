@@ -40,6 +40,20 @@ var board_size: int = 1      # 尺寸档（由菜单写入）：SMALL(9×9) / ST
 ##     · `board_random_shape` = 新的"随机形状、格数照档"，只有菜单会置真。
 var board_random_shape: bool = false
 var board_type: int = BOARD_PENROSE   # 棋盘类型（菜单写入）：BOARD_PENROSE 等，为未来扩展预留
+## 练习模式玩家执哪色（菜单「执色」下拉写入）：0 = 执黑（先手）/ 1 = 执白。
+## ★★ 2026-11-24：这是第三根轴 —— 盘 / 格数档 / **执色**。人机的座位对调只由它决定
+##   （对局侧 `game.gd::_apply_seat_colors()` 是唯一写点，颜色错了整个 AI 评估**反向**且不报错）。
+## ★ 只有**人机**读它：本地双人同屏轮流（黑先）、联机的颜色由选盘环节的座位派生。
+## ★ 编号与 `Stone.BLACK/WHITE` **不对应**（0/1 vs 1/2）—— 别拿它直接当 `current_player` 用，
+##   一律经 `practice_side_color()` 转。
+var practice_side: int = 0
+
+## `practice_side` → `Stone.*` 的唯一换算点（0/1 ⇒ BLACK/WHITE）。
+## ★ 为什么不直接存 `Stone` 值：`GameConfig` 不 import 对局侧的枚举（它比 `Stone` 更底层），
+##   而"两套编号各写一份映射"正是本项目反复踩的静默错源 ⇒ 收成这一个函数。
+func practice_side_color() -> int:
+	return 2 if practice_side == 1 else 1      # 1 = Stone.BLACK / 2 = Stone.WHITE
+
 var ai_time_ms: int = 200    # AI 思考时长（毫秒，由菜单写入；默认＝普通档）
 
 # AI 难度档位（菜单写入，game.tscn 应用到 AIEngine）
@@ -84,6 +98,29 @@ const BOARD_HAT: int = 5         # 爱因斯坦棋盘（帽子家族 / 非周期
                                  # ★ 2026-09-19 起它不再是「一种盘」，而是**一族三档**（见下面的 HAT_*）：
                                  #   盘的中心概念是「爱因斯坦瓦片 = 同一个 Tile(a,b) 连续族」，
                                  #   a/b 取不同值就得到帽子/海龟/幽灵，角谱与替换系统完全相同。
+const BOARD_HEPTA: int = 7       # 七曜棋盘（heptagrid 七格网对偶 → 七重旋转对称的菱形密铺）。
+                                 # 三种菱形，全是四边形 ⇒ **每点恒 4 气**（这是七重唯一的一条，
+                                 # 见 game.gd::_heptagrid_tiles 头注）。相位取 γ=0.35：
+                                 # 菱形分布最均匀，但**没有**盘心七角星（那个只在 γ≡0.5 出现，
+                                 # 对照表在 `_HEPTA_GAMMA` 的注释里，2026-11-24 用户裁决）。
+                                 # 编号取 7 不是为了续号：6 是墓碑（见下），5 已被爱因斯坦占。
+                                 # ⚠️ 周期性七重密铺**数学上不存在**（晶体学限制定理），
+                                 #    本盘必然是准周期盘 —— 与彭罗斯/雪花同一类。
+const BOARD_NONA: int = 8        # 向日葵棋盘（nanogrid 九格网对偶 → 九重旋转对称的菱形密铺）。
+                                 # ★ 显示名 2026-11-26 由「九曜」改为**向日葵**（用户口令）。
+                                 #   符号沿革：`BOARD_NONA` / `game.gd::_nona_*` / `art/thumb/nona.png`
+                                 #   都还带着旧名 nona（= 九格网网格数 9 的希腊词根），**别当残留删掉** ——
+                                 #   它们指的是"九格网"这个几何来源，与显示名无关。旧名「九曜」不许回收。
+                                 # 与七曜同一个生成内核（`_ngrid_tiles`，dim=9），区别有两处：
+                                 #   ① **四种菱形**：族号差 1/2/3/4 → 锐角 20° / 40° / 60° / 80°
+                                 #      （七曜只有三种）⇒ 盘面「大小不一的菱形」感最强烈；
+                                 #   ② 相位取 γ=0.5（等相位）⇒ **盘心正九角星**：9 块 40° 菱形锐角共点，
+                                 #      9 × 40° = 360°（精确）。七曜为了菱形分布均匀主动放弃了盘心七角星，
+                                 #      本盘相反：**盘心星就是它存在的理由**（2026-11-25 用户裁决）。
+                                 # ⚠️ 代价：最尖一档 20° 的内切圆直径只有 0.342 倍边长（七曜 25.71° 是 0.434），
+                                 #    棋子按 `_min_tile_r` 全局缩尺 ⇒ 本盘棋子比七曜再小一档。已知观感代价。
+                                 # ⚠️ dim 必须取**奇数**：偶数 d 的网格里族 i 与族 i+d/2 法向相反（平行），
+                                 #    对偶顶点会碰撞 —— 实测 d=8/10/12 有 400~900 条边被 ≥3 块共享。
 # ⚰️ 2026-11-06 墓碑（名字不许回收）：`BOARD_RANDOM = 6` 已删除。
 #   它是上一版"棋盘栏第六块「随机」= 从五张盘里抽一张盘型"的编号，用户当天改为
 #   「棋盘 × 该棋盘的随机模式」两根轴（见 `board_random_shape`）⇒ 别名不复存在。
@@ -114,17 +151,10 @@ var is_host: bool = true      # true = 房主（建大厅，执黑）；false = 
 var connection_error: String = ""   # 联机启动失败时的错误信息，由 game.tscn 写入、menu.tscn 显示后清空
 var invite_code: String = ""   # Steam 大厅房间号，由 `_on_steam_lobby_ready()` 回填，显示在 HUD 供分享
 
-# ---- 联机座位（2026-10-21 用户口令「要能选择座位（黑白棋）」）----
-# ★ 语义 = **房主视角**「我执哪一色」。加入方的颜色**不**由这里决定，而是房主在
-#   `game.gd::_send_init()` 里把自己的相反色下发过去（`net_color` 字段）。
-#   ⇒ 座位只有一个真源：谁能定规则，谁的颜色就在这儿；加入方读到的座位永远来自房主。
-# ★ 原先硬编码「房主恒黑、加入恒白」（`_net_color = BLACK if _is_host else WHITE`），
-#   邀请好友时想换边只能自己再开一个房 —— 这就是要加这一个字段的原因。
-# ⚠️ 与 `GameConfig.RANDOM`（盘大小"随机"档）**不是同一个概念**，只是名字像；别互相替换。
-const SEAT_BLACK := 0
-const SEAT_WHITE := 1
-const SEAT_RANDOM := 2
-var seat_choice: int = SEAT_BLACK     # 房主座位：黑 / 白 / 随机（开局那一刻掷一次，见 game.gd）
+# ⚰️ 2026-11-09 墓碑（名字不许回收）：这里原有 `SEAT_BLACK/WHITE/RANDOM` 与 `seat_choice`
+#   （2026-10-21「要能选择座位」）。用户口令「删掉（座位下拉），两边撞车也是一样流程随机就好」
+#   ⇒ 执色完全由**抽签**定（抽中谁选的盘谁执白），座位这只旋钮失去意义，连字段一起删除。
+#   ★ 别再按注释去找它：房主抽签前的槽位恒为黑，见 `game.gd::_start_network()`。
 
 # ---- 联机通道（2026-09-30 §21 第 3 步引入；§24 第 5 步删自建后**只剩一档**）----
 # ★ 历史：这里原有 `CHAN_RELAY = 0`（自建中继 / ENet）与 `CHAN_STEAM = 1` 两档。第 5 步按用户口令
@@ -141,6 +171,17 @@ var seat_choice: int = SEAT_BLACK     # 房主座位：黑 / 白 / 随机（开�
 const CHAN_STEAM: int = 1      # Steam P2P（大厅 + P2P，NAT 穿透由 Steam 自己做，不需我们运维服务器）
 var net_channel: int = CHAN_STEAM
 var steam_lobby: int = 0       # Steam **加入方**要输入的房间号（房主侧的房间号由回调回填进 invite_code）
+
+# ---- 房间可见性（2026-11-09：常规联机大厅口径）----
+# ★★★ 用户口令「好友联机不单列，想好友联机就在建房时选仅好友就行」⇒ 好友局**不是**并列的
+#   一页/一档，而是**建房时的一个选项**（房间可见性）。默认**公开**（常规大厅的默认）。
+# ★ 唯一真源：菜单侧 `menu.gd::_host_enter_game()` 写、引擎侧 `steam_transport.gd::start()` 读
+#   （真建房的动作在对局侧）⇒ 一处写、一处读（铁律 8）。
+# ⚠️ 写晚了的症状**很隐蔽**：房间照建，但**永远是公开的** ⇒ 好友局被陌生人看见，
+#   而页面上还写着「仅好友」（量具说谎比不显示更坏）。
+const LOBBY_VIS_PUBLIC: int = 0     # 公开大厅：任何人都能在列表里看到并加入
+const LOBBY_VIS_FRIENDS: int = 1    # 仅好友：只有 Steam 好友能看到并加入
+var lobby_visibility: int = LOBBY_VIS_PUBLIC   # 本次要建的房的可见性
 
 # ====== 外观配色（设置页写入；菜单场景与对局场景在 _ready() 中读取）======
 # 每个主题三种颜色：背景色 / 棋盘颜色 / 棋盘轮廓颜色。
@@ -256,94 +297,51 @@ func window_center_verdict() -> String:
 
 # ---------------- 调试用窗口尺寸覆盖（仅本次进程，不写配置） ----------------
 ## `--winsize=720x1560`：强制本进程以**窗口模式**启动并设为该尺寸。
-## ★ 为什么需要它（2026-09-23 用户口令「试一试，而且我希望它是竖屏的」）：
-##   竖屏适配只有在**真实的竖屏逻辑画布**下才看得见。本机是 2880×1800 的横屏桌面，
-##   不改窗口尺寸就永远看不到 `size.y` 被拉到 2400+ 那一档，于是「改没改好」只能靠猜。
+## ★ 为什么需要它：非 16:9 视口下的排版（窄窗 / 扁窗 / 高窗）只有真的改了窗口才看得见，
+##   本机是 2880×1800，不改就永远看不到 `size.y` 被拉长那一档，于是「改没改好」只能靠猜。
 ##   设计画布是 1152×648 + `aspect=expand`，所以
-##   `--winsize=720x1560` → scale=min(720/1152, 1560/648)=0.625 → 逻辑画布 **1152×2496**，
-##   正是「手机竖屏」的等价物（宽被锁死、高被拉长）。
+##   `--winsize=720x1560` → scale=min(720/1152, 1560/648)=0.625 → 逻辑画布 **1152×2496**。
 ## ★ 与 `--cursorsize=` 同规矩：**必须放在 `--` 之后**（`OS.get_cmdline_user_args()`）。
 ## ★ 为什么要**绕过** `apply_window_mode()`：用户上一局若存的是「无边框全屏」，
 ##   那个分支会把窗口重新拉满屏幕 → 尺寸覆盖被吃掉，而且**静默**（看着像「参数没生效」）。
 ##   所以这里自己设模式 + 尺寸 + 居中，一条链走到底。
 var debug_window_size: Vector2i = Vector2i.ZERO   # ZERO = 未设
 
-# ---------------- 竖屏设计画布（2026-09-23 用户口令「试一试，而且我希望它是竖屏的」） ----------------
-## 设计画布两基座：横屏 1152×648（原版 16:9）/ 竖屏 720×1560（≈19.5:9）。
-##
-## ★ 先纠正一个直觉错误（我自己先想错的）：`aspect=expand` 下「竖屏画布会自己变高」，
-##   所以看着像"什么都不用做"。但 expand 只补**多出来的那一维**，逻辑画布 = 1152 × (1152·h/w)
-##   —— 也就是说竖屏时「1 逻辑像素」恒等于 **物理宽/1152**。
-##   iPhone 15 竖屏 1179×2556（393×852pt，3 物理px = 1pt）：
-##     · 基座 1152 → 1 逻辑px = 1.023 物理px = **0.34pt**
-##       → Godot 默认按钮（高约 31 逻辑px）在手机上只有 **10.6pt**
-##       （Apple 最小可点区域 44pt）→ 按不准，而且**不报错**，只是"感觉点不动"。
-##     · 基座 720  → 1 逻辑px = 1.6375 物理px = **0.546pt** → 同一个按钮 17pt（×1.6）。
-##   ★ 所以竖屏真正的旋钮**不是"画布比例"而是"画布单位大小"**，一个旋钮同时决定
-##     ①UI 相对屏幕的视觉大小 ②留给横向排版的逻辑宽度。选 720 的理由见下。
-##
-## ★ 为什么 720：竖屏目标机 iPhone 15 的 393/852 = 0.4613，而 720/1560 = 0.4615
-##   → 两者aspect几乎逐位相同，`expand` 的多余留白 ≈ 0（不会有一边白条）。
-##   同时 720 还够宽：菜单棋盘行 6 个菱形各分到 120 逻辑px（标签 3~4 字放得下）。
-##   想再放大 UI 就调小它，但**必须重看菜单棋盘行**（`menu.gd::ROW_WIDTH_RATIO`）有没有挤到一起。
-##
+# ---------------- 设计画布基座 ----------------
+## 设计画布 = 1152×648（原版 16:9），配合 `aspect=expand`：逻辑画布 = 1152 × (1152·h/w)，
+## 即「1 逻辑像素」恒等于 **物理宽/1152**，多出来的那一维由 expand 补齐。
 ## ★ 棋盘**不受影响**：`game.gd::_adapt_to_screen()` 是按视口比例缩放棋盘的
 ##   （`min((vs.x-80)/w, (vs.y-80)/h)`），换基座只是"换了单位"，棋盘照旧铺满宽度。
-##   —— 这正是「UI 放大但不牺牲棋盘」能同时成立的原因，别再另做一个"棋盘缩放系数"。
+##
+## ⚰️ 2026-11-11 墓碑（名字不许回收）：这里原有**竖屏基座 720×1560** 与整套竖屏画布机制
+##   （`BASE_SIZE_PORTRAIT` / `portrait_override` / `use_portrait_canvas()` /
+##   `is_mobile_platform()` / `--portrait` / `--landscape`）。用户口令「帮我彻底删掉竖屏
+##   （手机模式）」⇒ 手机版整族退役，现在只有横屏一套。
 const BASE_SIZE_LANDSCAPE: Vector2i = Vector2i(1152, 648)
-const BASE_SIZE_PORTRAIT: Vector2i = Vector2i(720, 1560)
 
-## 本次会话是否竖屏（-1=自动）。**故意只在本次进程生效**：这是形态开关，
-## 不该被一次误带参数的运行永久写进用户配置。
-var portrait_override: int = -1
 ## 画布基座的**本次进程覆盖**（`--canvassize=WxH`，须放 `--` 之后）；ZERO = 不覆盖。
 ## ★★ 为什么要有它（2026-09-30，Steam 商店页素材时踩出来的）：
 ##   截图的尺寸**不是**由 `--winsize=` 决定的 —— 那个只改**物理窗口**，渲染仍按画布基座
 ##   （横 1152×648），所以 `--winsize=1920x1080` 截出来的 PNG **仍然是 1152×648**。
 ##   而 Steam 商店页截图**最低 1280×720**、推荐 1920×1080 ⇒ 用 1152×648 会被拒或被迫放大糊掉。
 ##   ⇒ 想拿原生 1920×1080 的图，只能**同时**覆盖基座与窗口：`--canvassize=1920x1080 --winsize=1920x1080`。
-##   ★ 只影响本次进程（同 `--winsize=` / `--portrait`），绝不写进任何配置。
+##   ★ 只影响本次进程（同 `--winsize=`），绝不写进任何配置。
 ##   ★ 棋盘不受影响：`game.gd::_adapt_to_screen()` 按视口比例缩放棋盘，换基座只是换单位。
 var canvas_size_override: Vector2i = Vector2i.ZERO
-## 最近一次实际套用的画布（"横"/"竖"）。仅供自检/`[shot]` 读取做断言 —— 探针不读 = 不检查。
-var canvas_applied: String = ""
-
-## 是否 iOS/Android 真机。★ 别用 `OS.has_feature("mobile")`：它把 web 也算进去，
-## 而 web 上"没有键盘"这条同样是错的；要认就认名字。
-func is_mobile_platform() -> bool:
-	var n: String = OS.get_name()
-	return n == "iOS" or n == "Android"
-
-# ---------------- 手机菜单路由（2026-09-23 ~ 2026-10-17） ----------------
 
 ## 本次会话的物理窗口尺寸。`--winsize=` 优先读变量而不是问 DisplayServer ——
-## 刚 `window_set_size()` 完那一帧，Windows 上回读可能还是旧值（异步），
-## 于是「竖屏判据」会读到横的值，**静默**地选错画布。
+## 刚 `window_set_size()` 完那一帧，Windows 上回读可能还是旧值（异步）。
 func physical_window_size() -> Vector2i:
 	if debug_window_size != Vector2i.ZERO:
 		return debug_window_size
 	return DisplayServer.window_get_size()
 
-## 是否用竖屏画布。判据集中在**这一处**（铁律 8：一处写、一处读）。
-##   · `--portrait` / `--landscape` 强制 —— 这是竖屏分支在本机（横屏桌面）唯一的 runner。
-##     没有它，「竖屏逻辑」在开发机上永远跑不到，等于**没有判据**。
-##   · iOS/Android 恒真：竖屏就是这次的目标形态（见 project.godot 的 orientation）。
-##   · 桌面：窗口本身是竖的也算。同一套逻辑不做第二份，顺带把「竖窗」这个老坑一起覆盖
-##     —— `--hatdead` 已经证明非 16:9 视口会丢格子（方窗 1152×1152 越界 21 格）。
-func use_portrait_canvas() -> bool:
-	if portrait_override >= 0:
-		return portrait_override == 1
-	if is_mobile_platform():
-		return true
-	var s: Vector2i = physical_window_size()
-	return s.y > s.x
-
+## 设计画布基座。**唯一一处**决定基座（铁律 8：一处写、一处读）。
+## `--canvassize=` 覆盖优先：那是"我要多大画布"，比默认值更具体 ⇒ 具体压过抽象。
 func design_base_size() -> Vector2i:
-	# ★ 覆盖优先，且**只在这一处**判断（铁律 8：一处写、一处读）。放在 `use_portrait_canvas()`
-	#   之前：`--canvassize=` 是"我要多大画布"，比"横还是竖"更具体 ⇒ 具体压过抽象。
 	if canvas_size_override != Vector2i.ZERO:
 		return canvas_size_override
-	return BASE_SIZE_PORTRAIT if use_portrait_canvas() else BASE_SIZE_LANDSCAPE
+	return BASE_SIZE_LANDSCAPE
 
 ## 把画布基座真正套到根 Window。**必须在任何场景 `_ready()` 之前调用** —— Autoload 的
 ## `_ready()` 正好满足；晚了的话场景会先按旧基座算一轮布局（菜单的 `_layout_setup()`
@@ -356,7 +354,6 @@ func apply_design_canvas() -> void:
 	w.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	w.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	w.content_scale_size = base
-	canvas_applied = "竖" if base == BASE_SIZE_PORTRAIT else "横"
 
 ## ═══════════════════════════════════════════════════════════════════════════
 ## 全局 UI 主题（2026-10-13 新增，P0）
@@ -366,8 +363,8 @@ func apply_design_canvas() -> void:
 ##   的所有原生控件（Button / Label / LineEdit / ScrollContainer…）统一生效，
 ##   **不需要改任何一个 `.tscn`**（本工程三个场景都是薄壳，改它们等于改结构，
 ##   不在视觉重设计的范围内）。
-## ★ 为什么必须在 `apply_design_canvas()` **之后**：主题的默认字号按横/竖两套
-##   阶梯取值，而横竖由画布基座决定 —— 顺序反了会用错那套字号，且**不报错**。
+## ★ 为什么必须在 `apply_design_canvas()` **之后**：主题的默认字号取自 `UITokens` 的字号阶梯，
+##   顺序反了会先按旧基座排一轮版，且**不报错**。
 ## ★ 字体缺失时静默降级（退回引擎默认字体），理由见 `ui_theme.gd` 的说明：
 ##   让"字体没被编辑器导入过"不要伪装成"配色/排版坏了"。
 var ui_theme_applied: bool = false
@@ -376,7 +373,7 @@ func apply_ui_theme() -> void:
 	var w: Window = get_window()
 	if w == null:
 		return
-	var th: Theme = UITheme.build(use_portrait_canvas())
+	var th: Theme = UITheme.build()
 	w.theme = th
 	# ★ 顺带把正文字体挂到**引擎兜底字体**上（等价于项目设置 `gui/theme/custom_font`）：
 	#   这是**次要保险**，只管"某个项名在整条链上都不存在"的情况（新控件类型/新项名）。
@@ -431,84 +428,49 @@ func _on_themed_layer_child(node: Node, layer: CanvasLayer) -> void:
 
 ## 人读摘要（给 `[shot]` / 自检打印用）
 func canvas_verdict() -> String:
-	var s: Vector2i = physical_window_size()
-	return "画布=%s(%dx%d) 基座=%s 物理窗=%s 触屏=%s" % [
-		canvas_applied, design_base_size().x, design_base_size().y,
-		"竖" if use_portrait_canvas() else "横", str(s),
-		"是" if is_mobile_platform() else "否"]
+	return "基座=%dx%d 物理窗=%s" % [
+		design_base_size().x, design_base_size().y, str(physical_window_size())]
 
-# ---------------- 对局棋盘边距 / 常驻 HUD（竖屏与横屏两套值，运行期可调） ----------------
-## 棋盘四周留白（逻辑px）。★ 竖屏必须收紧：棋盘近方，竖屏下瓶颈**恒是宽度**
-## （`_adapt_to_screen` 取 `min(横向比, 纵向比)`，纵向上永远富余），
-## 所以边距省下的每一 px 都直接变成格子可点面积。
-##
-## ★ 2026-10-13 重设计：40/14 → 32/16，改读 `UITokens` 的阶梯。
-##   理由不是"凑整"：棋盘边距属于**页面级**留白，应当用页面档 token（32 = SPACE_2XL），
+# ---------------- 对局棋盘边距 / 常驻 HUD（运行期可调） ----------------
+## 棋盘四周留白（逻辑px）。
+## ★ 2026-10-13 重设计：40 → 32，改读 `UITokens` 的阶梯。
+##   理由不是"凑整"：棋盘边距属于**页面级**留白，应当用页面档 token，
 ##   而不是一个只有它自己在用的 40（40 不在 4/8/12/16/24/32/48 任何常用档上）。
-##   竖屏 14→16 落在同一阶梯的下沿（SPACE_LG），并在 `board_margin()` 的既有关系内。
-##   ⚠️ 横屏 40→32 会让棋盘**变大**（边距收窄），竖屏 14→16 让棋盘**变小** 1 档。
-##   两者方向相反不是笔误：竖屏的瓶颈是宽度，多留 2px 就直接少 2px 可点面积，
-##   而 16 与 12 的差距在窄视口上可忽略；取 12 会更激进，但会让棋盘边缘的瓷砖
-##   贴到屏幕边，破坏"棋盘是居中一块"的观感。
+## ⚰️ 2026-11-11：竖屏那档（14 → 16）随竖屏机制删除，见 `BASE_SIZE_LANDSCAPE` 上方墓碑。
 var board_margin_landscape: float = UITokens.BOARD_MARGIN_LANDSCAPE   # 40 → 32
-var board_margin_portrait: float = UITokens.BOARD_MARGIN_PORTRAIT      # 14 → 16
 
 func board_margin() -> float:
-	return board_margin_portrait if use_portrait_canvas() else board_margin_landscape
+	return board_margin_landscape
 
-## 常驻 HUD（停一手/重新开始/认输/返回菜单）的尺寸。横屏沿用原值（紧凑贴右下角），
-## 竖屏改成**底部整条**：手机是拇指操作，"右下角一簇小按钮"既难点到又容易误触。
-## ★ 为什么必须显式拉高：Godot 默认按钮高约 31 逻辑px，在 720 基座下换算到 iPhone 15
-##   竖屏只有 17pt（Apple 最小可点区 44pt）。
-var hud_btn_min_h_landscape: float = 0.0     # 0 = 不设下限（保持默认紧凑高度）
-## 竖屏触摸目标下限。★ 单独抽成 const 是**为了阴性对照**：判据必须拿**字面常量**当期望值，
-## 不能拿 `hud_button_min_height()` —— 那个函数的返回值由 `use_portrait_canvas()` 决定，
-## 而阴性对照正是要翻那个谓词：谓词一翻，期望值同时变成 0，高度那一条就被**自己关掉**了
-## （空判据恒真 → 阴性对照只能靠别的副作用报警，看着绿其实没测东西）。
-## 这与 ESC 面板对比度那次是同一个坑（见 `probe_dialog_contrast` 的字面常量阴性对照）。
-## ★ 2026-10-13 重设计：76 → 80。76px ≈ 41.5pt，低于 Apple 最小可点区 44pt；
-##   80px ≈ 43.7pt 是当前阶梯下最大可行值（HUD 是**底部整条**，再高会挤掉棋盘）。
-##   ⚠️ 记为**已知例外**：判据 `judge_mobile_layout()` 的 `TOUCH_MIN_PT=44` **不下调** ——
-##   下调阈值等于把判据改成自证，那比承认例外更糟。
-## ★ 这个常量同时被 `game.gd` 的两处自检当作**期望下限**传进 `judge_hud_layout()`
-##   （见 game.gd:919 / 8013）。所以它必须与 `hud_btn_min_h_portrait` **同步抬高** ——
-##   只抬实际值不抬期望，判据会从「断言 80」退化成「断言 ≥76」，平白变弱且看不出来。
-##   取值只写在 `UITokens` 这一处，这里转发（const 是编译期字面量，判据要的正是这个性质）。
-const HUD_TOUCH_MIN_PORTRAIT: float = UITokens.HUD_TOUCH_MIN_PORTRAIT
-var hud_btn_min_h_portrait: float = UITokens.HUD_TOUCH_MIN_PORTRAIT
+## 常驻 HUD（停一手/重新开始/认输/返回菜单）的尺寸。
+## ★ 现在只有一套：`_hud_box` 固定在右抽屉的内容矩形里（见 `game.gd::_refit_hud()`）。
+##   0 = 不设下限（保持默认紧凑高度）。
+var hud_btn_min_h_landscape: float = 0.0
 var hud_btn_font_landscape: int = 0          # 0 = 用主题默认字号
-## ★ 2026-10-13 重设计：24/20 → 30/28。原先 20px 在 720 基座下只有 **10.9pt**，
-##   远低于 `TEXT_MIN_PT=17` —— 这是本次重设计里唯一一个**本来就违反既有判据**
-##   的数字（判据只查触控高度、不查 HUD 字号，所以一直没红）。顺手修掉。
-var hud_btn_font_portrait: int = UITokens.HUD_BTN_FONT_PORTRAIT
-var hud_label_font_portrait: int = UITokens.HUD_LABEL_FONT_PORTRAIT
-## 竖屏 HUD 离屏幕左/右/下边的留白（逻辑px）。★ 2026-10-13：14 → 16，与棋盘竖屏边距
-## 归到同一档（SPACE_LG）。原先 HUD 是 14、棋盘是 14，两者恰好相同；现在棋盘也是 16，
-## 于是"棋盘和 HUD 离屏幕边一样远"这条视觉关系仍然成立 —— 这条关系比某个具体数字更该保住。
-var hud_margin_portrait: float = UITokens.SPACE_LG
-## 横屏 HUD 距屏幕**右边 / 下边**的留白（逻辑px）—— 与棋盘横屏边距**同一档**。
+## ⚰️ 2026-11-11 墓碑（名字不许回收）：这里原有竖屏那一族的量 ——
+##   `HUD_TOUCH_MIN_PORTRAIT` / `hud_btn_min_h_portrait` / `hud_btn_font_portrait` /
+##   `hud_label_font_portrait` / `hud_margin_portrait`（80px 触摸目标、30/28 字号、16 留白）。
+##   用户口令「帮我彻底删掉竖屏（手机模式）」⇒ 手机版整族退役。
+## HUD 距屏幕**右边 / 下边**的留白（逻辑px）—— 与棋盘边距**同一档**（"棋盘与 HUD 离屏幕边
+## 一样远"这条视觉关系）。
 ## ★★ 为什么必须是**独立的一个量**（2026-10-16 用户口令「对局中按钮接近屏幕边缘，修一下」）：
-##   横屏 HUD 此前是"拿**行宽预算**当偏移"用的（`position.x = vs.x - 320`），
-##   而 320 实际是"这一行最多多宽"（见下面 `BTN_PAD_TIGHT` 那段四档实测）⇒
-##   盒子右沿 = `vs.x - (320 − 行宽)`：行宽 305 时余 20px，套上主题样式后行宽 315
-##   ⇒ **只剩 5px**（用户看到的"贴着屏幕边"）。
+##   HUD 此前是"拿**行宽预算**当偏移"用的（`position.x = vs.x - 320`），
+##   而 320 实际是"这一行最多多宽"⇒ 盒子右沿 = `vs.x - (320 − 行宽)`：行宽套上主题样式后
+##   **只剩 5px**（用户看到的"贴着屏幕边"）。
 ##   ⇒ 口径：**宽度预算 ≠ 边缘留白** —— 一个说"这行最多多宽"，一个说"离屏幕边多远"，
 ##     拿前者当后者就等于把两件事混成一个数。现在按"实测尺寸 + 本留白"反推。
-##   ★ 取值 = `board_margin_landscape`：保住"**棋盘与 HUD 离屏幕边一样远**"这条既有视觉关系
-##     （竖屏那边早就是这个口径，见 `hud_margin_portrait` 的注）⇒ 两者永远一起动。
-##   ★ 常量与变量分开（与 `HUD_TOUCH_MIN_PORTRAIT` / `hud_btn_min_h_portrait` 同款）：
-##     判据的**期望值**要取编译期字面量，不能取那个会被阴性对照改掉的变量。
+##   ★ 常量与变量分开：判据的**期望值**要取编译期字面量，不能取那个会被自检改掉的变量。
 const HUD_EDGE_MARGIN_LANDSCAPE: float = UITokens.BOARD_MARGIN_LANDSCAPE
 var hud_landscape_margin: float = HUD_EDGE_MARGIN_LANDSCAPE
 
 func hud_button_min_height() -> float:
-	return hud_btn_min_h_portrait if use_portrait_canvas() else hud_btn_min_h_landscape
+	return hud_btn_min_h_landscape
 
 func hud_button_font_size() -> int:
-	return hud_btn_font_portrait if use_portrait_canvas() else hud_btn_font_landscape
+	return hud_btn_font_landscape
 
 func hud_label_font_size(default_size: int) -> int:
-	return hud_label_font_portrait if use_portrait_canvas() else default_size
+	return default_size
 
 ## 解析 `WxH`（容忍空格、大写 X）。非法或过小一律返回 ZERO（= 当作没给）。
 ## 纯函数，不碰全局状态 —— headless 自检要能直接验它。
@@ -913,12 +875,9 @@ func _ready() -> void:
 			# 本分支必须与 `--winsize=` 同处（都在 `apply_design_canvas()` **之前**）——
 			# 晚了就会先按旧基座排一轮版，而且**不报错**，只是截图里排版是错的。
 			canvas_size_override = parse_size_arg(a.substr("--canvassize=".length()))
-		elif a == "--portrait":
-			portrait_override = 1
-		elif a == "--landscape":
-			portrait_override = 0
-		# ⚰️ 2026-10-17 墓碑（名字不许回收）：这里原有 `--mobileui` / `--desktopui`
-		#   两个 flag（写 `mobile_menu_override`）。手机版整套退役 ⇒ 一起删除。
+		# ⚰️ 墓碑（名字不许回收）：
+		#   2026-10-17 删 `--mobileui` / `--desktopui`（写 `mobile_menu_override`）—— 手机菜单退役。
+		#   2026-11-11 删 `--portrait` / `--landscape`（写 `portrait_override`）—— 竖屏机制整族退役。
 	# 已保存的显示模式在启动时应用一次（headless 自检下没有真实窗口，跳过）
 	if DisplayServer.get_name() != "headless":
 		if debug_window_size != Vector2i.ZERO:
@@ -926,9 +885,9 @@ func _ready() -> void:
 		else:
 			apply_window_mode()
 	# ★ 画布基座必须在**任何场景 _ready() 之前**套上（本 Autoload 的 _ready 早于主场景）。
-	#   headless 下也要套：自检要用它验「竖屏分支真的选对了画布」（`--portrait`）。
+	#   headless 下也要套：自检要读 `design_base_size()` 验基座真的套上了。
 	apply_design_canvas()   # ★ S30 锚点：画布基座唯一落点（必须在上面那些覆盖解析之后）
-	apply_ui_theme()        # ★ 必须在画布基座之后：主题的默认字号按横/竖两套阶梯取值
+	apply_ui_theme()        # ★ 必须在画布基座之后：主题默认字号取自 UITokens 阶梯
 	if DisplayServer.get_name() != "headless":
 		# 自定义鼠标光标（三角刮刀）。Autoload 的 _ready 早于任何场景，所以菜单与对局
 		# 一起生效；`Input` 的光标是全局状态，切场景不会丢，无需在 game.gd / menu.gd 重复设置。
@@ -1006,8 +965,21 @@ func ink_color() -> Color:
 ## 由**任意**背景色推可读前景色（纯函数，不改状态）。
 ## ★ `ink_color()` 用它；"主题选项层里那些色块按钮上的字"也用它 —— 两边各写一遍阈值的话，
 ##   某个主题下色块上的字会看不清（浅底配浅字），而且只在**那一个主题**下出现（静默、难查）。
+## 明度死区的上下界（来龙去脉见本文件头那段「**头号病灶：按钮文字的明度死区**」）。
+##   · L ≤ `INK_DEAD_LO` ⇒ 配**近白字**；
+##   · L ≥ `INK_DEAD_HI` ⇒ 配**近黑字**；
+##   · **夹在中间就是死区**：白字顶天 3.9 够不到 4.5，黑字又太重（而 `contrast_of` 还会判 4.77
+##     ⇒ "闸门过了、眼睛不认"）。
+## ★ 2026-11-12 提出来的理由：原来 `0.45` 只以**字面量**出现在 `ink_for_bg()` 里，死区这条
+##   **口径**没有任何具名锚点 ⇒ 各处"给带文字的表面选底色"时无从自查。
+##   第一次踩到的是人机选盘页的执色卡（"未选 = 黑子色往页面色插 26%" ⇒ L≈0.28 正中死区，
+##   实测字色 (5,5,5) on (74,72,72)：名义 4.77、真实 ≈2.4，屏幕上糊成一块）。
+##   ⇒ 判据侧现在按这两个界直接断「**带文字的表面不许落在死区里**」（`--picktest` ⑦c）。
+const INK_DEAD_LO: float = 0.16
+const INK_DEAD_HI: float = 0.45
+
 func ink_for_bg(c: Color) -> Color:
-	return Color(0.10, 0.10, 0.12) if c.get_luminance() > 0.45 else Color(0.88, 0.90, 0.94)
+	return Color(0.10, 0.10, 0.12) if c.get_luminance() > INK_DEAD_HI else Color(0.88, 0.90, 0.94)
 
 ## WCAG 式对比度，**用在 Godot 的 `get_luminance()` 上**。
 ## ★ 这是本工程既有的口径（`luminance` 是 sRGB 直接加权和，不是 WCAG 的线性相对亮度），
@@ -1355,6 +1327,15 @@ func disabled_pair_of(fill: Color, host_bg: Color) -> Array[Color]:
 ##    荧光绿 / 琥珀，本身比白点还亮 ⇒ 反色规律对"高亮棋子"整个失效。
 ##    阈值取 3.0（正文档级）而不是 1.35：圆点直径只有棋子半径的 0.3，边界清晰度要求更高。
 const DOT_MIN_CONTRAST: float = 3.0
+
+## **强调色文字**（小节标题 / 辅助行）对**页面底**的最低对比度。
+## ★ 为什么单列一档（2026-11-09）：正文档要求 4.5（`BTN_TEXT_MIN_CONTRAST`），
+##   而强调色是**主题手调**的（12 套各不相同），把它按 4.5 挑会逼着所有主题
+##   放弃各自的色相 ⇒ 实际口径是 **3.0**（WCAG 大字/图形线），
+##   也就是 `--settest` 里那条「标题 vs 背景 ≥3.0」一直在用的那条线。
+##   ⇒ 收成常量，让 `--settest`（主题侧）与 `--steamuitest` ⑳（页面侧）**同一把尺子**
+##   （铁律：两处同口径各写一份 = 迟早分叉）。
+const ACCENT_TEXT_MIN_CONTRAST: float = 3.0
 
 ## 把 `ink` 顺着**它自己相对底色那一侧**逐级推到对比度达标（底色亮 → 往暗推，反之往亮推）。
 ## ★ 与 `_fit_contrast()` 的分工：那个只会「提亮」（面板文字用，底色恒为深色面板）；
@@ -1777,7 +1758,16 @@ func _recolor_icon(tex: Texture2D, main: Color, alt: Color) -> ImageTexture:
 ## 给一个控件的**本体**套主题（勾选框 / 开关 / 滑杆 / 滚动条共用这一个入口）。
 ## 幂等：源一律取 `ThemeDB` 的默认主题（不是取控件上"现在生效的那个"），所以重复调用
 ## 不会"把我们的产物再染一遍"（铁律 §73）。
-func style_theme_native_body(ctrl: Control, host_bg: Color) -> void:
+##
+## ★★ `icon_scale`（2026-11-11 新增）：把**图标**（滑杆手柄、开关胶囊）按倍数放大。
+##   为什么需要它：这些图标在引擎里是**固定像素的 Texture2D**，`custom_minimum_size` 只能
+##   给控件让位、图标本身一点不变大（用户口令「把开关、滑条尺寸调大一点」——只调容器
+##   结果是"留白变大、手柄还是那么小"）。
+##   ★ 缩放必须发生在**这里**而不是调用点：源是 `ThemeDB` 默认主题那张图（下面这一行取的就是它），
+##     所以"取源 → 上色 → 放大"是一个原子过程 —— 换主题重套时从原图重新走一遍，
+##     绝不会拿上一次放大过的图再放一次（那会越换主题手柄越大，而且**看着像正常**）。
+##   ★ `icon_scale <= 1.0` ⇒ 逐像素保持旧行为（其它页面一律走这条）。
+func style_theme_native_body(ctrl: Control, host_bg: Color, icon_scale: float = 1.0) -> void:
 	var cls: String = ctrl.get_class()
 	var def: Theme = ThemeDB.get_default_theme()
 	var roles: Dictionary = native_body_roles(cls, host_bg)
@@ -1792,10 +1782,49 @@ func style_theme_native_body(ctrl: Control, host_bg: Color) -> void:
 		elif key.begins_with(NATIVE_IC_PREFIX):
 			var icn: StringName = StringName(key.substr(NATIVE_IC_PREFIX.length()))
 			var tex: ImageTexture = _recolor_icon(def.get_icon(icn, cls), pair[0], pair[1])
+			if tex != null and icon_scale > 1.001:
+				tex = _scale_icon_texture(tex, icon_scale, pair[0], pair[1])
 			if tex != null:
 				ctrl.add_theme_icon_override(icn, tex)
 	# 与按钮/输入框共用同一个"表面"键：判据只认它（一个键，一处写）
 	ctrl.set_meta(BTN_META_HOST, host_bg)
+
+## 把一张**已经上好色**的图标按倍数放大（只用于"图标要更大"的档位）。
+##
+## ★★ 为什么放大之后还要把 RGB **贴回**主/副两档真色（`main` / `alt`）—— 这是实测逼出来的做法：
+##   图标是 RGBA 且非预乘，透明像素的 RGB 是 (0,0,0)；任何插值（Lanczos / 双线性）都会把
+##   那团"透明黑"混进形状边缘 ⇒ 整个图标的色档**变暗**。
+##   实测（`--menutest` ⑯ 首跑）：禁用档手柄本该是 `(0.10, 0.10, 0.12)`，放大后量到
+##   `(0.0348, 0.0348, 0.0418)` —— 92 处报红，而且**画面上看不出**（只是手柄比胶囊略暗一点）。
+##   ⇒ 放大只借它的 **alpha**（形状边缘的平滑度全靠 alpha 渐变），RGB 一律用真源那两档贴回去：
+##     边缘照样平滑，颜色一个 bit 都不偏。
+##   ⚠️ 别改成"先 `premultiply_alpha()` 再 resize"：那就要求源图本身预乘，而
+##     `_recolor_icon()` 的产物不是 —— 混用会让 alpha 边缘再被乘一次（更黑）。
+## ★ 用 `INTERPOLATE_LANCZOS`：引擎默认图标是矢量渲染出来的、边缘自带抗锯齿，
+##   双线性放大会把边缘糊成一圈灰（浅色主题上尤其明显：胶囊像蒙了层雾）。
+## ★ 尺寸四舍五入到整数并**至少 1px**：`Image.resize()` 收 0 会直接报错（那条错还会
+##   中止调用函数，本工程踩过"自检一条红都没有直接挂住"那类）。
+func _scale_icon_texture(tex: ImageTexture, scale_f: float,
+		main: Color, alt: Color) -> ImageTexture:
+	var img: Image = tex.get_image()
+	if img == null:
+		return tex
+	var w: int = maxi(1, int(round(float(img.get_width()) * scale_f)))
+	var h: int = maxi(1, int(round(float(img.get_height()) * scale_f)))
+	if w == img.get_width() and h == img.get_height():
+		return tex
+	img.resize(w, h, Image.INTERPOLATE_LANCZOS)
+	for y in h:
+		for x in w:
+			var c: Color = img.get_pixel(x, y)
+			if c.a <= 0.02:
+				img.set_pixel(x, y, Color(0, 0, 0, 0))
+				continue
+			var dm: float = absf(c.r - main.r) + absf(c.g - main.g) + absf(c.b - main.b)
+			var da: float = absf(c.r - alt.r) + absf(c.g - alt.g) + absf(c.b - alt.b)
+			var col: Color = main if dm <= da else alt
+			img.set_pixel(x, y, Color(col.r, col.g, col.b, c.a))
+	return ImageTexture.create_from_image(img)
 
 ## 本体样式的**读回**（判据用）：控件上真在生效的样式盒底色 / 图标色档，以及真源给的期望值。
 ## ★ 实测与期望分两条路取：实测读**控件**（`get_theme_*`），期望读**真源函数**
@@ -1982,10 +2011,21 @@ func style_option_button(opt: OptionButton, host_bg: Color) -> Dictionary:
 		opt.add_theme_stylebox_override(st, sb)
 		boxes[st] = sb
 		boxes["base"][st] = bd      # 呼吸的基色（不改 alpha 的那一半）
-	# ★ 展开箭头：引擎默认那张是给**浅灰底**画的，压在主题色 fill 上只剩一点淡痕
-	#   （真机截图里几乎看不见 ⇒ 玩家看不出这是个能展开的下拉）。按同一份调色板的
-	#   `ink` 重上色；拿不到图标 / 图标是纯透明时静默跳过（不许让"美化"把控件弄坏）。
-	#   ⚠️ 只动图标、不碰 stylebox：`style_theme_native_body()` 会把上面刚套的三态盒覆盖掉。
+	recolor_option_arrow(opt, host_bg)
+	return boxes
+
+## 把下拉的**展开箭头**按主题墨色重上色（`OptionButton` 的唯一箭头处理点）。
+##
+## ★ 为什么必须有它：引擎默认那张箭头图是给**浅灰底**画的，压在主题色的 fill 上只剩一点
+##   淡痕（真机截图里几乎看不见 ⇒ 玩家看不出这是个能展开的下拉）。
+## ★★ 2026-11-09 从 `style_option_button()` 里**抽出来**：设置页那对设备下拉改走**普通按钮**
+##   外观（用户口令「设置页的下拉菜单按钮改成普通按钮的样子」），它不再建立体盒，
+##   但箭头照样要重上色 —— 剪成两份就是"某个下拉箭头又变得看不见"的来源（§111）。
+##   ⚠️ 只动图标、不碰 stylebox（调用方负责盒）：`style_theme_native_body()` 会把盒覆盖掉。
+func recolor_option_arrow(opt: OptionButton, host_bg: Color) -> void:
+	if opt == null or not is_instance_valid(opt):
+		return
+	var p: Dictionary = button_palette(host_bg)
 	var def: Theme = ThemeDB.get_default_theme()
 	for n in def.get_icon_list("OptionButton"):
 		var key: String = String(n)
@@ -1995,7 +2035,6 @@ func style_option_button(opt: OptionButton, host_bg: Color) -> Dictionary:
 		var tex: ImageTexture = _recolor_icon(src, p["ink"], p["ink"])
 		if tex != null:
 			opt.add_theme_icon_override(key, tex)
-	return boxes
 
 ## 逐帧呼吸：把描边 / 投影的不透明度与投影尺寸按 `pulse`（0..1）推一档。
 ## ★ 与主菜单瓷砖的呼吸**同源同相位**（同一份 `pulse`），两处不许各算一条曲线 ——
@@ -2455,7 +2494,8 @@ func save_appearance(path: String = APPEARANCE_PATH) -> void:
 #
 # path 参数只为**自检**留缝：`--lastmatchtest` 用独立路径跑文件往返，不碰用户的真配置。
 func save_last_match(board: int, size: int, hat_kind: int, diff: int, mode: int,
-		xg: int = 0, rand_shape: int = 0, path: String = LAST_MATCH_PATH) -> void:
+		xg: int = 0, rand_shape: int = 0, side: int = 0,
+		path: String = LAST_MATCH_PATH) -> void:
 	# ★★ 与 `save_appearance()` 同一道闸、同一套理由（见那里的长注释）：自动化运行不写用户的
 	#    `user://` 配置。放这一层的意义是**兜底**：现有两个调用点（menu.gd / menu_mobile.gd）
 	#    各自都记得套 `if not _is_automated_run():`，但"两处都记得"不是不变量 —— 本工程的老坑。
@@ -2478,6 +2518,12 @@ func save_last_match(board: int, size: int, hat_kind: int, diff: int, mode: int,
 	# ★ 2026-11-06：棋盘「XX随机」那一半（= `GameConfig.board_random_shape`）。
 	#   与 `xg` 同一套新增口径：**不进**必需字段检查，缺了就当 0（旧记录 = 固定形状）。
 	cf.set_value("last_match", "rand_shape", rand_shape)
+	# ★ 2026-11-24：主菜单「执色」下拉（0=执黑 / 1=执白，见本文件 `practice_side`）。
+	#   与 `xg` / `rand_shape` 同一套**新增可选字段**口径：**不进**必需字段检查，
+	#   旧记录缺它 ⇒ 0（= 执黑，正是这一行出现之前的唯一行为）。
+	#   ⚠️ 它插在 `path` **之前**（`path` 必须留在最后一个）—— 传了路径的调用点必须补这一位，
+	#     否则路径字符串落到 `side: int` 上 ⇒ Parse Error（`xg` / `rand_shape` 都栽过）。
+	cf.set_value("last_match", "side", side)
 	var err: int = cf.save(path)
 	if err != OK:
 		push_warning("上局选项保存失败：%d" % err)
@@ -2503,6 +2549,8 @@ func load_last_match(path: String = LAST_MATCH_PATH) -> Dictionary:
 	out["xg"] = int(cf.get_value("last_match", "xg", 0))
 	# ★ 2026-11-06：棋盘「XX随机」—— 同样**新增可选**：旧记录没有它 ⇒ 0（固定形状盘）。
 	out["rand_shape"] = int(cf.get_value("last_match", "rand_shape", 0))
+	# ★ 2026-11-24：主菜单「执色」—— 同样**新增可选**：旧记录没有它 ⇒ 0（执黑）。
+	out["side"] = int(cf.get_value("last_match", "side", 0))
 	# ★ 精简版没有联机：旧存档（或完整版留下的 last_match.cfg）里存着 `mode=ONLINE` 时
 	#   **降级成人机**。不降级的话 `game.gd _ready()` 会走 `mode == ONLINE` 分支去建 peer，
 	#   而玩家既没有 Steam 也没有对手 ⇒ 表现是"开局卡住"，且**不报任何错**。
@@ -2550,6 +2598,35 @@ func take_pending_replay() -> String:
 	var id: String = pending_replay_id
 	pending_replay_id = ""
 	return id
+
+
+# ====== 残局交接（2026-11-14）======
+#
+# 与上面的 `pending_replay_id` **同一套做法**，只是载荷不同：复盘带的是"谱 id"（对局侧自己去
+#   棋谱库读），残局带的是**整道题**（题目自包含：盘型/尺寸/种子/内联手顺/执色/手数上限/目标）。
+#
+# ★ 为什么残局必须**内联**而不能只带 id：
+#   题库是从复盘截出来的，若题里只存 `源谱 id + 手数`，玩家删掉那份棋谱 ⇒ 残局变成一道
+#   打不开的题（而题库列表里它看着还好好的）。内联手顺 = 删谱不影响题目，代价只是文件大一点。
+#   ⚠️ 因此 `request_endgame()` 收的是**题目字典本身**，不是 id —— 别为了"对称"改成 id，
+#     那会把上面的失效路径重新引进来。
+#
+# ★ 与 `pending_replay_id` 一样**不落盘**：它是"这一瞬间的意图"，跟窗口一起消失才是对的。
+var pending_endgame: Dictionary = {}
+
+## 唯一的**写**入口（练习页「开始残局」/ 自检调用）。
+func request_endgame(rec: Dictionary) -> void:
+	# 精简版没有棋谱库也没有题库 ⇒ 在写入口拦（理由同 `request_replay()`：让读入口永不为非空，
+	# 对局侧就不需要再加一份判断）。
+	if lite or rec.is_empty():
+		return
+	pending_endgame = rec.duplicate(true)
+
+## 唯一的**读**入口：取走并立刻清空。
+func take_pending_endgame() -> Dictionary:
+	var rec: Dictionary = pending_endgame
+	pending_endgame = {}
+	return rec
 
 
 # ====== 联机战绩（user://record.cfg）======

@@ -1157,6 +1157,14 @@ var _wav_tick: int = 0
 var _pw_queue: Array = []              # [[midi, kind, at, key], ...]
 var _pw_queued: Dictionary = {}        # key -> true（队列内去重，避免同一音排两次）
 var _pw_infly: Dictionary = {}         # task_id -> {"key":String, "box":Array}
+## 已经被**丢弃结果**、但还没有 join 的后台任务 id（换音色时 `_wav_cache_guard()` 那一路）。
+##
+## ★★ 2026-11-28 查 `--headless --quit` 偶发 SIGSEGV 时找到的：原来那里只 `_pw_infly.clear()`,
+##   任务还在 WorkerThreadPool 里跑 `voice_pcm()` —— 而 `voice_pcm()` 是**本实例的方法**，
+##   要读 `yun_enabled` / `_resolve_instr()` / 采样缓存。没人 join 就没人保证它在引擎销毁
+##   之前结束 ⇒ 访问已释放的 autoload ⇒ 原生崩溃。症状正是"偶发、重跑即好"
+##   （崩不崩取决于退出那一刻队列里有没有在飞任务：一个音 57~94ms）。
+var _pw_orphan: Array = []
 var _pw_planned_at: int = -1           # 上一次排程时的步号（只在换了步才重排，省 `_schedule_step()`）
 ## 主线程上真正执行过合成的次数（`wav_for()` 的未命中路径）。
 ## ★ 判据 ㊶ 的**结构性**观测点：预热生效时，pump 期间这个数必须**一次都不涨**。
@@ -4765,6 +4773,10 @@ func _wav_cache_guard() -> void:
 		##   回填时会被 `_pw_pump()` 的指纹检查拦掉，但队列会白留着永不命中。
 		_pw_queue.clear()
 		_pw_queued.clear()
+		## ★★ 2026-11-28：在飞任务不能只**丢**（`clear()` 只丢 task_id，任务仍在跑，
+		##   而它跑的是本实例的方法）⇒ 转进 `_pw_orphan` 由 `_pw_pump()` / 退出时 join。
+		##   这里刻意**不**就地 wait：换音色是设置页里的即时操作，等 N 个音（57~94ms/个）会卡手。
+		_pw_orphan.append_array(_pw_infly.keys())
 		_pw_infly.clear()
 		_pw_planned_at = -1
 		_cache_fp = fp
@@ -4842,6 +4854,16 @@ func _pw_plan(ax_in: Dictionary = {}) -> void:
 ## 每帧收一次已完成的后台合成，再发最多 `prewarm_workers` 个新任务。
 ## ★ 主线程在这里只做 `_pcm_to_wav()`（2~3ms/音）并把结果塞进缓存。
 func _pw_pump() -> void:
+	# ★★ 2026-11-28：先把**孤儿任务**（换音色时丢掉结果的那批）收干净 —— 必须在下句早退
+	#   之前，否则一关预热就再也收不到它们（见 `_pw_orphan` 的注释）。
+	if not _pw_orphan.is_empty():
+		var keep: Array = []
+		for tid0 in _pw_orphan:
+			if WorkerThreadPool.is_task_completed(int(tid0)):
+				WorkerThreadPool.wait_for_task_completion(int(tid0))
+			else:
+				keep.append(tid0)
+		_pw_orphan = keep
 	if prewarm_workers <= 0:
 		return
 	# ---------- ① 收已完成 ----------
@@ -4894,6 +4916,29 @@ func _pw_pump() -> void:
 		var tid3 := WorkerThreadPool.add_task(
 			func() -> void: box[0] = voice_pcm(midi, kind_s, at, ins2), false, "music_prewarm")
 		_pw_infly[tid3] = {"key": key2, "box": box, "fp": fp2}
+
+
+## 把后台合成**收干**：清队列 + 逐个 join 在飞与孤儿任务。
+##
+## ★★ 为什么必须有（2026-11-28）：`_pw_infly` / `_pw_orphan` 里的任务跑的是
+##   `voice_pcm()` —— **本 autoload 的方法**，读 `yun_enabled` / `_resolve_instr()` / 采样缓存。
+##   引擎关闭时若不 join，任务可能在本实例（乃至引擎）销毁之后才结束 ⇒ 访问已释放对象 ⇒
+##   **偶发 SIGSEGV**。这就是"`--headless ... --quit` 偶发 exit=139、真窗口偶发闪退、重跑即好"
+##   的来历 —— 崩不崩取决于退出那一刻队列里有没有在飞任务（一个音 57~94ms）。
+##   ⚠️ 只在退出路径调（会阻塞到任务结束）。运行期换音色走 `_pw_orphan`（不阻塞）。
+func _pw_drain() -> void:
+	_pw_queue.clear()
+	_pw_queued.clear()
+	for tid in _pw_infly.keys():
+		WorkerThreadPool.wait_for_task_completion(int(tid))
+	_pw_infly.clear()
+	for tid2 in _pw_orphan:
+		WorkerThreadPool.wait_for_task_completion(int(tid2))
+	_pw_orphan.clear()
+
+## 退出前的最后一道闸：后台合成线程不许活过本实例。
+func _exit_tree() -> void:
+	_pw_drain()
 
 
 ## 同步预热（只在 `play_bgm()` 用一次）：把队列里最靠前的若干音**当场**合成。

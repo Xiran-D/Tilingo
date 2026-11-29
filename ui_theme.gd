@@ -139,9 +139,9 @@ static func is_theme_font(f: Font) -> bool:
 ##      后者正是本工程记忆里反复出现的那类"改动看不见后果"。
 ##   ③ 所以本层的职责边界是：**换字体（可见且全面）**，字号留给 token 逐站点迁移。
 ##
-## ★ 参数 `_portrait` 保留是为了让调用点（`GameConfig.apply_ui_theme()`）在将来字号
-##   也收进主题时不必改签名；当前**故意不用**它（理由见上）。
-static func build(_portrait: bool) -> Theme:
+## ★ 2026-11-11：原第二个参数 `_portrait` 已随竖屏机制删除（用户口令「帮我彻底删掉竖屏
+##   （手机模式）」）。字号仍逐站点由 `UITokens.fs()` 取。
+static func build() -> Theme:
 	load_fonts()
 	var th := Theme.new()
 
@@ -166,19 +166,19 @@ static func build(_portrait: bool) -> Theme:
 ## ★ 为什么走 override 而不是改 theme 的类型绑定：展示字体只应出现在**少数几个**
 ##   控件上（主菜单标题、手机菜单标题、弹窗标题）。逐个 override 是有意为之，
 ##   它让"哪些控件用展示字体"成为一处**显式可查**的清单，而不是散在主题类型里。
-static func apply_display_font(ctrl: Control, portrait: bool) -> void:
+static func apply_display_font(ctrl: Control) -> void:
 	if ctrl == null or not is_instance_valid(ctrl):
 		return
 	load_fonts()
 	if _display != null:
 		ctrl.add_theme_font_override("font", _display)
-	ctrl.add_theme_font_size_override("font_size", UITokens.fs(UITokens.Level.L1, portrait))
+	ctrl.add_theme_font_size_override("font_size", UITokens.fs(UITokens.Level.L1))
 
 ## 展示字体的**粗一档**版本，供 L2 页面标题使用（同样是楷体，字号小一号）。
-static func apply_page_title_font(ctrl: Control, portrait: bool) -> void:
+static func apply_page_title_font(ctrl: Control) -> void:
 	if ctrl == null or not is_instance_valid(ctrl):
 		return
 	load_fonts()
 	if _display != null:
 		ctrl.add_theme_font_override("font", _display)
-	ctrl.add_theme_font_size_override("font_size", UITokens.fs(UITokens.Level.L2, portrait))
+	ctrl.add_theme_font_size_override("font_size", UITokens.fs(UITokens.Level.L2))

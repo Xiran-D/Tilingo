@@ -487,7 +487,15 @@ func my_persona() -> String:
 	return _persona
 
 
-func create_lobby(lobby_type: int = 2, max_members: int = 2) -> bool:
+## ELobbyType（Steam 官方口径）：0=Private 1=FriendsOnly 2=Public 3=Invisible。
+## ★ 2026-11-09：提成**具名常量** —— 「公开大厅 / 仅好友」是玩家能选的东西，
+##   而 `create_lobby(1, 2)` 这种裸数字在调用点读不出语义（"1" 是啥？）。
+const LOBBY_TYPE_PRIVATE: int = 0
+const LOBBY_TYPE_FRIENDS_ONLY: int = 1
+const LOBBY_TYPE_PUBLIC: int = 2
+const LOBBY_TYPE_INVISIBLE: int = 3
+
+func create_lobby(lobby_type: int = LOBBY_TYPE_PUBLIC, max_members: int = 2) -> bool:
 	if not is_available():
 		return false
 	# 官方口径：ELobbyType 0=Private 1=FriendsOnly 2=Public 3=Invisible

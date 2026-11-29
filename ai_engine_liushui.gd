@@ -33,6 +33,12 @@ const EMPTY := 0
 const BLACK := 1
 const WHITE := 2
 
+## `prior_of()` 给"非候选点"（非空点 / 劫点）的哨兵。
+## 必须远低于任何真实分：级 1 里最狠的惩罚是单点眼位的 −20，所以 −1e9 保证它们排在
+## 一切候选之后。★ 为什么不直接留 0.0：0 在级 1 分里是**中等偏好**，留 0 会让
+## "这个点压根不能下"和"这个点一般般"长得一模一样。
+const PRIOR_NON_CANDIDATE := -1.0e9
+
 # ---------------------------------------------------------------------------
 # 渗流尺度：三档随机游走视野（迭代次数 = 随机游走步数上限）
 # ---------------------------------------------------------------------------
@@ -235,6 +241,14 @@ var last_evals: int = 0
 var last_scores: Array = []
 var last_reply: int = -1
 
+# ---- 后台思考线程的收尾句柄（2026-11-28）----
+## 与 `AIEngine._async_th` 同款同因：`choose_move_async()` 起的线程**必须**是成员，
+## 否则"思考中换场景/关窗口"时协程永不恢复 ⇒ Thread 析构时线程还在跑 ⇒ 原生崩溃。
+## 收尾入口：`game.gd::_exit_tree()` → `join_async_thread()`。
+var _async_th: Thread = null
+## 已收尾标记：防协程恢复后二次 `wait_to_finish()`（会报错）。
+var _async_closed: bool = false
+
 
 # ===========================================================================
 # 生命周期
@@ -243,6 +257,9 @@ func setup(adjacency: Array, ai: int, seed: int = 0) -> void:
 	adj = adjacency
 	n = adjacency.size()
 	ai_color = ai
+	# ★ 允许 n == 0（练习侧「选盘前不建盘」那一段会用空表 setup 一次，见
+	#   `_compute_centrality()` 的注释）。空表时下面全部 resize(0) / 循环 0 次都无害，
+	#   落地后 `_sync_ai_engine_color()` 会拿真邻接表再 setup 一遍。
 	if seed == 0:
 		seed = int(Time.get_ticks_usec())
 	rng.seed = seed
@@ -304,7 +321,17 @@ func clear_board() -> void:
 
 
 ## 中心性：从低度点（盘边）多源 BFS，距离越大越靠中腹。
+## ★★ 2026-11-28：**必须容忍 n == 0**。练习侧（`_local_pick_enabled()` 为真的真窗口）
+##   把建盘推后到 `_enter_local_pick()` 落地那一步 —— `_ready()` 里建本引擎的那一刻
+##   `adjacency` 还是空的（`defer_build == true`）。空表走到下面「全 4-正则」的退化分支时
+##   `_fd` / `_q` 长度都是 0 ⇒ `_fd[0] = 0` 越界。
+##   ⚠️ 实测症状不是"引擎不下棋"这么温和：真窗口下 `--liushuitest`（同一条推后路径）
+##   抛 `Out of bounds set index '0' (on base: 'PackedInt32Array')`，而玩家侧看到的是
+##   **选流水开局闪退**。Packed 数组越界写在优化构建里是内存破坏，不是可捕获异常 ——
+##   所以这一条不许当成"反正落地后会再 setup 一次"就跳过。
 func _compute_centrality() -> void:
+	if n <= 0:
+		return
 	for i in n:
 		_fd[i] = -1
 	var head := 0
@@ -801,6 +828,12 @@ func _search_entry(board_snapshot: Dictionary, ko: int, ai: int) -> int:
 	return choose_move(board_snapshot, ko, ai)
 
 
+## 线程入口包装（结果写进共享 `box`）：不靠 `wait_to_finish()` 取返回值 —— 退出时可能
+## 由 `join_async_thread()` 抢先 join，协程恢复后就不许再等一次。
+func _search_entry_box(board_snapshot: Dictionary, ko: int, ai: int, box: Dictionary) -> void:
+	box["mv"] = choose_move(board_snapshot, ko, ai)
+
+
 ## 协程版主入口：思考在后台线程进行，主线程每帧让出、界面不冻结。
 ## 用法：`var mv: int = await ai_liushui.choose_move_async(board, ko_point, AI_COLOR)`
 ##
@@ -815,15 +848,41 @@ func choose_move_async(board_dict: Dictionary, ko: int, ai: int = -1) -> int:
 	var snap: Dictionary = {}
 	for k in board_dict.keys():
 		snap[k] = int(board_dict[k])
+	# 上一手若还挂着（正常不会：`is_ai_thinking` 闸挡着）⇒ 先收干净，别把线程丢成孤儿
+	if _async_th != null:
+		join_async_thread()
+	var box := {"mv": -1}
 	var th := Thread.new()
-	th.start(_search_entry.bind(snap, ko, ai), Thread.PRIORITY_NORMAL)
+	var err: int = th.start(_search_entry_box.bind(snap, ko, ai, box), Thread.PRIORITY_NORMAL)
+	if err != OK:
+		push_warning("[LiushuiAI] 异步思考线程启动失败 err=%d，退回同步" % err)
+		return choose_move(snap, ko, ai)
+	_async_th = th
+	_async_closed = false
 	var tree := Engine.get_main_loop() as SceneTree
 	while th.is_alive():
 		if tree != null:
 			await tree.process_frame
 		else:
 			OS.delay_msec(4)
-	return int(th.wait_to_finish())
+	if _async_closed:
+		# 场景退出那条路已经 join 过 ⇒ 只能读结果，不能再 wait 一次
+		return int(box.get("mv", -1))
+	_async_closed = true
+	_async_th = null
+	th.wait_to_finish()
+	return int(box.get("mv", -1))
+
+
+## 场景退出前收尾：join 在飞的思考线程（`game.gd::_exit_tree()` 调）。
+## 阻塞上限 = `time_budget_ms`（默认 200ms），只在离场那一下付。别改成"丢任务不 join"。
+func join_async_thread() -> void:
+	var th := _async_th
+	if th == null:
+		return
+	_async_th = null
+	_async_closed = true
+	th.wait_to_finish()
 
 
 ## 给定当前棋盘与劫点，返回 AI 落子瓷砖号（-1 表示停一手）
@@ -933,6 +992,78 @@ func choose_move(board_dict: Dictionary, ko: int, ai: int = -1) -> int:
 
 	last_ms = Time.get_ticks_msec() - t0
 	return best_p
+
+
+# ===========================================================================
+# 对外只读入口：渗流先验（2026-11-13，供野马 `YemaAI.prior_source` 使用）
+# ===========================================================================
+## **只评估、不搜索**：给每个点一个"渗流视角"的分数，交给磐石当根层外部先验。
+##
+## 复用本引擎的前三步 —— 级 1 廉价预筛、级 2 局部势场精算、尺度分歧 —— **到"分数"为止**。
+## **不跑级 4（对手应手）**：那是流水自己的深度来源，而磐石会读深，重复一遍只是白烧预算
+## （同时也守住"一次只动一个轴"：本轮要量的是**先验来源**，不是给野马再叠一层应手）。
+##
+## 返回长度 **n**（`AIEngine.ext_prior` 的契约是"size 必须等于盘点数"，不等就**静默不混合**）：
+##   · 精算过的点 = 流水真实排序分（含 `w_scale × 尺度分歧`），越大越好
+##   · 只过了级 1 的点 = 级 1 分
+##   · 非空点 / 劫点 = `PRIOR_NON_CANDIDATE`
+##
+## ★ 为什么不是裸 φ：φ 是"归属势"（越大 = 越归己方），而落子价值是"走在势力边界"。
+##   拿 φ 当先验会让 AI 往自己最厚的地方下。
+## ★ `width` 默认取 `prefilter_width`（30）而不是 `root_width`（10）：磐石的根层剪枝先按
+##   自己的 `_root_score` 取前 K，先验只在**这之后**重排 ⇒ 先验必须覆盖得比 K 更宽，
+##   否则"渗流想下的点落在磐石 K 个之外"这件事会被静默吞掉 —— 那正是
+##   `nn_after_prune = false` 时期的伤害来源。
+## ★ `budget_ms` 是**先验自己的**预算，与 `time_budget_ms`（搜索）无关：先验不许吃掉搜索。
+func prior_of(board_dict: Dictionary, ko: int, ai: int, width: int = -1, budget_ms: int = 40) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(n)
+	out.fill(PRIOR_NON_CANDIDATE)
+	var color: int = ai if ai != -1 else ai_color
+	# 先定 `ai_color` 再 `_load_board`：后者用 `ai_color` 写 `_turn`，顺序反了会带着上一位
+	# 调用者的行棋方进去（渗流评估本身不看 `_turn`，但这种"隐式残留"迟早被别的路径读到）。
+	ai_color = color
+	_load_board(board_dict, ko)
+	var t0 := Time.get_ticks_msec()
+
+	var f_own := _field(color, iters_far)
+	var f_near := _field(color, iters_near)
+	_frontier_dist(f_own)
+	_mark_weak(color)
+
+	var plain: Array[int] = []
+	for i in n:
+		if _b[i] == EMPTY and i != _ko:
+			plain.append(i)
+	if plain.is_empty():
+		return out
+
+	# ---- 级 1：所有合法空点先各得一个分（进不了精算的那些就停在这里）----
+	var cheap: Array = []
+	for v in plain:
+		var cs := _cheap(v, color, f_own)
+		out[v] = cs
+		cheap.append([cs, v])
+	cheap.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var lim := mini(cheap.size(), width if width > 0 else prefilter_width)
+	var pool: Array[int] = []
+	for i in lim:
+		pool.append(int(cheap[i][1]))
+	if tactical_roots:
+		# 与 `choose_move` 同规矩：1 气块的气点不许被级 1 的"远离分水岭"项扣出候选池
+		for tv in _tactical_points(color):
+			if not pool.has(tv):
+				pool.append(tv)
+
+	# ---- 级 2 + 尺度分歧：精算结果**覆盖**级 1 分 ----
+	for v in pool:
+		if Time.get_ticks_msec() - t0 > budget_ms:
+			break
+		var r := _eval_move(v, color, f_own)
+		if r.is_empty():
+			continue
+		out[v] = float(r["score"]) + w_scale * absf(f_own[v] - f_near[v])
+	return out
 
 
 ## 在兄弟局面下找对手最佳应手的分（只做一级，宽度 reply_width）。

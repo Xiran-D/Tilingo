@@ -36,15 +36,14 @@ extends RefCounted
 ##   ★ **筝形没有随机项**：它的生成器按正六边形环数取样，没有"随机形状"实现
 ##     （`game.gd::_is_random_board()` 明确排除它）。用户裁决：下拉里不出「筝形随机」。
 ##     将来要做，得新写生成器 + 连通性/邻接/星位判据，别只在这里加一行。
-##   ★ **爱因斯坦也没有随机项**（2026-11-07 用户口令「爱因斯坦盘本身就使用随机的，
-##     何必再加随机？」）：帽子家族是非周期单瓦片密铺，盘面本来就由池 + BFS 现场长出，
-##     再挂一个「形状随机」在玩家眼里就是重复选项 ⇒ 下拉里只留「爱因斯坦」一项。
-##     ⚠️ 改的是**菜单口径**，不是生成器：`board_random_shape` 对 HAT 仍可经 CLI /
-##     旧棋谱 / AI 仪器置真（旧 RANDOM 档与 `hat_rand_tiles` 窗口都要复现），别动 `generate_hat()`。
-##
-## ★ 键：`label`（下拉里显示）/ `id`（`GameConfig.BOARD_*`）/ `random`（形状是否随机）。
-##   占位项（`敬请期待`）**整族删除**：它们是给旧的"横排循环行"拉长周期用的，
-##   下拉列表里没有循环周期问题，留着只是两条点不动的选项。
+##   ★★ 2026-11-09 用户口令改口径（**第三次**改这一格，前两次的裁决都在这段里，别删）：
+##     「三种爱因斯坦盘图相同，只留下一种海龟就好，然后默认随机棋盘，大小三档跟随系统」
+##     ⇒ ① 爱因斯坦这一项**变成随机项**（`random=true`，标签仍叫「爱因斯坦」，不叫「爱因斯坦随机」
+##           —— 它本来就是每局现长的盘，再叫"随机"是重复）；
+##        ② 「种类」二级行**整行删除**（只剩海龟 ⇒ 没有可选项），二级行回到大小三档；
+##        ③ 格数照小/中/大三档（`_rand_target_override`），随机只换形状 —— 与其它盘同一条口径。
+##     ⚠️ 生成器**没动**：`HAT_HAT / HAT_SPECTRE` 仍在 `GameConfig` 里，`--hatkind=` / 旧棋谱 /
+##        旧仪器照样能生成另两档（三档拓扑逐位相同，只是边长不同）。
 const BOARD_KINDS: Array = [
 	{"label": "彭罗斯", "id": GameConfig.BOARD_PENROSE, "random": false},
 	{"label": "彭罗斯随机", "id": GameConfig.BOARD_PENROSE, "random": true},
@@ -53,23 +52,35 @@ const BOARD_KINDS: Array = [
 	{"label": "筝形", "id": GameConfig.BOARD_KITE, "random": false},
 	{"label": "雪花", "id": GameConfig.BOARD_SNOWFLAKE, "random": false},
 	{"label": "雪花随机", "id": GameConfig.BOARD_SNOWFLAKE, "random": true},
-	{"label": "爱因斯坦", "id": GameConfig.BOARD_HAT, "random": false},
+	# ★ 2026-11-22：七曜（七重旋转对称的菱形密铺，第七格网对偶）。固定/随机成对，
+	#   与彭罗斯/立方体/雪花同一条口径（格数仍吃小/中/大三档，随机只换形状）。
+	#   三条随机源全实装：γ 相位 / 整盘朝向（转 2π/7 覆盖全部朝向）/ 取景偏心。
+	{"label": "七曜", "id": GameConfig.BOARD_HEPTA, "random": false},
+	{"label": "七曜随机", "id": GameConfig.BOARD_HEPTA, "random": true},
+	# ★ 2026-11-25：向日葵（九重旋转对称的菱形密铺，九格网对偶）。与七曜同一个生成内核，
+	#   区别是 **四种菱形**（20/40/60/80°）+ **盘心正九角星**（γ=0.5）⇒「大小不一的菱形」观感最强。
+	# ★ 2026-11-27 用户：「这款不需要随机版」⇒ **只有固定一项**（与筝形同列：没有随机形状项）。
+	#   ⇒ 别照七曜那行补「向日葵随机」；`game.gd` 的 `_generate_nona_random()` 已整族删除。
+	{"label": "向日葵", "id": GameConfig.BOARD_NONA, "random": false},
+	{"label": "爱因斯坦", "id": GameConfig.BOARD_HAT, "random": true},
 ]
 
-## 爱因斯坦的三种瓦片（换的是**瓦片边长** → 直接决定盘面，所以和种子一样属于「盘面参数」，
-## 开局时要跟棋盘类型一起推给 GameConfig、也要一起落盘）。
+## 爱因斯坦的瓦片种类。**2026-11-09 起只留海龟**（用户：三种图相同，留一种就够）。
+## 表留着（而不是删掉整段）有三个用处：① `hat_kind_label()` 的名字真源；
+## ② 自检能断言「表里只剩一项」—— 谁把另两档加回菜单，判据当场红；
+## ③ 落盘字段 `hat_kind` 仍要有个合法的收口值。
 const HAT_KINDS: Array = [
-	{"label": "帽子", "id": GameConfig.HAT_HAT},
 	{"label": "海龟", "id": GameConfig.HAT_TURTLE},
-	{"label": "幽灵", "id": GameConfig.HAT_SPECTRE},
 ]
 
-## 二级行的"含义"枚举：同一组 3 个槽位承载两种含义。
-## ★ 这就是 2026-09-19 那个 bug 的正主 —— 含义必须由**一个判据**现判，标签/选中态/回调共用。
-const MEAN_SIZE: int = 0      # 棋盘大小三档（随机/标准/加强；筝形是迷你）
-const MEAN_HAT_KIND: int = 1  # 爱因斯坦瓦片种类（帽子/海龟/幽灵）
-
-const SLOT_HAT_FALLBACK: String = "帽子"
+## ★★ 2026-11-09：二级行的「两种含义」整族删除（`MEAN_SIZE` / `MEAN_HAT_KIND` /
+##   `slot_meaning()` / `hat_slots()` / `slots()` / `slot_activation()` / `is_hat_board()`）。
+##   为什么可以删：爱因斯坦只剩海龟一种瓦片 ⇒ 「种类」这一行没有可选项，二级行恒为大小三档。
+##   ⚠️ 但 `slot_label()` / `slot_selected()` 这两个**函数本身留着**（不是残留）——
+##   它们仍是「标签 / 选中态同源」的那道结构防线（2026-09-19 的 bug：三处各判一次语义），
+##   而且 `menu.gd` 与手机菜单都还在调。判据（`hat_eff` 参数）删掉的只是"两种语义"那一层。
+## 查不到种类时的兜底名。表里只剩海龟 ⇒ 兜底也只能是海龟（空串会把标签清掉）。
+const SLOT_HAT_FALLBACK: String = "海龟"
 
 # ---------------- 清单查询 ----------------
 
@@ -105,10 +116,17 @@ static func board_option_label(id: int, random: bool) -> String:
 
 ## 选项在清单里的下标（`OptionButton.selected` 只能按下标）。
 ## 找不到时退回 0（= 第一项，固定彭罗斯）——**绝不返回 -1**：那会让下拉停在"未选"。
+## ★★ 2026-11-09：加了**同 id 回退**（精确 (id,random) 找不到时，取该 id 的第一项）。
+##   必要性是真实存在的：爱因斯坦那一项从「固定」改成了「随机」（11-09 的口径），
+##   而**旧配置文件 / 旧棋谱**里 `rand_shape=0` ⇒ 拿 (HAT, false) 来查下标会查不到 ⇒
+##   退回 0 = 静默把玩家送到「彭罗斯」。同 id 回退把这种"历史口径"落回该盘自己的项上。
 static func board_option_index(id: int, random: bool) -> int:
 	for i in BOARD_KINDS.size():
 		var k: Dictionary = BOARD_KINDS[i]
 		if int(k["id"]) == id and bool(k["random"]) == random:
+			return i
+	for i in BOARD_KINDS.size():
+		if int(BOARD_KINDS[i]["id"]) == id:
 			return i
 	return 0
 
@@ -141,8 +159,8 @@ static func board_id_valid(id: int) -> bool:
 	return board_ids().has(id)
 
 
-## 该盘有没有随机形状版（筝形没有 —— 生成器不支持；爱因斯坦没有 —— 盘本身已是非周期，
-##   见 `BOARD_KINDS` 那段 11-07 的两条裁决）。
+## 该盘有没有随机形状版（筝形没有 —— 生成器不支持；爱因斯坦**有** —— 2026-11-09 起它在菜单里
+##   就是随机项，见 `BOARD_KINDS` 那段）。
 static func board_has_random(id: int) -> bool:
 	for k in BOARD_KINDS:
 		if int(k["id"]) == id and bool(k["random"]):
@@ -150,9 +168,20 @@ static func board_has_random(id: int) -> bool:
 	return false
 
 
-## 该棋盘是不是走「种类」语义（= 爱因斯坦）
-static func is_hat_board(board: int) -> bool:
-	return board == GameConfig.BOARD_HAT
+## 该盘在菜单里的**生效随机位** —— 把"送进来的 random"经两条规则化成的真值：
+##   · 筝形没有随机版 ⇒ 送 true 也必须是 false（否则会走到不存在的生成器分支）；
+##   · 爱因斯坦**恒真** ⇒ 送 false 也必须是 true（它就是那张"每局现长"的盘）。
+## ★★ 2026-11-09：为什么要单列这个函数 —— 这两条规则原先只写在 `effective_choice()` 里，
+##   而菜单状态 `menu.gd::_sel_board_random` 由 `_select_board_pair()` 自己算一遍
+##   （`random and board_has_random(b)`）。于是「爱因斯坦传 false」时出现**两处打架**：
+##   状态位 = false，而 `GameConfig.board_random_shape` = true ⇒ 下拉回显按 false 去查
+##   （靠同 id 回退才没露馅）、落盘写 `rand_shape=0`、自检两条判据互斥必有一红。
+##   这正是本工程反复踩的"同一个判据两处各写一遍"（§8 一处写一处读 / §71 判据不许重实现）。
+##   ⇒ 现在**只有这一处**决定随机位真值，状态侧与配置侧都从它取值。
+static func board_random_effective(id: int, random: bool) -> bool:
+	if id == GameConfig.BOARD_HAT:
+		return true
+	return random and board_has_random(id)
 
 
 ## ★★ 2026-11-06 拆成两套槽位表（原来是**一个** `slots()` 同时被两种语义用）：
@@ -160,25 +189,20 @@ static func is_hat_board(board: int) -> bool:
 ##   ⇒ 同一个数组"碰巧"两种语义都对。三档改成 9×9/13×13/19×19 之后，小档是 `SMALL=3`，
 ##   再共用就会让**种类**被当成 3/1/2 去查表（第三个种类查不到 → 标签变「?」）。
 ##   ⇒ 「索引即契约」这一族坑的第二次兑现：**语义不同就必须两张表**。
-static func size_slots() -> Array:
+## ★★ 2026-11-09：只剩一张表了（种类行删除）—— **但函数名保留 `size_slots()`**，
+##   因为它是「二级行槽位 = 大小三档」这句话的唯一落点，改名会牵动 10+ 调用点却零收益。
+## 尺寸槽位表。★ 2026-11-26 加 `board` 参数：**向日葵只有中小两档**（旧名「九曜」已弃用）。
+##   为什么砍掉大档：这张盘的完整上限就是 126 格 —— 实测 130/144/160/177 的外圈都会长出
+##   犬牙状突块（用户口令「就不做大档了，只留下中小两档」）。
+##   默认 -1 = 三档 ⇒ 原有调用点（含自检 ①「须 3」）**一律不变**，
+##   只有「建项 / 回显 / 点击」三处传当前盘（见 menu.gd）。
+static func size_slots(board: int = -1) -> Array:
+	if board == GameConfig.BOARD_NONA:
+		return [GameConfig.SMALL, GameConfig.STANDARD]
 	return [GameConfig.SMALL, GameConfig.STANDARD, GameConfig.ENHANCED]
 
 
-## 帽子种类的三个槽位号（顺序即显示顺序）。真源 = `HAT_KINDS`，不另抄一份数字。
-static func hat_slots() -> Array:
-	var out: Array = []
-	for k in HAT_KINDS:
-		out.append(int(k["id"]))
-	return out
-
-
-## 第 slot 个槽位号 —— **按当前含义**取（尺寸档 or 帽子种类）。调用点必须显式传 `hat_eff`，
-## 这样"这行是三档尺寸还是三种类"在调用点一眼可见（本文件一贯口径）。
-static func slots(hat_eff: bool = false) -> Array:
-	return hat_slots() if hat_eff else size_slots()
-
-
-## 种类 id → 显示名（查不到退回「帽子」，**绝不返回空串** —— 空串会把瓷砖标签清掉）
+## 种类 id → 显示名（查不到退回「海龟」，**绝不返回空串** —— 空串会把标签清掉）
 static func hat_kind_label(id: int) -> String:
 	for k in HAT_KINDS:
 		if int(k["id"]) == id:
@@ -187,11 +211,12 @@ static func hat_kind_label(id: int) -> String:
 
 
 # ---------------- 槽位语义（标签 / 选中态 / 回调三者的**共同**来源） ----------------
-
-## 第 slot 个槽位此刻是什么含义。★ 这是判据本身，不是"再判一遍"。
-static func slot_meaning(hat_eff: bool) -> int:
-	return MEAN_HAT_KIND if hat_eff else MEAN_SIZE
-
+# ⚰️ 2026-11-09 墓碑（名字不许回收）：`slot_meaning()` 已删除。
+#   它是"第 slot 个槽位此刻是什么含义"的唯一判据（种类 / 大小二选一），删除的原因是
+#   **它要判的那件事不存在了**：爱因斯坦只剩海龟 ⇒ 二级行恒为大小三档，没有第二种含义。
+#   ⚠️ 留着它会立刻 Parse Error：`MEAN_HAT_KIND`/`MEAN_SIZE` 两个常量同期删掉了。
+#   下一个人若要恢复"二级行两种含义"，得连常量 + `hat_slots()` + 三个菜单的调用点一起重建，
+#   别只把这两行贴回来。
 
 ## 纯大小档名（不含爱因斯坦分支；手机菜单的「大小」行单独显示用）
 ## 尺寸档 → 显示名。★★ 2026-11-06 改口径（用户口令「统一所有棋盘格数，全部对标常规棋盘的
@@ -200,7 +225,24 @@ static func slot_meaning(hat_eff: bool) -> int:
 ##   ★ 各盘在三档下的**实际**格数略有差异（环数/层数是整数：立方体 57/183/381、
 ##     筝形 72/162/288、雪花 72/144/408 …）—— 标签表达的是"对标哪张常规盘"，
 ##     精确格数由 game.gd 的档位表负责，别在标签里写死格数（否则五张盘要五套标签）。
-static func size_label(slot: int, _board: int) -> String:
+static func size_label(slot: int, board: int) -> String:
+	# ★ 向日葵特例（2026-11-26）：这张盘的格数上限被压到 126（九重准周期密铺的外圈天然不齐，
+	#   盘越大外圈越乱 ⇒ 只留中心区，见 game.gd `nona_target_max`）。
+	#   三档实际只有 66 / 95 / 126 格 ⇒ 再挂「9×9/13×13/19×19」会直接误导（19×19 档是 126 格），
+	#   所以只写小/中/大。这是 `size_label()` 的 `board` 参数存在的唯一理由。
+	if board == GameConfig.BOARD_NONA:
+		match slot:
+			GameConfig.SMALL:
+				return "小"
+			GameConfig.STANDARD:
+				return "中"
+			GameConfig.ENHANCED:
+				# 向日葵菜单里**没有大档**（`size_slots()` 只给两档），旧配置/命令行仍可能带大档进来，
+				# 而 game.gd 会把它夹到中档 ⇒ 标签也必须说"中"，不能写成"大"（否则显示与实际不符）。
+				return "中"
+			GameConfig.RANDOM:
+				return "随机（旧）"
+		return "?"
 	match slot:
 		GameConfig.SMALL:
 			return "9×9"
@@ -213,26 +255,16 @@ static func size_label(slot: int, _board: int) -> String:
 	return "?"
 
 
-## 第 slot 个槽位在当前「有效选中棋盘」下的显示名。
-## ★ 唯一真源：建项、切棋盘后改写、手机菜单的选项块 —— 都调它。
-##   传 `hat_eff` 而不是让函数自己去问某个菜单的状态：这样"标签用哪套语义"在调用点可见。
-static func slot_label(slot: int, hat_eff: bool, board: int) -> String:
-	if hat_eff:
-		return hat_kind_label(slot)
+## 第 slot 个槽位的显示名。★ 唯一真源：建项、切棋盘后改写、手机菜单的选项块 —— 都调它。
+## ★★ 2026-11-09：「种类语义」删除 ⇒ 恒为大小三档（`board` 参数留给 `size_label()` 的按盘特例，
+##   目前无盘用它，但签名别动 —— 调用点太多，且将来加"某盘尺寸名不同"时还得走这里）。
+static func slot_label(slot: int, board: int) -> String:
 	return size_label(slot, board)
 
 
-## 第 slot 个槽位的选中态。与 `slot_label` **共用同一个 `hat_eff` 判据**，
-## 保证「黑砖」与「标签」永远指同一件事。
-static func slot_selected(slot: int, hat_eff: bool, sel_size: int, sel_hatkind: int) -> bool:
-	return sel_hatkind == slot if hat_eff else sel_size == slot
-
-
-## 点击第 slot 个槽位后**应当**落到哪一套状态上：返回 `{"size": n}` 或 `{"hat_kind": n}`。
-## ★ 这就是「回调」那一条腿 —— 含义在**点击那一刻**由 `hat_eff` 现判，于是回调与标签结构上
-##   不可能打架（2026-09-19 的修复要点）。两个菜单都该用它来决定写哪个状态字段。
-static func slot_activation(slot: int, hat_eff: bool) -> Dictionary:
-	return {"hat_kind": slot} if hat_eff else {"size": slot}
+## 第 slot 个槽位的选中态。与 `slot_label` **同源**，保证「选中态」与「标签」永远指同一件事。
+static func slot_selected(slot: int, sel_size: int) -> bool:
+	return sel_size == slot
 
 
 # ---------------- 有效选择 / 写入 GameConfig ----------------
@@ -249,30 +281,36 @@ static func slot_activation(slot: int, hat_eff: bool) -> Dictionary:
 ## ★★ 2026-11-06：多了第四根轴 `random`（棋盘「XX随机」= 形状随机，格数照档）。
 ##   它必须和 board/size 一起从**同一处**产出 —— 分头各判一次就会出现
 ##   「下拉显示彭罗斯随机、开局却是固定盘」这种鬼状态（本工程在完全同型的地方踩过三次）。
+## ★★ 2026-11-09：两条新规矩（爱因斯坦只剩海龟 + 默认随机）：
+##   ① `hat_kind` 恒收口到 **HAT_TURTLE**：菜单里没有别的可选项，任何来源（旧记录 / 手改文件 /
+##      旧仪器路径）送来的 0/2 都在这里被吃掉 ⇒ "菜单选了帽子"这种状态在结构上不再可能。
+##      ⚠️ 只吃**菜单口径**；`--hatkind=` 这类命令行/仪器走的是 `GameConfig` 直写，不经过这里。
+##   ② 爱因斯坦的 `random` **恒为真**（用户口令「默认随机棋盘」）：它那一项本身就是随机项，
+##      而旧记录/旧配置里 `rand_shape=0` 会算出 false ⇒ 必须在这里兜住，否则老玩家切到爱因斯坦
+##      会拿到一张"每局都一模一样的固定盘"（而且它现在也是同一颗种子 ⇒ 更难察觉）。
 static func effective_choice(board: int, sel_size: int, sel_hatkind: int,
 		random: bool = false) -> Dictionary:
 	var b: int = board
 	if b < 0:
 		b = GameConfig.BOARD_PENROSE
-	# ★ 该盘没有随机版（筝形 / 爱因斯坦）时**强制回落固定**：`BOARD_KINDS` 里没有那一项，
-	#   任何来源（旧配置、手改文件、将来别的菜单）传来 true 都必须被吃掉 ——
-	#   否则要么走到一个**不存在随机生成器**的分支（筝形），要么让菜单去选一个
-	#   已经下线的「爱因斯坦随机」下标（11-07 删），盘面/UI 描述静默不一致。
-	var rs: bool = random and board_has_random(b)
+	# ★ 生效随机位:唯一真源 `board_random_effective()`（筝形夹掉真 / 爱因斯坦强制真）。
+	#   别在这里再写一遍那两条规则 —— 菜单状态侧调的是同一个函数。
+	var rs: bool = board_random_effective(b, random)
+	var hk: int = GameConfig.HAT_TURTLE  # 只剩海龟（见上面 ①）
 	return {
 		"board": b,
 		"size": sel_size,
-		"hat_kind": sel_hatkind,
+		"hat_kind": hk,
 		"random": rs,
 	}
 
 
 ## **唯一**把选项写进 `GameConfig` 的地方（铁律 8）。`ch` 来自 `effective_choice()`。
-## ⚠️ 只管这 3 个字段：「落盘上一局」（`save_last_match`）带难度/对战方式、还带"自动化运行不落盘"
+## ⚠️ 只管这几个字段：「落盘上一局」（`save_last_match`）带难度/对战方式、还带"自动化运行不落盘"
 ##    的判断，那是菜单自己的事，别塞进来。
 static func apply_choice_to_config(ch: Dictionary) -> void:
 	GameConfig.board_type = int(ch.get("board", GameConfig.BOARD_PENROSE))
-	GameConfig.hat_kind = int(ch.get("hat_kind", GameConfig.HAT_HAT))
+	GameConfig.hat_kind = int(ch.get("hat_kind", GameConfig.HAT_TURTLE))
 	GameConfig.board_size = int(ch.get("size", GameConfig.STANDARD))
 	# ★ 2026-11-06 第四根轴（棋盘「XX随机」）
 	GameConfig.board_random_shape = bool(ch.get("random", false))
@@ -324,8 +362,9 @@ static func restore_state(d: Dictionary) -> Dictionary:
 	var sz_raw: int = int(d.get("size", GameConfig.STANDARD))
 	# ★ 2026-11-06：随机形状位。`rand_shape` 是**新增可选字段**（缺 = 旧记录），
 	#   旧记录里 `size == RANDOM` 就是"随机盘" ⇒ 由 `_migrate_random()` 一并迁过来。
-	#   该盘没有随机版（筝形 / 爱因斯坦）时强制回落固定 —— 与 `effective_choice()` 同一口径。
-	var rs: bool = _migrate_random(sz_raw, int(d.get("rand_shape", 0))) and board_has_random(bid)
+	# ★★ 2026-11-09：两条口径（筝形夹掉真 / 爱因斯坦强制真）统一问
+	#   `board_random_effective()` —— 别在这里再写一遍，它是**唯一**真源。
+	var rs: bool = board_random_effective(bid, _migrate_random(sz_raw, int(d.get("rand_shape", 0))))
 	return {
 		"board": bid,
 		"random": rs,
@@ -334,8 +373,9 @@ static func restore_state(d: Dictionary) -> Dictionary:
 		#   所以映射成 STANDARD 而不是直接夹取（直接 clampi 会把 0 夹成"最小档"= 9×9，盘突然小一半）。
 		#   其它越界值仍然夹回三档里最接近的那一档。
 		"size": _migrate_size(sz_raw),
-		"hat_kind": clampi(int(d.get("hat_kind", GameConfig.HAT_HAT)),
-			GameConfig.HAT_HAT, GameConfig.HAT_SPECTRE),
+		# ★ 2026-11-09：只剩海龟一种 ⇒ 旧记录里的 0/2 一律收口成海龟（原来只是 clampi）。
+		#   动的是**菜单口径**：`--hatkind=` 与旧棋谱复盘走 `GameConfig`/谱头字段，不受影响。
+		"hat_kind": GameConfig.HAT_TURTLE,
 		"diff": clampi(int(d.get("diff", 1)), 0, 2),
 		# ★ 2026-10-13：LUDII 已退役（用户口令「彻底砍掉 Ludii」）⇒ 这里只剩 VS_AI 一个放行项。
 		#   仍**不采纳** ONLINE —— 理由见函数头那段（恢复它会让人一进菜单就站在联机入口上）。
@@ -347,7 +387,19 @@ static func restore_state(d: Dictionary) -> Dictionary:
 		#     这里仍然只在 `mode` 这一栏收发 LOCAL/VS_AI 两个值（哨兵 100 永远不进文件），
 		#     疾风那一档走 `xg`。两个字段**合成 `_sel_mode` 一个状态**的活由菜单侧
 		#     （`menu.gd::_apply_last_match`）干，本文件保持与手机菜单/棋谱共用的原样。
-		"xg": clampi(int(d.get("xg", 0)), 0, 1),
+		#   ★★ 2026-11-24：夹取上限从 **1 改成 3** —— 这不是放宽，是**修一个静默降档**：
+		#      `menu.gd::_apply_last_match()` 里一直有 `kind == 3 → MODE_YEMA` /
+		#      `kind == 2 → MODE_LIUSHUI` 两条分支，而这里把值夹到 1 ⇒ **两条分支永远走不到**
+		#      ⇒ 上一局选「流水」/「野马」、关掉游戏再打开，菜单会显示「疾风」、下一局也下成疾风。
+		#      没有一条判据会红（`--modeltest` ⑥ 当年只断了"5 夹到 1"，那是只有两档时的口径）。
+		#      `_sel_kind_code()` 的取值范围是 0..3，所以这里必须与它同界。
+		#      ⚠️ 旧记录只有 0/1 ⇒ 逐字节退化成旧行为（§111）；手改文件写 5 ⇒ 夹到 3（野马）。
+		"xg": clampi(int(d.get("xg", 0)), 0, 3),
+		# ★ 2026-11-24：主菜单「执色」（0=执黑 / 1=执白，落到 `GameConfig.practice_side`）。
+		#   与 `rand_shape` 同一套**新增可选**口径：旧记录缺它 ⇒ 0（执黑）。
+		#   ★ 夹取 0/1：文件被手改过也不至于把 `practice_side_color()` 推到未定义分支
+		#     （那会让玩家和 AI 拿到同一个颜色 ⇒ 落色互补那条判据才红，而开局不报错）。
+		"side": clampi(int(d.get("side", 0)), 0, 1),
 	}
 
 

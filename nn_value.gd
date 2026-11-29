@@ -283,19 +283,6 @@ func _rebuild_lut() -> void:
 # ---------------------------------------------------------------------------
 #  局面
 # ---------------------------------------------------------------------------
-## `board[v]` 为 0/1/2（或缺失 = 0）。
-func set_state_board(board: Dictionary) -> void:
-	if _state.size() != n:
-		_state = PackedInt32Array()
-		_state.resize(n)
-	var ne := 0
-	for v in n:
-		var c := int(board.get(v, 0))
-		_state[v] = c
-		if c == 0:
-			ne += 1
-	_n_empty = ne
-
 
 ## `board` = 逐点 0/1/2，值域与 `AIEngine._b` 的 `PackedByteArray` 完全一致
 ##（引擎侧 `EMPTY=0 / BLACK=1 / WHITE=2`）。
@@ -427,12 +414,6 @@ func value_of(ply: int, color: int) -> float:
 	last_us = Time.get_ticks_usec() - t0
 	return out * scale
 
-
-## 只跑前向、不管木速（给对拍用；`value_of` 里已经记 last_us）。
-func value_of_state(state: String, ply: int, color: int) -> float:
-	if not set_state_string(state):
-		return 0.0
-	return value_of(ply, color)
 
 
 ## 引擎热路径专用：喂盘面 + 直接出分。

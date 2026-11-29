@@ -30,7 +30,6 @@ SteamNet="*res://steam_net.gd"
 
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-window/handheld/orientation=1
 
 [physics]
 

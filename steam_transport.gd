@@ -83,7 +83,15 @@ func start(lobby_id: int, role: String, peer_override: int = 0) -> Error:
 
 	if role == "host":
 		_lobby_id = 0
-		if not SteamNet.create_lobby():
+		# ★★ 2026-11-09：房间可见性（用户口令「好友联机不单列，建房时选仅好友就行」）。
+		#   真源 = `GameConfig.lobby_visibility`（菜单建房那一刻写进来）。
+		#   ⇒ 公开大厅 = `k_ELobbyTypePublic`，仅好友 = `k_ELobbyTypeFriendsOnly`。
+		#   ⚠️ 默认**公开**（常规大厅口径）；仅好友的房**不会**出现在公开列表里，
+		#     好友靠 Steam 好友界面 / 房间号加入 —— 这正是"好友联机"该有的样子。
+		var ltype: int = SteamNet.LOBBY_TYPE_FRIENDS_ONLY \
+				if GameConfig.lobby_visibility == GameConfig.LOBBY_VIS_FRIENDS \
+				else SteamNet.LOBBY_TYPE_PUBLIC
+		if not SteamNet.create_lobby(ltype):
 			_fail("createLobby 调用失败")
 			return ERR_CANT_CREATE
 		print("[Steam] 建房中（lobby_id 由回调给出）…")

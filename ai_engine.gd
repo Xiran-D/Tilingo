@@ -1274,6 +1274,17 @@ var _ldm_nodes := 0
 var _ld_cache := {}
 var last_ld_bailouts := 0              # 超预算次数（自检盯着，恒为 0 才说明预算够）
 
+# ---- 后台思考线程的收尾句柄（2026-11-28）----
+## `choose_move_async()` 起的那条线程。★ 必须是**成员**，不能是协程局部变量：
+## 局部引用只在"协程恢复并跑完"时才释放；而协程**可能永远不恢复**（思考中换场景 / 关窗口），
+## 那时 `Thread` 引用归零时线程仍在跑 ⇒ 析构未 join 的线程 ⇒ 原生崩溃。
+## 收尾入口：`game.gd::_exit_tree()` → `join_async_thread()`。
+## ⚠️ 与 2026-11-28 `music.gd` 预热任务（`_pw_infly` 只 clear 不 join）是同一族缺陷。
+var _async_th: Thread = null
+## 是否已由 `join_async_thread()` 收尾。协程恢复后靠它**跳过第二次**
+## `wait_to_finish()`（二次等待会报错），直接读自己那份 `box` 的返回值。
+var _async_closed: bool = false
+
 
 ## 取「本串的眼位空间」，返回点数（点号写入 _ld_pts[0..ret)）；
 ## 「是否完全封闭」写进 _ld_sealed —— 不封闭（外面还有出路）就不能判无条件活。
@@ -5062,21 +5073,60 @@ func _obvious_root(root: MNode) -> bool:
 func _search_entry(board_snapshot: Dictionary, ko: int, ai: int) -> int:
 	return choose_move(board_snapshot, ko, ai)
 
+## 线程入口（结果写进共享 `box`）。★ 为什么不靠 `wait_to_finish()` 取返回值：
+## 退出时可能由 `join_async_thread()` **抢先** join，协程恢复后就不许再等一次 ⇒
+## 返回值必须放在双方都能读的地方。`box` 是协程的局部变量，join 侧从不读它。
+func _search_entry_box(board_snapshot: Dictionary, ko: int, ai: int, box: Dictionary) -> void:
+	box["mv"] = choose_move(board_snapshot, ko, ai)
+
+
 ## 协程版主入口：搜索在后台进行，主线程每帧让出、界面不冻结。
 ## 用法：var mv: int = await ai_engine.choose_move_async(board, ko_point)
 func choose_move_async(board_dict: Dictionary, ko: int, ai: int = -1) -> int:
 	var snap: Dictionary = {}
 	for k in board_dict.keys():
 		snap[k] = int(board_dict[k])
+	# 上一手若还挂着（正常不会：`_start_ai_turn()` 的 `is_ai_thinking` 闸挡着）⇒ 先收干净，
+	# 否则下面覆盖 `_async_th` 就等于把那条线程变成没人 join 的孤儿。
+	if _async_th != null:
+		join_async_thread()
+	var box := {"mv": -1}
 	var th := Thread.new()
-	th.start(_search_entry.bind(snap, ko, ai), Thread.PRIORITY_NORMAL)
+	var err: int = th.start(_search_entry_box.bind(snap, ko, ai, box), Thread.PRIORITY_NORMAL)
+	if err != OK:
+		# 起不了线程就退回同步（宁卡一下，不静默不出手）
+		push_warning("[AIEngine] 异步思考线程启动失败 err=%d，退回同步" % err)
+		return choose_move(snap, ko, ai)
+	_async_th = th
+	_async_closed = false
 	var tree := Engine.get_main_loop() as SceneTree
 	while th.is_alive():
 		if tree != null:
 			await tree.process_frame
 		else:
 			OS.delay_msec(4)
-	return int(th.wait_to_finish())
+	if _async_closed:
+		# 场景退出那条路已经 join 过 ⇒ 只能读结果，不能再 wait 一次
+		return int(box.get("mv", -1))
+	_async_closed = true
+	_async_th = null
+	th.wait_to_finish()
+	return int(box.get("mv", -1))
+
+
+## 场景退出前收尾：join 在飞的后台思考线程（`game.gd::_exit_tree()` 调）。
+## ★ 不 join 的后果见 `_async_th` 的注释：协程随场景销毁不再恢复 ⇒ 线程活过对象销毁 ⇒ 原生崩溃。
+## ★ 阻塞上限 = 一次搜索的时间预算（`time_budget_ms`，默认 800ms），只在离场那一下付。
+##   **别改成"丢任务不 join"** —— 那正是崩因；`wait_to_finish()` 是唯一的合法释放。
+func join_async_thread() -> void:
+	var th := _async_th
+	if th == null:
+		return
+	_async_th = null
+	_async_closed = true
+	th.wait_to_finish()
+
+
 ## 给定当前棋盘与劫点，返回 AI 落子瓷砖号（-1 表示停一手）
 func choose_move(board_dict: Dictionary, ko: int, ai: int = -1) -> int:
 	if ai != -1:

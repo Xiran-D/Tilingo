@@ -18,7 +18,12 @@ extends Control
 #       ★ 2026-10-15b：「人机」改名「磐石」；且「磐石」「疾风」不再是"父档 + 标记"，
 #         而是 `_sel_mode` 的两个**并列取值**（详见 `MODE_XGAI` 常量处的注）。
 #   行4 开始（按当前选择直接进对局）
-#   底栏 练习 / 棋谱 / 对弈 / 设置 —— 四个面板**共用同一份真源**，位置尺寸四页一致。
+#   底栏 练习 / 残局 / 对弈 / 设置 / 退出 —— **五个面板共用同一份真源**，位置尺寸五页一致。
+#       ★ 2026-11-09：新增第五块「退出」（**动作砖**：没有 `page_id` ⇒ 永远不亮，
+#         点它走 ESC 那条同一条退出确认入口；见 `_footer_entry_descriptors()`）。
+#       ★ 2026-11-15：「残局」进第二档（`PAGE_ENDGAME`）。底栏因此是**五块**，
+#         其中四块是面板入口、一块是动作砖。⚠️ 与 11-14「棋谱搬出底栏」并存时要记住：
+#         棋谱是"回头看"，残局是"现在下一局"—— 前者从属对弈，后者是主路径。
 #   ⚰️ 2026-10-12（名字不许回收）：原「行3 = 选『人机』后简单/普通/困难三块与它等大、四块拼成
 #      一个大菱形向右侧折叠」**整族删除**（用户口令「对战方式那里只留本地、人机两个选项，
 #      人机默认最难，不需选择难度」）⇒ 本行回到"每块都是一个完整的对战方式"这个形状。
@@ -72,6 +77,16 @@ const TILE_INK_REACH: float = TILE_OUTLINE_W * 0.5 + TILE_GLOW_W_MAX * 0.5   # =
 ## 立体感在"最小的那些砖"上退回不存在（`--menutest` ⑩n 直接断这一条）。
 ## ★ 它的上界由 `TILE_RELIEF_BEVEL_MAX_FRAC` 兜住（极小砖上地板会超过半高）。
 const TILE_RELIEF_BEVEL_MIN: float = TILE_INK_REACH + 2.0                   # = 7.0
+## 斜面环宽度的**圆角上限**（相对圆角半径的占比）—— `_tile_relief_bevel()` 的第二道上界。
+## ★★★ 2026-11-11 实测踩到（`--settest` 日志里 400 条 `Invalid polygon data, triangulation failed`）：
+##   圆角矩形按边法线内移 `t` 时，**圆弧那一段的内半径 = `cr − t`**；`t > cr` 就变成负半径
+##   ⇒ 内轮廓在四个角上**自己翻折**，逐个四边形**三角化失败**（那一圈斜面环**一笔都没画出来**）。
+##   真实窗口里底栏按钮半高 ≈ 22 ⇒ 斜面 = max(7, 4.5) = 7 < 圆角 10，**碰巧安全**；
+##   而 headless / 竖屏视口更高 ⇒ 半高 61.5 ⇒ 斜面 = 12.31 > 10 ⇒ 当场翻折。
+##   ★ 这就是"只在某一档尺寸下坏掉"的静默缺陷：判据 ⑩d/⑩h 量的是"环宽 vs 半高"与"内面积 < 外面积"，
+##     翻折之后这两条**照样全绿**（翻折的环面积仍然更小）⇒ 只有"逐四边形朝向"才看得见。
+##   ⚠️ 别改成"把圆角调大"绕过：圆角是观感旋钮，斜面上限是几何约束，两者不该互相绑架。
+const TILE_RELIEF_BEVEL_CORNER_CAP: float = 0.85
 const TILE_FACE_DARKEN: float = 0.22    # 凹陷态面色的压暗幅度
 ## 斜面环/厚边从"面色"派生的两档明暗：亮边 = 面的提亮，暗边 = 面的压暗。
 ## ★ 都用 `Color.lightened/darkened` 从**当前面色**派生，不写死颜色 —— 换主题时自动跟着走。
@@ -87,6 +102,14 @@ const PAGE_SETTINGS: int = 1
 const PAGE_RECORDS: int = 2
 ## 联机大厅页（同上）。
 const PAGE_LOBBY: int = 3
+## 残局页（2026-11-15，底栏第二个入口）。★ 同样是**末尾追加**：`_page` 的值会外溢到判据与
+##   回放路径，插在中间会让旧值含义漂移。
+## ★★ 为什么残局最终是**独立页**而不是棋谱页里的一个页签：
+##   用户先要「残局作为棋谱的一个重要功能」（→ 棋谱页加页签），看到成品后判断
+##   「这样不是很容易找到，还是按照之前的在底栏放5个按钮吧」
+##   ⇒ 入口回到**底栏第五档**。功能本身（题目列表 + 开始）一字未改，只是换了门口 ——
+##   这也是 11-14 那次「棋谱从底栏搬进对弈」的镜像教训：**入口的可见性靠位置，不靠从属关系**。
+const PAGE_ENDGAME: int = 4
 
 # 对战方式
 ## ⚠️ 这四个常量是 `_sel_mode` 的**取值域**，而 `_sel_mode` 是"此刻选中哪一块瓷砖"的**唯一真源**。
@@ -136,9 +159,17 @@ const MODE_LIUSHUI: int = 101
 ##   野马是神经网络（17 维点级特征 + 手上这点权重）+ 磐石搜索读深。
 const MODE_YEMA: int = 102
 
-# 联机方式（线上模式下那一行；★ 第 5 步后剩「邀请好友」+ 2026-10-01 加回「联机大厅」两瓣）
-const NET_INVITE: int = 0    # 邀请好友：Steam 建房拿房间号 / 输房间号加入
-const NET_LOBBY: int = 1      # 联机大厅：浏览公开大厅、看昵称+胜率、点选加入（不再手输房间号）
+# ⚰️ 2026-11-09 墓碑（名字不许回收）：这里原有联机**两档**常量
+#   `NET_INVITE`（好友联机）/ `NET_LOBBY`（公开大厅）与 `DUEL_TAB_ORDER`。
+#   用户口令「对弈页要大改…好友联机不单列，想好友联机就在建房时选仅好友就行，
+#   一切都按照常规的游戏联机大厅做」⇒ 两档整族删除：**好友联机不再是并列的一档**，
+#   它降级成**建房时的一个选项**（房间可见性），大厅则是本页唯一视图。
+#   ⇒ 旧判据（⑤/⑫a/⑫b/S85 等）随两档一起退役，编号不复用。
+#
+# 房间可见性（**建房时**选；常规联机大厅口径：默认公开，好友局由玩家自己选）。
+# ★ 真源在 `GameConfig`（菜单写、对局侧读 —— 同一个值必须只有一处定义）。
+const LOBBY_VIS_PUBLIC: int = GameConfig.LOBBY_VIS_PUBLIC    # 公开大厅：任何人都能看到并加入
+const LOBBY_VIS_FRIENDS: int = GameConfig.LOBBY_VIS_FRIENDS  # 仅好友：只有 Steam 好友能看到并加入
 ## 左侧联机面板里「加入」按钮的**固定**宽度（面板总宽是算出来的，只有它写死）。
 ## ★ 为什么要拆成常量：`_fit_online_panel_children()` 用「内宽 − JOIN_BTN_W − 间隙」
 ##   反推输入框宽度；这个式子里的"按钮宽"是面板唯一**不随宽度变**的一维，拆出来才不会
@@ -160,24 +191,27 @@ const BOARD_HAT: int = GameConfig.BOARD_HAT             # 爱因斯坦棋盘（�
 # GameConfig.BOARD_GRID(1) = 经典 19×19 网格盘，2026-09-15 下线（AI 位置先验对它系统性不利），
 # 编号不再复用 —— 详见 game_config.gd 的注释。
 
-## 爱因斯坦（帽子家族）的三个种类。**菜单里「爱因斯坦」那一项的第二级不是尺寸行，而是这一行**：
-## 三个种类都只做随机盘（约 200 格），所以原来那行 随机/标准/加强 对它没有意义。
-## 值取自 GameConfig.HAT_*（= Tile(a,b) 的 a/b 取值），种类只换瓦片的两组边长，不动拓扑。
+## 爱因斯坦（帽子家族）的瓦片种类。**2026-11-09 起只剩海龟一项**（用户：三种盘图相同，留一种就够）。
+## ★ 表留着（不是残渣）：① 名字真源 `hat_kind_label()`；② 自检能断言「表里只剩一项」——
+##   谁把另两档加回菜单，判据当场红；③ 落盘字段 `hat_kind` 仍要一个合法收口值。
+## ⚠️ 生成器没动：`HAT_HAT` / `HAT_SPECTRE` 仍在 `GameConfig` 里，`--hatkind=` / 旧棋谱照样能生成。
 ## ★ 2026-09-23：清单搬到了 `MenuModel`（两个菜单共用**同一份**数据层，见该文件头注释）。
-## 这里保留同名常量**别名**，让本文件原有的几十处引用一行都不用改 ——
+## 这里保留同名常量**别名**，让本文件原有的引用一行都不用改 ——
 ## 数据只有一份、名字不变，这比"全量改名"安全得多（改名要动几十处，漏一处就是静默错位）。
 const BOARD_KINDS: Array = MenuModel.BOARD_KINDS
 const HAT_KINDS: Array = MenuModel.HAT_KINDS
 
 ## 棋盘清单的**说明**保留在这里（清单本身在 `MenuModel.BOARD_KINDS`）：
-## ★★ 2026-11-07 最终形态 —— **8 个下拉选项**，不是瓷砖、也不是循环行：
+## ★★ 2026-11-09 最终形态 —— **8 个下拉选项**，不是瓷砖、也不是循环行：
 ##   · 彭罗斯 / 彭罗斯随机 / 立方体 / 立方体随机 / 筝形 / 雪花 / 雪花随机 / 爱因斯坦；
 ##   · 「XX随机」= 同一格数档下**形状随机**（`GameConfig.board_random_shape`），格数仍由
 ##     小/中/大三档决定 —— 与"随机盘型/随机档"都不是一回事，见 `GameConfig.board_random_shape` 的注；
-##   · **筝形没有随机版**（生成器不支持）；**爱因斯坦也没有**（非周期单瓦片密铺，本身就随机，
-##     11-07 用户裁决删掉冗余的「爱因斯坦随机」）⇒ 只有 8 项而不是 10 项；
+##   · **筝形没有随机版**（生成器不支持）；**爱因斯坦那一项本身就是随机项**（每局现场长不同形状），
+##     所以它同时占掉"固定 + 随机"两格 ⇒ 仍是 8 项而不是 9 项；**没有**「爱因斯坦随机」这个别名项
+##     （11-07 用户裁决删别名，11-09 二次确认：它本来就是随机的，再加"随机"是重复）；
 ##   · 占位项（`敬请期待①②`）**整族删除** —— 它们只为撑满旧的循环行周期。
-## 二级行（大小 / 种类）仍然是瓷砖，语义判据见 `MenuModel.slot_meaning()`。
+## 二级行恒为大小三档（9×9 / 13×13 / 19×19）：爱因斯坦的「种类」行 2026-11-09 整行删除，
+## 于是全菜单不再有"同一个 group 承载两种含义"那种结构。
 
 # 瓷砖标签排版：文字放在瓷砖「外侧」——主按钮置于上顶点之上，折叠子项置于远离折叠中心的一侧，
 # 保证文字既不与瓷砖边缘线交叠，也不压住中心的黑子标记。
@@ -230,9 +264,6 @@ const TILE_GAP_RATIO: float = 1.1
 ## 原先半径被硬编码上限钉死（78）：块偏小、整行只占视口约 36%，这才是"横向紧凑"的主因。
 ## 高度项仍是最紧的约束（行带高约 167 → R≈52），故同时收紧了行带上下留白来释放高度。
 const ROW_WIDTH_RATIO: float = 0.60
-## 竖屏行带高度上限的余量系数（见 `_portrait_band_cap()`）：1.10 = 让宽度顶满之后
-## 每边再留 ~10% 呼吸位。调到 1.0 时正好顶满（标签可能贴到上一行下顶点），别往下调。
-const PORTRAIT_BAND_SLACK: float = 1.10
 ## 一行 3 块并排时的总宽系数：3 块本体(6R) + 2 个间隙(2*TILE_GAP_RATIO*R)。
 ## 由 TILE_GAP_RATIO 推导，改间距时不必再手改这里的数字。
 const ROW_SPAN: float = 6.0 + 2.0 * TILE_GAP_RATIO
@@ -246,6 +277,11 @@ const ROW_HEAD_CLEAR: float = 6.0
 ## 行带底往上留出的呼吸位（像素）：块本体下沿与行带底之间至少留这么多，
 ## 免得下一行的行标题紧贴上一行的瓷砖下顶点。
 const ROW_HEAD_PAD: float = 8.0
+## 下拉行里"行标题"与下拉之间的横向净空（2026-11-24 标题改为横排时新增）。
+## ★ 太小时标题会贴着下拉边框（看起来像下拉的一部分）；太大时窄视口下标题被挤向左沿。
+## ★ 判据侧不单独量它 —— 它由 `--boardtest` 的"居中 / 不越沿"两条间接兜住
+##   （标题位置是从控件左沿反推的，控件一挪标题跟着挪）。
+const SIDE_HEAD_GAP: float = 14.0
 ## 相邻两行之间的**显式行间距**（像素）—— 直接进 `_layout_setup()` 的行带高度预算：
 ##   `bandH = (bottom0 − top0 − ROW_ROW_GAP·(行数−1)) / 行数`
 ##
@@ -253,7 +289,8 @@ const ROW_HEAD_PAD: float = 8.0
 ##   一道**下让保险**（防块下沿贴住下一行文字；一次实测 484.7 == 484.7 的产物），
 ##   行与行之间其实**没有任何显式间距** —— 行带首尾相接，视觉间距全靠 `_tile_base_r()`
 ##   的纵向余量**间接**给出。那个量拧不动（改它要动 `by_b` 公式）⇒ 行距根本拉不开。
-##   现在把它提成**行距的唯一真源**，四行各扣一份 ⇒ 行距成为一个可以直接拧的旋钮，
+##   现在把它提成**行距的唯一真源**，每行各扣一份（当时 4 行，2026-11-12 起 **3 行**：
+##   大小 / 对战方式 / 开始 —— 棋盘行整行删除）⇒ 行距成为一个可以直接拧的旋钮，
 ##   而"块下沿别贴住下一行"这道保险自动包含在它里面（不必再额外 `× 0.5`）。
 ##
 ## ⚠️ 代价必须说清楚：视口总高是固定的，行距拉大 ⇒ 每行行带变矮 ⇒ 块略小。
@@ -327,12 +364,13 @@ var _items: Array[Dictionary] = []
 var _section_labels: Array[Dictionary] = []  # 设置屏各行的小标题（非点击）
 var _row_label_y: Dictionary = {}            # { group: 行标题 y }，折叠展开后锚点标签落位用
 ## 最近一次 `_layout_setup()` 真正使用的行带高度与行带间距（竖屏收敛后 `_band_h` < 等分高度）。
-## ★ 供 `_row_fit_test()` 报告与 `--portraittest` 断言读 —— **布局写、测试读**，
+## ★ 供 `_row_fit_test()` 报告读 —— **布局写、测试读**，
 ##   测试侧绝不自己再推一遍（本项目在"测试自己重算几何"上返工最多）。
 var _band_h: float = 0.0
 var _band_gap: float = 0.0
 ## 最近一次 `_layout_setup()` 真正采用的**全页统一瓷砖尺寸**（`_tile_uniform_box()` 的产物）。
-## ★ 同 `_band_h` 一条纪律：**布局写、测试读**。四行内容 + 底部入口行都由它派生，
+## ★ 同 `_band_h` 一条纪律：**布局写、测试读**。各行内容 + 底部入口行都由它派生
+##   （行数见 `_main_row_roster()`；2026-11-12 起内容行是 3 条 → ↩️ 2026-11-24 回到 **4** 条），
 ##   判据若自己再推一遍（`_row_radius` / `_row_fit` 那一支），量的就是另一种块宽 ——
 ##   这正是 2026-10-16 之前"判据读数与真机分辨率静默分叉"的老坑。
 var _uni_box: Dictionary = {}
@@ -355,16 +393,50 @@ var _uni_box: Dictionary = {}
 #   `_commit_board_pending()`、`_eff_board()`、`_process` 里那段缓动）**整族删除**。
 #   起因：用户口令「选项太多了，就改成下拉列表选择」⇒ 棋盘行从"一排瓷砖"变成
 #   一个 `OptionButton`，而"整行平移/贴着选中块展开"这套动画只对瓷砖成立。
-var _board_opt: OptionButton = null           # 棋盘下拉（PAGE_MAIN 建、切页销毁）
+# ↩️ 2026-11-24 **墓碑撤销**：`_board_opt`（棋盘下拉）复活。
+#   上午按口令「和人机对战就改成在选棋盘环节指定棋盘、黑白，这样练习菜单的棋盘选项就
+#   用不到了，删掉」整族删掉；**2026-11-24** 口令改成「**主菜单还是能选定棋盘最好，对弈模式才
+#   保留随机选盘环节，恢复主菜单的选棋盘按钮**」⇒ 原样装回来（名字沿用旧名：
+#   git 历史里它一直指同一件东西，另起新名反而让"同一个功能两张皮"）。
+#   ★ 随之一起复活：`_build_board_opt()` / `_on_board_opt_selected()` /
+#     `_select_board_option()` / `_set_board_opt_selected()` / `_menu_opt_of("board")` 分支。
+#   ★ 现在的**分工**（这是本轮真正的新口径）：
+#     · 练习（本地 / 人机四档）＝ 菜单里定盘 + 定执色，进局**直接开局**，不再有选盘环节；
+#     · 对弈（联机）＝ 保留「各选一张 → 抽签」的选盘环节（盘由双方现场挑，菜单那张不参与）。
+#   ⚠️ 因此"棋盘行两条路各读各的"是**故意的**，不是重复：菜单写 `GameConfig.board_*`，
+#     联机走 `_board_pick`。别为了"统一"把它们合并 —— 合并后必然有一侧失去语义。
+#   ★ 棋盘**状态**一直是活代码：`_sel_board` / `_sel_board_random` 是"上一局用的那张盘"的
+#     镜像（背景密铺 `_sync_menu_bg()` 与 `last_match.cfg` 落盘要读它）。真源 `_select_board_pair()`。
+# ⚠️ 下面这条注释里提到的行带矩形保留原样（另两个下拉还在用它落位）。
 ## 行带矩形 `{group: Rect2}`（`_layout_setup()` 每轮重写）。
-## 用途：棋盘下拉"落在自己那一行里"的判据（`--boardtest`）；瓷砖行的几何仍由 `_items` 提供。
+## 用途：下拉"落在自己那一行里"的判据（`_board_static_test()`）；瓷砖行的几何仍由 `_items` 提供。
 var _row_bands: Dictionary = {}
-## 主菜单另外两个下拉（2026-11-07 用户口令「干脆把练习菜单的对战方式和棋盘大小也改成下拉菜单」）。
-## ★ 三者（棋盘 / 大小·种类 / 对战方式）**同一套样式与摆位**（`_style_menu_opt()` /
+## 主菜单的四个下拉（2026-11-07 用户口令「干脆把练习菜单的对战方式和棋盘大小也改成下拉菜单」；
+## 2026-11-24 棋盘那个删了又装回来，同时新增「执色」）。
+## ★ 四者（棋盘 / 大小 / 对战方式 / 执色）**同一套样式与摆位**（`_style_menu_opt()` /
 ##   `_place_menu_opt()`）—— 各写一份就是"某个下拉风格不一致"的来源。
+var _board_opt: OptionButton = null
 var _size_opt: OptionButton = null
 var _mode_opt: OptionButton = null
-## 三个下拉的**呼吸盒**：`{OptionButton: {normal/hover/pressed: StyleBoxFlat, base: {...}}}`。
+## 「执色」下拉（0 = 执黑 / 1 = 执白）。★ 只对**人机**有意义：
+## 本地双人同屏轮流（黑先），联机的颜色由选盘环节的座位决定 ⇒ 那两档下它只是存着不用。
+## ★ 值写在 `GameConfig.practice_side`（对局侧 `_ready()` 读它定座），这里不另存真源。
+## ★ 为什么不并进「对战方式」行：它是**人机专属**的第二根轴，与"和谁下"正交 ——
+##   合并会把 5 档 × 2 色摊成 10 个选项（正是 11-12 之前"选项太多"那个病）。
+var _side_opt: OptionButton = null
+## ⚰️ 2026-11-15：这里原有 `_eg_opt`（练习页**右栏**的残局题目下拉）—— 随两栏机制删除。
+##   残局题目现在是棋谱页残局页签里的**列表行**（原生 `Button`，见 `_eg_rebuild_rows()`），
+##   不再是一个 `OptionButton`，所以既没有呼吸盒、也不进 `_menu_opt_of()`。
+## 当前题库（`EndGame.list_all()` 的**快照**，建残局页签时读一次，见 `_eg_reload()`）。
+## ★ 为什么要快照：列表行按钮只给 id，而"这道题现在还在不在"必须与"列表上显示的那一行"
+##   同源 —— 每次去读盘会把"列表里第 3 行"和"盘上现在的第 3 条"变成两次读，
+##   中间只要有人存了新题就错位（症状：点第 3 行却开了另一道题，且不报错）。
+var _eg_list: Array = []
+## 当前选中的题目 id（`""` = 还没选 / 题库空）。
+## ★ 跨页**保留**（2026-11-15）：玩家选的题不该因为回一趟大厅就忘掉；
+##   快照 `_eg_list` 则随离开棋谱页清空（`_clear_records_ui()`）——两者生命周期故意不同。
+var _eg_sel_id: String = ""
+## 下拉的**呼吸盒**：`{OptionButton: {normal/hover/pressed: StyleBoxFlat, base: {...}}}`。
 ## ★ 为什么状态在这里而不是控件上：呼吸是**逐帧改盒的颜色**，盒实例必须被我们拿着
 ##   （每帧重建 = 丢掉 hover/pressed 当前态 + 白造资源）。换主题/重建下拉时整表重写。
 ## ★ key 用**实例**而不是名字：`_clear_menu_opts()` 之后旧实例会被释放，取的时候必须
@@ -373,17 +445,28 @@ var _mode_opt: OptionButton = null
 ## ★ 必须是**控件自身的 meta**而不是调用点的一句 `if`：换主题时 `_restyle_page_buttons()`
 ##   会重造整批盒子，只靠建页时的分支会把它悄悄加回呼吸表。
 const OPT_META_NO_BREATH := "opt_no_breath"
+## 控件上"这个下拉走**普通按钮**外观"的标记（2026-11-09 用户口令「设置页的下拉菜单按钮
+## 改成普通按钮的样子」）。★ 与 `OPT_META_NO_BREATH` 同一个理由必须是**控件 meta**：
+## `_restyle_page_buttons()` 换主题时会重套所有已登记按钮的盒，只靠建页时那句分支的话，
+## 设置页下拉会在**换一次主题之后**又变回立体盒（这类"换主题才复发"的病本项目踩过两次）。
+const OPT_META_FLAT := "opt_flat"
 var _opt_breath: Dictionary = {}
-## 棋盘「XX随机」那一半 —— `GameConfig.board_random_shape` 的**菜单侧真源**。
+## 棋盘「XX随机」那一半 —— 与 `_sel_board` 合起来是"上一局用的是哪张盘"的**镜像**。
 ## ★ 与 `_sel_board` 是**两根独立的轴**：前者=哪张盘，本值=形状随机与否。
-##   两者合起来才唯一确定下拉里的一项（见 `MenuModel.board_option_index()`）。
+##   两者合起来才唯一确定 `MenuModel.board_options()` 里的一项（`board_option_index()`）。
+## ★★ 2026-11-12 起这**两根轴都不再有 UI**（棋盘选项整族删除）⇒ 它们只剩两个消费者：
+##   ① `_sync_menu_bg()`（首页背景密铺画哪张盘）；② `_push_board_choice()` 落盘
+##   （`last_match.cfg` 的 `board` / `rand_shape`，下次开局的选盘环节预填它）。
 ## ⚠️ 写这两半必须**同一次**（`_select_board_pair()` 是唯一写点）：分两次写会出现
-##   "下拉已显示彭罗斯随机、状态还停在彭罗斯"的中间态，而这种中间态没有判据看得见。
+##   "盘型已换、随机位还是上一张盘的"中间态，而这种中间态没有判据看得见。
 var _sel_board_random: bool = false
 var _ip_edit: LineEdit = null                # 对弈页·好友联机档：房间号输入框
 var _lobby_list_box: VBoxContainer = null    # 对弈页·公开大厅档：列表容器
 var _lobby_status: Label = null              # 状态行（搜索中 / 空 / 条数 / Steam 不可用）
 var _lobby_refresh_btn: Button = null        # 「刷新」
+## 「棋谱」（2026-11-14 从底栏搬进本页 —— 用户口令「把棋谱从主菜单剔除，移到对弈内部」）。
+## ★ 它只是**换了个门**：落地页仍是 `PAGE_RECORDS`（`_build_records_ui()`），一行业务没改。
+var _duel_records_btn: Button = null
 var _lobby_scroll: ScrollContainer = null    # 列表滚动区
 # ★★ 2026-09-30 §24 第 5 步：这里原有**五个**成员，现全部删除，逐个记明去向 ——
 #   · `_chan_relay_btn` / `_chan_steam_btn` / `_chan_hint` → 通道二选一的三件控件（随通道删除）；
@@ -398,20 +481,81 @@ var _lobby_scroll: ScrollContainer = null    # 列表滚动区
 var _code_hint: Label = null                   # 「你的房间号…」那行标签
 var _join_hint: Label = null                   # 「输入…加入」那行标签
 var _enter_btn: Button = null                  # 「Steam 建房并进入」
-## 本局**座位**下拉（2026-10-21；★ 2026-11-04 棋盘/大小两个下拉已删，见 `_refresh_duel_picks()`
-## 上方的墓碑）。它**只显示**真源 `GameConfig.seat_choice`，本身不存状态。
-var _duel_seat_opt: OptionButton = null
+# ⚰️ 2026-11-09 墓碑：`_duel_seat_opt`（座位下拉）已随座位整族删除，见 `_duel_make_pick_row` 处。
 var _join_btn: Button = null                  # 联机：「加入」按钮（★ 提为成员：要跟着面板宽度重排）
 
 # ====== 对弈页（联机大厅）控件（2026-10-08 新建；**切页即销毁**）======
 ## ★★★ 用户口令「完善联机大厅，把主菜单的好友联机也搬到联机大厅里」：
 ##   联机的两个档（好友联机 / 公开大厅）从练习面板搬进底栏第三块「对弈」页，
 ##   页内用两个切换块承载 —— 练习面板的「线上」档与 netmode 两瓣**整族删除**。
-## 档位 id 顺序（建切换块、派生按下态、判据都读它；顺序只有一处说了算）
-const DUEL_TAB_ORDER: Array[int] = [NET_INVITE, NET_LOBBY]
+# ⚰️ 2026-11-09 墓碑（名字不许回收）：这里原有 `DUEL_TAB_ORDER`（两档切换块的顺序表）
+#   与 `DUEL_TAB_W`（切换块固定宽 168）。两档整族删除（见上面 `NET_INVITE` 那段墓碑），
+#   ⇒ 这两个符号连同它们的用途一起消失。**不要**把它们改造成别的东西。
 ## 对弈页几何常量（页内布局用；**没有**「从标签带反解槽位」那套公式了）
 const DUEL_PAD: float = 40.0                  # 页左右内边距（与棋谱页同源观感）
-const DUEL_TAB_W: float = 168.0               # 两个切换块的固定宽：它们是标签，不随窗口拉伸
+## 设置页左栏宽度 = 导航栏宽度（2026-11-09 起左栏是导航，不再是预览盘）。
+## ★★ 2026-11-11 收窄 176 → 148（用户口令「导航栏就不用突出按钮形状了，直接用文字表明就好」）：
+##   176 是给"四颗立体按钮"留的块宽；改成纯文字后那一圈留白只剩空当
+##   ⇒ 收窄把宽度还给右侧内容列。⚠️ 判据「导航宽度收敛」读的就是本常量（不是写死 176）,
+##   所以宽度改了**不用**去改判据；但字放不下时（换语言）判据会当场报红 —— 那正是想要的牙齿。
+const SET_NAV_W: float = 148.0
+
+# ====== 练习页：单列 5 行（2026-11-24 恢复棋盘行 + 新增执色行）======
+#
+# ★★★ 时间线（读本文件里任何一句「棋盘行删除了 / 内容行只有 3 条 / 只剩两个下拉」之前，
+#   **先看这一段**）：
+#   · 2026-11-12：用户口令「和人机对战就改成在选盘环节指定棋盘、黑白…练习菜单的棋盘选项
+#     删掉」⇒ 棋盘下拉整族删除，练习页 4 行 → 3 行，盘型/随机位改由**对局内的选盘轮盘**定。
+#     之后十二天一直是这样（2026-11-23 的日志还写着「棋盘入口在对局内的选盘轮盘里」）。
+#   · **2026-11-24**：口令「主菜单还是能选定棋盘最好，**对弈模式才保留随机选盘环节**，
+#     恢复主菜单的选棋盘按钮」＋「主菜单加「执色」一行」⇒ 棋盘下拉**装回**、执色下拉新增，
+#     练习页 3 行 → **5 行**，**练习侧从此不再有选盘画面**（进局直接开局）；
+#     选盘轮盘只剩联机那条路（`game.gd::_enter_board_pick()`）。
+#   ⚠️ 所以本文件里「内容行是 3 条 / 清单收成两个 / 只剩两个下拉」这类说法，
+#     描述的是 **11-12～11-23** 那段时间，不是现状。现状一律以 `MAIN_ROW_COUNT` 与
+#     `_main_row_roster()` 为准（`_row_count_test()` 在 `--menutest` 里逐行点名）。
+# ⚰️ 2026-11-15：这里原有**练习页左右分块整族**（`COL_GAP` / `_col_w()` / `_col_cx()` /
+#   `_col_split()` / `_row_group_at()`）—— 删它的那一版口令是「按A，改回去……」。
+#   ⇒ 练习页回到单列：棋盘 / 大小 / 对战方式 / 执色 / 开始。
+#   ★ 残局最终**不在练习页**、也不在棋谱页（同日两次改主意）：它是**底栏第二档的独立页**
+#     （`PAGE_ENDGAME`，见 `_build_endgame_ui()`）。名字不许回收 —— FORBID **S122** 钉着。
+#   ★ 2026-11-24：行数 3 → **5**（恢复「棋盘」+ 新增「执色」）⇒ `MAIN_ROW_COUNT` 已同步改，
+#     纵向预算随 `groups.size()` 现取，不需要另改公式。
+#   ⚠️ 分栏时代"纵向预算一个字都没改"这句话**只对分栏生效**；这次是**行数变了**，
+#     纵向预算必须跟着变 —— 两者的区别就在 `MAIN_ROW_COUNT` 这一处常量。
+
+## 行标题文本（按组）。`""` = 这一行不画标题。
+func _row_head_text(g: String) -> String:
+	match g:
+		"board": return "棋盘"
+		"boardsize": return _size_row_title()
+		"mode": return "对战方式"
+		# ★ 2026-11-24：这一行的标题写「我执」而不是「执色」—— 下拉里已经没有"执黑/执白"
+		#   四个字之外的内容，标题再把"执色"两个字抄一遍是重复；「我执」一眼说明"这是**我**
+		#   的颜色"（AI 拿另一色），也顺手回答了"谁先手"（执黑即先手）。
+		"side": return "我执"
+	return ""
+## 导航项的文字左缩进（给首列那条"选中指示条"让位）。指示条宽 = `SET_NAV_MARK_W`。
+const SET_NAV_MARK_W: float = 3.0
+const SET_NAV_TEXT_PAD: float = 14.0
+const SET_NAV_ITEM_H: float = 36.0
+## 设置页**行网格**（2026-11-11「设置选项排版整齐一点」）。
+## 三列：`标签列(定宽) | 控件列(伸展) | 尾列(值/操作)`。
+## ★ 为什么用"定宽标签列"而不是让 Label 自适应：自适应时每行控件起点**跟着标签长短漂**
+##   （实测改造前：音乐滑条 x=263、音效音量 x=303、"自动播放音乐"开关 x=348）——那就是"不整齐"。
+## ★ 为什么还要"尾列"：滑条右侧的百分比如果有宽有窄（"关" vs "45%"），滑条右端也会跟着漂；
+##   把值放进定宽尾列，**所有控件右端**就对齐在同一条线上。
+const SET_LABEL_W: float = 116.0
+const SET_TAIL_W: float = 112.0
+const SET_VALUE_W: float = 64.0
+const SET_ROW_GAP: float = 12.0
+const SET_ROW_H: float = 40.0                 # 行高（滑条/开关都按它取容器高度）
+const SET_LABEL_FS: int = 17                  # 设置项标签字号
+## 设置页里**开关 / 滑条**的图标放大倍率（用户 2026-11-11「把开关、滑条尺寸调大一点」）。
+## ★ 只管**图标**（手柄 / 胶囊）：它们在引擎里是固定像素的 `Texture2D`，`custom_minimum_size`
+##   撑大只会多留白、手柄还是那么小。放大走 `GameConfig.style_theme_native_body(..., icon_scale)`
+##   —— 源永远是 `ThemeDB` 默认主题那张图（不是控件上的 override）⇒ 重复调用不会越放越大（§73）。
+const SET_NATIVE_ICON_SCALE: float = 1.6
 const DUEL_JOIN_W: float = 92.0               # 「加入」按钮固定宽（余量全给输入框，长输入不顶出右沿）
 ## 判据里"可用宽"要扣掉的垂直滚动条余量（大厅列表超长时它会吃掉行宽）。
 ## ★ 为什么是个显式常量：写在判据里当字面量的话，将来换成自定义滚动条样式就**静默**失准。
@@ -423,11 +567,19 @@ const DUEL_SCROLLBAR_ALLOW: float = 16.0
 ##   ★ 上限只对**列表**生效：好友联机那一档的控件本来就是窄的（建房按钮 300）。
 const DUEL_LIST_W: float = 620.0
 var _duel_root: Control = null                # 页根容器（原生控件树，切页销毁）
-var _duel_me: Label = null                    # 页首：我的昵称 + 联机战绩
-## 档位 id → 切换块 Button。★ 用字典而不是「两个成员 + 两处分支」：加档只改 `DUEL_TAB_ORDER`。
-var _duel_tabs: Dictionary = {}               # ← 标签与按下态**全**由 `_refresh_duel_tabs()` 派生
-var _duel_invite_box: Control = null          # 「好友联机」那一块（建房 + 输房间号加入）
-var _duel_lobby_box: Control = null           # 「公开大厅」那一块（刷新 + 列表）
+## ★★ 2026-11-09：顶部**状态栏**（用户口令「顶部状态栏把关键信息全部写清楚」）。
+##   一个 PanelContainer，里面几行 Label，**全部**由 `_refresh_duel_status()` 一处派生。
+var _duel_status_box: PanelContainer = null
+var _duel_me: Label = null                    # 状态栏：我的昵称 + 联机战绩
+var _duel_steam_lb: Label = null              # 状态栏：Steam 连接状态（就绪 / 不可用 + 原因）
+var _duel_rule_lb: Label = null               # 状态栏：本局怎么定盘的**规则说明**
+var _duel_vis_lb: Label = null                # 状态栏：房间可见性（公开大厅 / 仅好友）
+## 本页的**内容列**（宽 = `DUEL_LIST_W`）：状态栏 / 建房行 / 刷新行 / 对手列表 / 加入行 全在它里面。
+## ★ 2026-11-09 取代 `_duel_invite_box` + `_duel_lobby_box` + `_duel_invite_col` 三块
+##   （两档整族删除后，"两档各一块"没有对象了，只剩**一条**内容列）。
+var _duel_col: Control = null
+## 建房时的**房间可见性**勾选块（CheckButton —— 不是下拉：判据 ⑭ 钉着"本页零下拉"）。
+var _duel_friends_btn: CheckButton = null
 var _page: int = PAGE_MAIN                   # 当前菜单页
 var _settings_root: Control = null            # 设置页原生控件根（非瓷砖），切换页面时销毁
 
@@ -468,8 +620,20 @@ var _nav_band_top: float = -1.0
 var _nav_band_h: float = 0.0
 
 # 外观设置控件（设置页重建时刷新；用于预设切换后同步取色器显示）
-var _appr_preview_bg: ColorRect = null
-var _appr_preview_board: Control = null   # 迷你棋盘（自绘，读 GameConfig 实时反映主题）
+# ⚰️ 2026-11-09 墓碑：`_appr_preview_bg` / `_appr_preview_board` 随左栏「主题预览迷你棋盘」
+#   整族删除（用户口令「设置页左侧的预览棋盘其实没啥用，改成导航栏吧」）。
+#   左栏现在是导航栏，见 `SET_NAV_W` / `_build_settings_nav()`。
+
+# 设置页左侧导航栏（2026-11-09）。锚控件与按钮一一对应、同序。
+var _settings_scroll: ScrollContainer = null   # 右栏滚动容器（导航的唯一落点）
+var _settings_nav: VBoxContainer = null
+var _settings_nav_btns: Array[Button] = []
+var _settings_nav_anchors: Array[Control] = []
+var _settings_nav_cur: int = -1                # 当前高亮项（-1 = 还没派生出过）
+## 只给截图夹具（`--shotpage=settings_bottom`）用：截之前把右栏滚到最后一节。
+## ★ 为什么必须延迟到 `_capture_and_quit()` 才滚：`--shotpage=` 那一段执行时
+##   ScrollContainer 的内容高度还是 0 ⇒ 任何 `scroll_vertical` 赋值都会被夹回 0（实测踩到）。
+var _shot_scroll_bottom: bool = false
 
 # 「鼠标指针」控件（外观组：自定义指针开关 + 指针大小滑条，2026-09-30 新增）
 # 为什么这三个要存成员变量：headless 自检（`--settest`）要在**真实交互路径**上操作它们，
@@ -557,7 +721,12 @@ const DIFF_HARD: int = GameConfig.AI_HARD
 var _sel_size: int = GameConfig.STANDARD
 											# （随机档 = 每局现场生成约 200 格，见 game.gd random_target_tiles）
 var _sel_mode: int = MODE_LOCAL   # 取值域 = MODE_LOCAL / MODE_VS_AI / MODE_XGAI / MODE_LIUSHUI / MODE_YEMA（五块瓷砖一一对应）
-var _sel_netmode: int = NET_INVITE           # 联机方式：默认「邀请好友」
+## 建房时的**房间可见性**（`LOBBY_VIS_PUBLIC` / `LOBBY_VIS_FRIENDS`）。
+## ★★ 2026-11-09：取代 `_sel_netmode`（两档：好友联机 / 公开大厅）—— 用户口令
+##   「好友联机不单列，想好友联机就在建房时选仅好友就行」⇒ 好友局不再是**并列的一档**，
+##   而是**建房时的一个选项**；大厅则是本页唯一视图。
+##   ⇒ 默认公开（常规联机大厅口径：默认所有人都能看到，想藏就在建房时勾「仅好友」）。
+var _duel_visibility: int = LOBBY_VIS_PUBLIC
 # ★ 2026-09-30 §24 第 5 步：这里原有 `var _sel_channel: int = GameConfig.CHAN_RELAY`
 #   —— 联机**通道**（自建中继 / Steam P2P），与 `_sel_netmode`（"怎么找人"）正交。
 #   通道二选一删除后它恒为 `CHAN_STEAM` ⇒ 成了"没有任何 UI 能改、也永远只有一种取值"的
@@ -565,9 +734,11 @@ var _sel_netmode: int = NET_INVITE           # 联机方式：默认「邀请好
 #   那行赋值，却以为通道还有人在管）**删除**。
 #   通道的唯一真源现在只剩 `GameConfig.net_channel` 一处（菜单写、`game.gd::_steam_arg()` 读）。
 var _sel_board: int = BOARD_PENROSE         # 当前棋盘类型：默认选中「彭罗斯」（循环行的第 0 项）
-## 爱因斯坦（帽子家族）的种类：只在 _sel_board == BOARD_HAT 时有意义（此时第二级那三瓣是种类，
-## 不是大小档）。三档都走随机档，所以它和 _sel_size 互相独立，各记各的。
-var _sel_hatkind: int = GameConfig.HAT_HAT
+## 爱因斯坦（帽子家族）的瓦片种类。**2026-11-09 起恒为海龟**（用户：三种图相同，留一种就够），
+## 菜单里已经没有「种类」这一行 ⇒ 它是**只读的收口值**：唯一的写入者是
+## `MenuModel.effective_choice()`（恒返回海龟）与 `_apply_last_match()`。
+## ⚠️ 别把它当"用户可选状态"来用 —— 也没有 `_select_hatkind()` 了（随种类行一起删）。
+var _sel_hatkind: int = GameConfig.HAT_TURTLE
 # ★ 2026-09-30 §24 第 5 步：这里原有 `var _net_starting: bool = false`（联机启动防重入）。
 #   它原先由三条自建联机路径写（自动建房 / 凭码加入 / 快速匹配），第 5 步把这三条都删掉后
 #   **没有任何写点** ⇒ 恒为 false 的死变量（只剩 `--steamuitest` 在读它，那是同义反复）。
@@ -642,7 +813,7 @@ func _vp_probe() -> void:
 ##   ① **不恢复**上一局选项 —— 自检与截图必须从**确定性的默认状态**出发；若读用户的
 ##      last_match.cfg，「用户上次选过爱因斯坦」就会让 labeltest 之类的断言随机变红，
 ##      而这种假红最难查（很像真 bug，但清掉配置就好了）。
-##   ② **不落盘** —— 自检内部也会调到 `_push_board_choice()`（如 --einsteintest 的两段），
+##   ② **不落盘** —— 自检内部也会调到 `_push_board_choice()`（如 --einsteintest 的每一段），
 ##      不挡住就会把测试用的临时选择写进用户的配置文件。
 ##
 ## 用**模式匹配**而不是逐个列举 flag：以后加一个新自检不必回来改这里
@@ -652,7 +823,7 @@ func _vp_probe() -> void:
 ##
 ## ★★ 2026-09-29 起判定**搬去 Autoload**（`GameConfig.is_automated_run()`），这里只转发：
 ##    原先 menu.gd 与 menu_mobile.gd **各有一份列举 flag 的副本，而且列的不是同一批**
-##    （手机侧漏掉 `--portraittest` 这类新 flag ⇒ 那条路径上写盘会真写用户配置）。
+##    （当年手机侧漏掉 `--portraittest` 这类新 flag（竖屏已删，此处仅存档） ⇒ 那条路径上写盘会真写用户配置）。
 ##    两份副本的存在本身就是 bug 温床，所以收成一份、两侧转发。
 ##    本函数**保留**是因为它是被大量调用的门面（且 `--lastmatchtest` 第 4 条把它当阳性探针测）。
 func _is_automated_run() -> bool:
@@ -974,7 +1145,9 @@ func _steam_ui_self_test() -> void:
 	_set_page(PAGE_LOBBY)
 	if _duel_root == null or _ip_edit == null or _join_btn == null \
 			or _enter_btn == null or _code_hint == null or _join_hint == null \
-			or _duel_tabs.size() != DUEL_TAB_ORDER.size():
+			or _duel_status_box == null or _duel_col == null or _duel_friends_btn == null \
+			or _duel_steam_lb == null or _duel_vis_lb == null \
+			or _lobby_scroll == null or _lobby_status == null:
 		print("[steamuitest] 对弈页控件缺失 ⇒ 无法继续（判据 0 条）")
 		print("[steamuitest] 结论：失败 ✗")
 		get_tree().quit()
@@ -985,49 +1158,47 @@ func _steam_ui_self_test() -> void:
 	var checks: Array = []
 	var skipped: Array = []
 
-	# ── ⓪ 建页**那一刻**就必须自洽（2026-10-08，被目检抓出来的真 bug 的接棒判据）──────
-	#   病灶：`_refresh_duel_tabs()` 曾被写在"两块内容还没建出来"的位置 ⇒ 空转 ⇒
-	#   **首帧两块同时可见**（VBox 里叠着两套控件）。
-	#   ★★ 为什么 ② / `--labeltest` ③ 抓不到：它们都**自己**显式调一次 `_refresh_duel_tabs()`
-	#     再量 —— 量的是"函数对不对"，量不到"建页有没有调它"。
-	#     ⇒ 与铁律 11 同族：**探针（函数）、判据（接线）、目检（观感）三件分工不能混**。
-	#   做法：**不改档位**、直接重建页（走 `_set_page` 的真实路径），然后量三个量对不对上。
-	var keep_net0: int = _sel_netmode
+	# ── ⓪ 建页**那一刻**就必须自洽（2026-11-09 改口径：两档删除后）──────────────
+	#   病灶沿用旧版：派生函数曾被写在"内容还没建出来"的位置 ⇒ 空转 ⇒ 首帧不对。
+	#   ★ 现在页里没有"两块互斥"可看了 ⇒ 这条改量**新结构的关键三件**：
+	#     ① 顶部状态栏在页根里、且四行标签都建出来了；
+	#     ② 内容列在页根里（页级子控件的归属）；
+	#     ③ 可见性勾选块的按下态与真源 `_duel_visibility` 一致。
+	#   ★ 为什么还要它：判据都自己显式调一次 `_refresh_duel_status()` 再量（量的是**函数**，
+	#     量不到"建页有没有调它"）⇒ 与铁律 11 同族：探针 / 判据 / 目检三件分工不能混。
 	_set_page(PAGE_LOBBY)
-	var tabs0: Dictionary = _duel_tab_state()
-	var inv0: bool = _duel_invite_box.visible == (keep_net0 != NET_LOBBY)
-	var lob0: bool = _duel_lobby_box.visible == (keep_net0 == NET_LOBBY)
-	var tab0: bool = bool(tabs0.get(keep_net0, false))
-	var c0: bool = inv0 and lob0 and tab0
-	checks.append(["⓪ 建页即自洽｜两块可见性与按下态都对上档位｜派生时机不能空转", c0,
-			"档位=%s 联机块对上=%s 大厅块对上=%s 该档按下=%s" % [
-				_netmode_label(keep_net0), str(inv0), str(lob0), str(tab0)]])
+	var c0: bool = _duel_status_box != null and is_instance_valid(_duel_status_box) \
+			and _duel_col != null and is_instance_valid(_duel_col) \
+			and _duel_col.get_parent() == _duel_root \
+			and _duel_me != null and is_instance_valid(_duel_me) \
+			and _duel_steam_lb != null and is_instance_valid(_duel_steam_lb) \
+			and _duel_rule_lb != null and is_instance_valid(_duel_rule_lb) \
+			and _duel_vis_lb != null and is_instance_valid(_duel_vis_lb) \
+			and _duel_friends_btn != null and is_instance_valid(_duel_friends_btn) \
+			and _duel_friends_btn.button_pressed == (_duel_visibility == LOBBY_VIS_FRIENDS)
+	checks.append(["⓪ 建页即自洽｜状态栏与内容列在位·勾选块按下态对上真源", c0,
+			"状态栏=%s 内容列=%s 勾选块=%s 真源=%d" % [
+				str(_duel_status_box != null), str(_duel_col != null),
+				str(_duel_friends_btn != null and _duel_friends_btn.button_pressed),
+				_duel_visibility]])
 
 	# ── ① 四条文案全是 Steam 语义（进线上模式就该是这个，不再需要先点通道）────────
 	var c1: bool = _enter_btn.text.contains("Steam") and _code_hint.text.contains("Steam") \
 			and _join_hint.text.contains("Steam") and _ip_edit.placeholder_text.contains("房间号")
+	# ★ 2026-11-09：`_code_hint` 现在是"准备须知 + 房间号在哪"两句合一（中间换行）
+	#   ⇒ 打印时把换行折成「 / 」，否则日志被它劈成两行（读日志的人会以为多了一条判据）。
 	checks.append(["① 线上模式面板四条文案均为 Steam 语义", c1,
 			"进入按钮=「%s」码标签=「%s」加入标签=「%s」占位=「%s」" % [
-				_enter_btn.text, _code_hint.text, _join_hint.text, _ip_edit.placeholder_text]])
+				_enter_btn.text, _code_hint.text.replace("\n", " / "), _join_hint.text,
+				_ip_edit.placeholder_text]])
 
-	# ── ② 两档互斥：档位一翻，两块内容与两个切换块的按下态**一起**跟着变 ─────────────
-	#   ★ 三半一起量（只量一半的话，把它写成恒真也能过）：
-	#     ① 好友联机档 ⇒ 只有联机块可见；② 公开大厅档 ⇒ 只有大厅块可见；
-	#     ③ 两个切换块的按下态与档位一致。
-	_sel_netmode = NET_INVITE
-	_refresh_duel_tabs()
-	var v_inv: bool = _duel_invite_box.visible and not _duel_lobby_box.visible
-	_sel_netmode = NET_LOBBY
-	_refresh_duel_tabs()
-	var v_lob: bool = _duel_lobby_box.visible and not _duel_invite_box.visible
-	var tabs2: Dictionary = _duel_tab_state()
-	var v_tab: bool = bool(tabs2.get(NET_LOBBY, false)) and not bool(tabs2.get(NET_INVITE, true))
-	_sel_netmode = NET_INVITE
-	_refresh_duel_tabs()
-	var c2: bool = v_inv and v_lob and v_tab
-	checks.append(["② 两档互斥｜档位⇒两块内容与按下态一起变", c2,
-			"好友档(联机块可见=%s) 大厅档(大厅块可见=%s) 按下态=%s" % [
-				str(v_inv), str(v_lob), str(tabs2)]])
+	# ---- ②（**已退役**，2026-11-09；编号**不复用**）----
+	#   原文 = 「两档互斥：档位一翻，两块内容与两个切换块的按下态**一起**跟着变」。
+	#   它守的是「好友联机 / 公开大厅」两档的互斥可见性。
+	#   ⚰️ 用户口令「好友联机不单列，想好友联机就在建房时选仅好友就行」⇒ 两档整族删除，
+	#     **被测对象没了**（判据不许留成恒真式 —— 那会让下一个人以为这一族还有人守）。
+	#   ⇒ 取代它的新判据：⑫a/⑫b（可见性勾选块的**接线**与两个量同一真源）。
+	#     状态栏那几行由 `_refresh_duel_status()` 一处派生，⓪ 守"建页即自洽"。
 
 	# ── ③ 空输入 ⇒ 提示「房间号」且不转场、不写参数 ───────────────────────────
 	_ip_edit.text = ""
@@ -1148,72 +1319,66 @@ func _steam_ui_self_test() -> void:
 				and Transition.is_busy()
 		checks.append(["⑩ 合法房间号 ⇒ 参数落位并请求转场", c10, "参数%s" % d10])
 
-	# ── ⑪ 公开大厅档的降级闸：Steam 不可用 ⇒ 档位不翻、列表不刷 ────────────────────
-	#   ★ 与 ⑥⑦ 同一道闸（`_select_netmode()` / `_refresh_lobby_list()` 里的 `ensure_init()`）。
-	#   ★ 量**这一次调用的增量**：先把档位摆回「好友联机」，再过闸点「公开大厅」，然后断言
-	#     ① 档位没翻 ② 状态行一个字都没动（旧版量的 `_lobby_panel == null` 家族已随浮层删除）。
-	_sel_netmode = NET_INVITE
-	_refresh_duel_tabs()
+	# ── ⑪ 刷新大厅的环境闸：Steam 不可用 ⇒ 不去请求、状态行写明原因 ────────────────
+	#   ★ 与旧版同源（旧版的闸在切档那一步）：两档删除后「刷新」是本页**唯一**触发列表的
+	#     入口 ⇒ 闸搬到了 `_refresh_lobby_list()` 里（那里是唯一写点）。
+	#   ★ 量**这一次调用的增量**：状态行必须变成「Steam 不可用：…」，
+	#     而且**列表行数不变**（没有去请求 ⇒ 不可能有新行）。
 	var st11: String = _lobby_status.text if _lobby_status != null else ""
+	var rows11: int = _lobby_list_box.get_child_count() if _lobby_list_box != null else 0
 	SteamNet.set_force_missing(true)
-	_select_netmode(NET_LOBBY)          # ★ 真实入口：玩家点「公开大厅」切换块走的就是它
-	var stay11: bool = _sel_netmode == NET_INVITE
-	var st_keep11: bool = _lobby_status != null and _lobby_status.text == st11
+	_refresh_lobby_list()          # ★ 真实入口：玩家点「刷新」走的就是它
+	var st11b: String = _lobby_status.text if _lobby_status != null else ""
+	var rows11b: int = _lobby_list_box.get_child_count() if _lobby_list_box != null else 0
 	SteamNet.set_force_missing(false)
-	var c11: bool = stay11 and st_keep11
-	checks.append(["⑪ Steam 不可用时点「公开大厅」⇒ 档不翻、列表不刷｜降级闸", c11,
-			"档位=%s（期望 好友联机） 状态行=%s" % [
-				_netmode_label(_sel_netmode),
-				"未改" if st_keep11 else "「%s」（期望「%s」）" % [
-					str(_lobby_status.text if _lobby_status != null else "无"), st11]]])
+	var c11: bool = st11b.contains("Steam 不可用") and rows11b == rows11
+	checks.append(["⑪ Steam 不可用时点「刷新」⇒ 写明不可用·列表不去请求｜降级闸", c11,
+			"状态行「%s」→「%s」｜列表行 %d→%d" % [st11, st11b, rows11, rows11b]])
 
-	# ⑪b 阳性对照：闸之外那一半（`_refresh_lobby_list()`）**真的会动**状态行 ——
+	# ⑪b 阳性对照：闸之外那一半（`_do_refresh_lobby_list()`）**真的会动**状态行 ——
 	#   没有这条，⑪ 就是"怎么都不动"也绿的恒真式。
 	#   ★ 口径不能写成"刷完就有列表"：那要求本机 Steam 真能 init，无 Steam 的机器上恒红
-	#     （又一次拿环境当代码）。允许两种结果：有 Steam ⇒「正在搜索对手…」；
-	#     没 Steam ⇒「Steam 不可用：…」—— 两者都**不等于**刷之前的文案。
-	var st11b: String = _lobby_status.text if _lobby_status != null else ""
-	_refresh_lobby_list()
-	var c11b: bool = _lobby_status != null and _lobby_status.text != st11b
+	#     （又一次拿环境当代码）。这里只要求状态行**变了**（闸之外那半确实动了）。
+	var st11c: String = _lobby_status.text if _lobby_status != null else ""
+	_do_refresh_lobby_list()
+	var c11b: bool = _lobby_status != null and _lobby_status.text != st11c
 	checks.append(["⑪b 阳性对照：闸之外那半段会动状态行｜证明 ⑪ 不是恒真", c11b,
-			"状态行「%s」→「%s」" % [st11b, str(_lobby_status.text if _lobby_status != null else "无")]])
+			"状态行「%s」→「%s」" % [st11c, str(_lobby_status.text if _lobby_status != null else "无")]])
 
-	# ⑪c **连点当前档不许把按下态弄丢**（2026-10-08 新增，钉一个真被写进去的坏法）。
-	#   `toggle_mode` 的按钮**自己**会把 `button_pressed` 翻面 ⇒ 连点当前档时它会翻成"未按下"，
-	#   而 `_select_netmode()` 对同档早退（防连点抖列表）⇒ 若不重派生，玩家看到的是
-	#   "当前档看起来没被选中"（"点了没反应"同一家）。这里**故意**把按钮翻成 false 再调一次回调。
-	_sel_netmode = NET_INVITE
-	_refresh_duel_tabs()
-	var b11c: Button = _duel_find_tab_button(NET_INVITE)
-	if b11c != null:
-		b11c.button_pressed = false          # 模拟 toggle 自翻
-		_on_duel_tab_pressed(NET_INVITE)
-	var tabs11: Dictionary = _duel_tab_state()
-	var c11c: bool = bool(tabs11.get(NET_INVITE, false)) and not bool(tabs11.get(NET_LOBBY, true))
-	checks.append(["⑪c 连点当前档 ⇒ 按下态被重新派生｜toggle 自翻不留假象", c11c,
-			"按下态=%s（好友联机应 true / 公开大厅应 false）" % str(tabs11)])
+	# ---- ⑪c（**已退役**，2026-11-09；编号**不复用**）----
+	#   原文 = 「连点当前档不许把按下态弄丢」（`toggle_mode` 的按钮自己会翻面）。
+	#   ⚰️ 两档（切换块）整族删除 ⇒ 没有"当前档"可连点 ⇒ **被测对象没了**。
+	#   ⇒ 取代它的是 ⑫a/⑫b（可见性勾选块那一族）。
+	#   ★ 顺带说明：新勾选块是 `CheckButton`（不是 `toggle_mode` 的 Button），
+	#     连点它会**正常翻面**（勾上/取消），不存在"自翻"那个坑。
 
-	# ── ⑫ 两档切换块的**接线**：从控件树出发找到真按钮、真按一下（不是直呼内部字典）────
+	# ── ⑫ 房间可见性勾选块的**接线**：从控件树出发找到真勾选块、真按一下 ──────────
 	#   ★★ 为什么必须"从控件出发"（rules.md §13⑫ 工具栏接线的同一条纪律）：直呼
-	#     `_select_netmode()` 只证明"函数在"，证明不了"按钮真的连着它" —— 而"按钮连错 /
-	#     没连"正是"点了没反应"那一族。旧版这里测的是折叠菜单那一瓣的菱形命中测试，
-	#     随两瓣一起删除。
-	_sel_netmode = NET_INVITE
-	_refresh_duel_tabs()
-	var btn12: Button = _duel_find_tab_button(NET_LOBBY)
+	#     `_on_duel_friends_toggled()` 只证明"函数在"，证明不了"按钮真的连着它" ——
+	#     而"按钮连错 / 没连"正是"点了没反应"那一族。
+	#   ★ 用户口令「想好友联机就在建房时选仅好友就行」⇒ 这个勾选块是**好友联机唯一的入口**，
+	#     它接错 = 好友联机整条路断掉（而页面其它地方全绿）。
+	_duel_visibility = LOBBY_VIS_PUBLIC
+	_refresh_duel_status()
+	var btn12: CheckButton = _duel_find_check(_duel_root, "仅好友")
 	var found12: bool = btn12 != null
 	if found12:
-		btn12.emit_signal("pressed")        # ★ 真按：走信号 ⇒ 走真实回调链
-	var c12a: bool = found12 and _sel_netmode == NET_LOBBY
-	checks.append(["⑫a 从控件树找到「公开大厅」切换块并按它 ⇒ 档位跟着翻｜接线不是靠注释", c12a,
-			"找到=%s 按下后档位=%s" % [str(found12), _netmode_label(_sel_netmode)]])
-	var tabs12: Dictionary = _duel_tab_state()
-	var c12b: bool = _sel_netmode == NET_LOBBY and bool(tabs12.get(NET_LOBBY, false)) \
-			and _duel_lobby_box.visible and not _duel_invite_box.visible
-	checks.append(["⑫b 按下 ⇒ 档位 + 按下态 + 两块内容一起变｜三个量同一真源", c12b,
-			"档位=%s 按下态=%s 大厅块可见=%s 联机块可见=%s" % [
-				_netmode_label(_sel_netmode), str(tabs12),
-				str(_duel_lobby_box.visible), str(_duel_invite_box.visible)]])
+		btn12.emit_signal("toggled", true)     # ★ 真按：走信号 ⇒ 走真实回调链
+	var c12a: bool = found12 and _duel_visibility == LOBBY_VIS_FRIENDS \
+			and _duel_vis_lb != null and is_instance_valid(_duel_vis_lb) \
+			and _duel_vis_lb.text.contains("仅好友")
+	checks.append(["⑫a 从控件树找到「仅好友」勾选块并按它 ⇒ 可见性真源与状态栏一起变", c12a,
+			"找到=%s 按下后可见性=%s 状态栏=「%s」" % [str(found12), str(_duel_visibility),
+				str(_duel_vis_lb.text if _duel_vis_lb != null else "无")]])
+	# ⑫b 正负成对：勾选块的按下态与真源必须**同时**对上一个来源 ——
+	#   只量其中一半的话，"改了真源但界面没跟上"（或反过来）都能过。
+	var c12b: bool = _duel_friends_btn != null and is_instance_valid(_duel_friends_btn) \
+			and _duel_friends_btn.button_pressed == (_duel_visibility == LOBBY_VIS_FRIENDS)
+	checks.append(["⑫b 按下 ⇒ 勾选块按下态与真源一致｜两个量同一真源", c12b,
+			"按下态=%s 真源=%d" % [
+				str(_duel_friends_btn.button_pressed if _duel_friends_btn != null else false),
+				_duel_visibility]])
+
 	# ── ⑬ 对弈页页首必须写清**本局怎么定盘**，且不许再报具体盘名 ──────────────
 	#   ★★ 2026-11-03 口径变更（用户口令「先确认两个人之后，每个人各选一张图，然后在这两张图
 	#     里面随机选取一个开始对局」）：联机的盘**不再由房主一家决定** ⇒ 页首那句
@@ -1223,64 +1388,155 @@ func _steam_ui_self_test() -> void:
 	#       负 = **换一张盘之后页首一个字都不许变** —— 谁把"报盘名"那种旧文案加回来，这条立刻红。
 	var bak13_board: int = _sel_board
 	var bak13_size: int = _sel_size
-	_set_page(PAGE_LOBBY)                  # 重建页 ⇒ `_refresh_duel_header()` 重新派生
-	var head13a: String = ""
-	if _duel_me != null and is_instance_valid(_duel_me):
-		head13a = _duel_me.text
+	_set_page(PAGE_LOBBY)                  # 重建页 ⇒ `_refresh_duel_status()` 重新派生
+	var ln13a: String = _duel_me.text if _duel_me != null and is_instance_valid(_duel_me) else ""
+	var rl13a: String = _duel_rule_lb.text \
+			if _duel_rule_lb != null and is_instance_valid(_duel_rule_lb) else ""
+	var head13a: String = ln13a + " ｜ " + rl13a
 	var other13: int = GameConfig.BOARD_SNOWFLAKE if bak13_board != GameConfig.BOARD_SNOWFLAKE \
 			else GameConfig.BOARD_CUBE
 	_select_board(other13)                 # 真实入口：玩家点棋盘瓷砖走的就是它
 	_set_page(PAGE_LOBBY)
-	var head13b: String = ""
-	if _duel_me != null and is_instance_valid(_duel_me):
-		head13b = _duel_me.text
-	var rule13: bool = head13a.contains("各选一张") and head13a.contains("随机抽")
+	var ln13b: String = _duel_me.text if _duel_me != null and is_instance_valid(_duel_me) else ""
+	var rl13b: String = _duel_rule_lb.text \
+			if _duel_rule_lb != null and is_instance_valid(_duel_rule_lb) else ""
+	var head13b: String = ln13b + " ｜ " + rl13b
+	# ★★ 2026-11-09（UI 优化）：页首拆成两行（身份+战绩 / 规则）⇒ 判据跟着读**两行**。
+	#   而且这里是"分段"这件事的**唯一守卫**：规则那句必须落在第二行
+	#   （`rl13`）而**不在**第一行（`not ln13`）—— 因为第一行可能被大昵称挤到省略号
+	#   那一步，规则挤回去就会被吃掉（本次目检抓到的形态：截在「随…」）。
+	var rule13: bool = rl13a.contains("各选一张") and rl13a.contains("随机抽")
+	var split13: bool = rule13 and not ln13a.contains("各选一张")
 	var stable13: bool = head13a != "" and head13a == head13b
-	checks.append(["⑬ 对弈页页首写清「各选一张随机抽」｜换盘后不许改口报盘名",
-			rule13 and stable13,
-			"换盘前=「%s」｜换盘后=「%s」（规则=%s 稳定=%s）" % [
-				head13a, head13b, str(rule13), str(stable13)]])
+	checks.append(["⑬ 对弈页页首写清「各选一张随机抽」· 且规则单独占一行 · 换盘后不许改口报盘名",
+			split13 and stable13,
+			"身份行=「%s」｜规则行=「%s」（规则=%s 分行=%s 稳定=%s）" % [
+				ln13a, rl13a, str(rule13), str(split13), str(stable13)]])
 	# 还原：选择与页面都回到原样（后面的判据与退出都依赖「好友联机」档 + 原盘）
 	_select_board(bak13_board)
 	_sel_size = bak13_size
 	_set_page(PAGE_LOBBY)
 
-	# ── ⑭ 本页**只剩**座位下拉，且它真的连着 `GameConfig.seat_choice` ─────────────
-	# ★★ 2026-11-04 重写（用户口令「虽然现在是选择棋盘制，但对弈菜单还能选棋盘，好好设计一下」）：
-	#   旧判据断的是"三个下拉：全棋盘列表 / 座位可写 / 爱因斯坦禁用大小"。棋盘与格数现在
-	#   都在**对局内**定（房主定格数档 → 双方各选一张 → 随机抽），本页那两个下拉是死旋钮 ⇒
-	#   连函数带判据一起撤，**口径换成"只剩座位"**（§127：口径变了就改判据、不许删）。
-	# ★ 最有牙齿的是第一条：从**控件树**里数 `OptionButton`，数量必须恰好 1 ——
-	#   谁把棋盘/大小下拉加回来，这里当场红（按名字认函数是抓不到"又加了个新下拉"的）。
-	# ★ 第二条仍要"真选一次"（从控件自己的信号出发）：只断"下拉存在"证明不了它接到了真源，
-	#   而"下拉没接线"正是"选了没反应"那一族。
+	# ── ⑭ 本页**一个下拉都没有** ───────────────────────────────────────────────
+	# ★★ 2026-11-09 重写（用户口令「删掉（座位），两边撞车也是一样流程随机就好」）：
+	#   座位下拉是最后一只 ⇒ 口径换成"零下拉"，判据不删（§127）。
+	# ★ 最有牙齿的还是那颗牙：从**控件树**里数 `OptionButton`，必须 0 个 ——
+	#   谁把任何下拉加回来（棋盘 / 大小 / 座位），这里当场红。
+	#   按名字认函数抓不到"又加了个新下拉"，只有数控件树抓得到。
 	var opts14: Array = _duel_root.find_children("*", "OptionButton", true, false)
-	var ok14_only: bool = opts14.size() == 1 and opts14[0] == _duel_seat_opt
-	var cnt14_seat: int = _duel_seat_opt.item_count \
-			if _duel_seat_opt != null and is_instance_valid(_duel_seat_opt) else -1
-	var ok14_n: bool = cnt14_seat == SEAT_PICK_LABELS.size()
-	var ok14_map: bool = SEAT_PICK_LABELS.size() == 3 and GameConfig.SEAT_BLACK == 0 \
-			and GameConfig.SEAT_WHITE == 1 and GameConfig.SEAT_RANDOM == 2 \
-			and SEAT_PICK_LABELS[0] == "我执黑" and SEAT_PICK_LABELS[1] == "我执白" \
-			and SEAT_PICK_LABELS[2] == "随机"
-	var bak14_seat: int = int(GameConfig.seat_choice)
-	if _duel_seat_opt != null and is_instance_valid(_duel_seat_opt):
-		_duel_seat_opt.select(1)
-		_duel_seat_opt.item_selected.emit(1)
-	var ok14_seat: bool = int(GameConfig.seat_choice) == GameConfig.SEAT_WHITE
-	checks.append(["⑭ 本页只剩座位下拉 · 控件树里 OptionButton 恰好 1 个 · 且它真的写 GameConfig",
-			ok14_only and ok14_n and ok14_map and ok14_seat,
-			"OptionButton %d 个（期望 1）｜座位项数 %d/期望 %d｜映射=%s｜选白后seat=%d" % [
-				opts14.size(), cnt14_seat, SEAT_PICK_LABELS.size(), str(ok14_map),
-				int(GameConfig.seat_choice)]])
-	# 还原：页面与座位（后面的判据与退出都依赖「好友联机」档 + 原座位）
-	GameConfig.seat_choice = bak14_seat
-	_set_page(PAGE_LOBBY)
-	# 复原：档位回「好友联机」、清掉 force_missing，别把状态留给后面的判据/退出
-	_sel_netmode = NET_INVITE
+	checks.append(["⑭ 本页零下拉｜控件树里 OptionButton 必须一个都没有",
+			opts14.size() == 0,
+			"OptionButton %d 个（期望 0）" % opts14.size()])
+	# 复原：可见性回默认「公开大厅」、清掉 force_missing，别把状态留给后面的判据/退出
+	#   ★ 2026-11-09：原先这里复位的是"档位"（两档）—— 两档删除后复位的是**房间可见性**。
+	_duel_visibility = LOBBY_VIS_PUBLIC
 	SteamNet.set_force_missing(false)
-	_refresh_duel_tabs()
+	_refresh_duel_status()
 	_refresh_selection()
+
+	# ── ⑮ 整页一条垂直基准线 ────────────────────────────────────────────────
+	# ★ 2026-11-09 UI 优化（用户口令「对弈菜单还需优化UI」）的守卫。目检当时的样子：
+	#   内容全挤在左边 1/3、右边一大片空，而且右缘三处不齐（座位下拉 240 / 建房按钮 300 /
+	#   加入行 320）⇒ 看着像三堆不相干的控件。现在页级子控件**同宽 + 水平居中**，
+	#   联机档再收一层内容列（`_duel_invite_col`），列内控件一律 `EXPAND_FILL`。
+	# ★ 阴性对照必须真跑一次：把身份行改回 `SHRINK_BEGIN` ⇒ 判定必须变红。
+	var bad15: Array = _duel_page_width_problems()
+	# ★★ 2026-11-09（对弈页大改）：阴性对照改指**状态栏**（页级子控件之一）——
+	#   原先指身份行 `_duel_me`，但它现在在状态栏**里面**（不再是页级子控件）⇒
+	#   改它的 flags 根本触发不了"同宽 + 居中"的违规 ⇒ 阴性对照恒空（判据退化成
+	#   "怎么都绿"）。实测就是它先把这条判据判红的。
+	var bak15_flags: int = int(_duel_status_box.size_flags_horizontal) \
+			if _duel_status_box != null and is_instance_valid(_duel_status_box) else -1
+	if bak15_flags >= 0:
+		_duel_status_box.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var bad15_neg: Array = _duel_page_width_problems()
+	if bak15_flags >= 0:
+		_duel_status_box.size_flags_horizontal = bak15_flags       # 还原
+	checks.append(["⑮ 整页一条垂直基准线：状态栏与内容列同宽·同居中",
+			bad15.is_empty() and not bad15_neg.is_empty(),
+			"违规=%s ｜ 阴性对照(状态栏改回左对齐)=%s" % [str(bad15), str(bad15_neg)]])
+
+	# ── ⑲ 房间可见性必须**真的落进配置**（否则页面写着「仅好友」，房里坐着陌生人）──
+	#   ★ 为什么值得单独一条：可见性的真源在菜单（`_duel_visibility`），
+	#     而**真正建房**在对局侧（`SteamTransport.start()` 读 `GameConfig.lobby_visibility`）。
+	#     两边靠这一条"写入"接起来 —— 而它是**静默**的：漏了它页面照样显示「仅好友」，
+	#     玩家照样进对局，**唯一**的症状是房间里坐着陌生人（房间号发给好友，
+	#     陌生人恰好在等同一个号）。
+	#   ★ 正负成对：推「仅好友」⇒ 配置=1；推「公开」⇒ 配置=0。
+	#     只断正向的话，"推了但推反了"（写成公开房）也能过 —— 那正是最坏的那种坏法。
+	var bak19: int = GameConfig.lobby_visibility
+	_duel_visibility = LOBBY_VIS_FRIENDS
+	_push_lobby_visibility()
+	var g19a: int = GameConfig.lobby_visibility
+	_duel_visibility = LOBBY_VIS_PUBLIC
+	_push_lobby_visibility()
+	var g19b: int = GameConfig.lobby_visibility
+	GameConfig.lobby_visibility = bak19
+	var c19: bool = g19a == GameConfig.LOBBY_VIS_FRIENDS \
+			and g19b == GameConfig.LOBBY_VIS_PUBLIC
+	checks.append(["⑲ 房间可见性落进 GameConfig｜推仅好友⇒%d·推公开⇒%d" % [
+			GameConfig.LOBBY_VIS_FRIENDS, GameConfig.LOBBY_VIS_PUBLIC], c19,
+			"推仅好友⇒配置=%d 推公开⇒配置=%d" % [g19a, g19b]])
+
+	# ── ⑳ 对弈页的**文字**必须对页面底可读（逐主题 · 含列表行的昵称与胜率）──────
+	#   ★★ 2026-11-09 目检抓到的：列表行的**昵称**原来**没有字色**（停在引擎默认近白）、
+	#     **胜率**是写死的黄 `Color(1.0, 0.85, 0.3)` —— 那是给旧**深色浮层**配的；
+	#     页面化之后压在浅色底上对比度 ~1.1 ⇒ **等于没字**，而整页自检全绿。
+	#   ★ 这一族**只有看图能发现** ⇒ 必须给它一条判据（铁律 4）。
+	#   ★ 样本必须**包含列表行**（昵称 / 胜率在列表里，不在状态栏里）——
+	#     只量状态栏那几行的话，这条判据就量不到真正出问题的那两个标签。
+	#   ★ 逐主题量：这个坏法**只在一半主题上现形**（浅底坏、深底好），
+	#     只量当前主题 = 本工程记过多次的"只在一半工况上坏掉"静默缺陷。
+	#   ★ 两档阈值：正文（墨色）按正文档 4.5；强调色（小节标题 / 胜率辅助行）按
+	#     `ACCENT_TEXT_MIN_CONTRAST`（3.0，与 `--settest` 的"标题 vs 背景"同一把尺子）。
+	var worst_ink20: float = 999.0
+	var worst_ink20_who: String = "（无样本）"
+	var worst_acc20: float = 999.0
+	var worst_acc20_who: String = "（无样本）"
+	var n20: int = 0
+	var applied20: int = 0
+	var neg20_ok: bool = false          # 旧写法（写死的黄）必须被判不达标
+	for pn20 in GameConfig.preset_names():
+		if not GameConfig.apply_preset(String(pn20)):
+			continue
+		applied20 += 1
+		_apply_appearance()
+		_set_page(PAGE_LOBBY)           # 重建 ⇒ 标签按**当前主题**重新取色
+		_clear_lobby_list()
+		for e in LOBBY_ROW_FAKE:
+			_lobby_list_box.add_child(_make_lobby_row_shot(String(e[0]), String(e[1])))
+		var bg20: Color = GameConfig.page_surface()
+		# 阴性对照：旧实现那个写死的黄（昵称那条"没字色"≈ 引擎默认近白，更差）
+		if GameConfig.contrast_of(Color(1.0, 0.85, 0.3), bg20) < GameConfig.BTN_TEXT_MIN_CONTRAST:
+			neg20_ok = true
+		for l20 in _duel_root.find_children("*", "Label", true, false):
+			var lb20 := l20 as Label
+			if lb20 == null or not lb20.visible or lb20.text.strip_edges() == "":
+				continue
+			var ct20: float = GameConfig.contrast_of(lb20.get_theme_color("font_color"), bg20)
+			n20 += 1
+			if bool(lb20.get_meta("group", false)):
+				if ct20 < worst_acc20:
+					worst_acc20 = ct20
+					worst_acc20_who = "%s「%s」" % [String(pn20), lb20.text]
+			else:
+				if ct20 < worst_ink20:
+					worst_ink20 = ct20
+					worst_ink20_who = "%s「%s」" % [String(pn20), lb20.text]
+		_clear_lobby_list()
+	# 复原（自检不许把主题留在最后一个预设上）
+	GameConfig.apply_preset(GameConfig.DEFAULT_PRESET)
+	GameConfig.bg_brightness = 1.0
+	_apply_appearance()
+	_set_page(PAGE_LOBBY)
+	var c20: bool = applied20 >= 1 and n20 > 0 \
+			and worst_ink20 >= GameConfig.BTN_TEXT_MIN_CONTRAST \
+			and worst_acc20 >= GameConfig.ACCENT_TEXT_MIN_CONTRAST \
+			and neg20_ok
+	checks.append(["⑳ 对弈页文字对页面底达标｜逐主题 · 含列表行昵称与胜率", c20,
+			"主题 %d 套 · 样本 %d 个标签 · 正文最差 %.2f（%s）· 强调最差 %.2f（%s）· 旧写法的黄被判不达标=%s" % [
+				applied20, n20, worst_ink20, worst_ink20_who, worst_acc20, worst_acc20_who,
+				str(neg20_ok)]])
 
 	var failed: Array = _print_checks("[steamuitest]", checks)
 	for s in skipped:
@@ -1358,7 +1614,7 @@ func _ready() -> void:
 	#   （霞鹜文楷，楷体）。正文与控件保持黑体（主题默认）——中文 13–22px 用楷体笔画
 	#   密度太高会糊，所以楷体只上大字，不当全局默认。
 	#   走 override 而非改主题类型绑定，是有意让"哪些控件用展示字体"成为一处显式清单。
-	UITheme.apply_display_font(_title, GameConfig.use_portrait_canvas())
+	UITheme.apply_display_font(_title)
 	_title.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_title.offset_top = 26.0
 	_title.offset_bottom = TOP_MARGIN
@@ -1403,6 +1659,30 @@ func _ready() -> void:
 		if ua == "--shotpage=settings":
 			_set_page(PAGE_SETTINGS)
 			break
+		if ua == "--shotpage=settings_bottom":
+			# ★ 2026-11-11：设置页**下半部分**（外观 / 主题色块 / 指针 / 返回）。
+			#   ★ 为什么需要单独一档：横屏视口只有 681 高，右栏是 ScrollContainer ——
+			#     默认截到的是"声音 + 语音"那两节，外观那半**永远在视野外**，
+			#     而"色块行与按钮有没有对齐 / 指示条有没有跟着滚"这类问题只有看图能发现。
+			#   ★ 滚法：直接给一个**远大于内容高度**的值，让 ScrollContainer 下一帧自己夹到底 ——
+			#     按键算锚偏移需要布局已稳定，而这里 `_set_page()` 刚建完树，读全局坐标是中间态。
+			#   用法：`--screenshot --shotpage=settings_bottom --winsize=1080x700`
+			#   ★ 滚法**不能**在 `--shotpage=` 那一段里直接写 `scroll_vertical`：那一刻
+			#     ScrollContainer 的内容高度还没算出来（=0）⇒ 赋值被夹成 0，页面纹丝不动
+			#     （实测第一版就是"截出来和 `=settings` 一模一样"）。
+			#     改成在这里打标记、由 `_capture_and_quit()` 在**布局稳定之后**点最后一节导航项。
+			_set_page(PAGE_SETTINGS)
+			_shot_scroll_bottom = true
+			break
+		if ua == "--shotpage=shotmode":
+			# ★ 2026-11-10：目检档「点完屏幕模式之后，页面上还有没有多出来的提示行」。
+			#   ★ 为什么需要单独一档：原来的 `_tip("屏幕模式：…")` 是**点了才出现**的
+			#     ⇒ 普通 `--shotpage=settings` 静态截图**看不到它**（那一档永远"干净"）。
+			#     ⇒ 必须真的走一遍点击路径，再截图。
+			#   用法：`--screenshot --shotpage=shotmode --winsize=1080x700`
+			_set_page(PAGE_SETTINGS)
+			_menu_shot_click_display_mode()
+			break
 		if ua == "--shotpage=quit":
 			_show_quit_confirm()
 			break
@@ -1415,6 +1695,12 @@ func _ready() -> void:
 			# 棋谱**面板**（2026-10-02 新增；2026-10-04 第四版从"独立页"改成主菜单的一个
 			# 面板 —— 底栏四块在它上面照样在，所以这里必须跑布局，否则截不到底栏）
 			_set_page(PAGE_RECORDS)
+			_layout_setup()
+			break
+		if ua == "--shotpage=endgame":
+			# ★ 2026-11-15：残局页目检档（底栏第二档那块落地的页面）。
+			#   用法：`--screenshot --shotpage=endgame --winsize=1280x720`
+			_set_page(PAGE_ENDGAME)
 			_layout_setup()
 			break
 		if ua == "--shotpage=lobbypage":
@@ -1439,12 +1725,6 @@ func _ready() -> void:
 			_bg_frozen = true
 			queue_redraw()
 			break
-	# 与上一条配套：`--shotpage=settings --shotdrop` 把设置页试摆盘定格成
-	# 「第 3 格挂着悬浮预览 + 第 0 格棋子正落到半途」，用于**目检**菜单侧的悬浮/下落
-	# （与 game.gd 的 `--screenshot --shotdrop` 同一思路：headless 断言只保证几何与透明度，
-	#  「能不能看出它在浮动、会不会跟真棋子分不清」只能看图）。
-	if "--shotdrop" in _argv():
-		_menu_shot_drop()
 
 	# 与上面两条同一族：`--shotpage=records --shotcheck=<n>` 把当前页前 n 个「勾选类」控件
 	# 置为**已勾选**再截 —— 用于**目检**"勾压在方块上到底看不看得清"（设置页两个开关默认关、
@@ -1458,11 +1738,6 @@ func _ready() -> void:
 			_menu_shot_check(n4)
 			break
 
-	# 自检：--portraittest 菜单竖屏布局（行带收敛 / 瓷砖顶满宽度 / 视口内 / 净空 + 阴性对照）。
-	# ★ 必须配 `--winsize=720x1560` 用真窗口跑 —— headless 物理窗恒为 1152×1152 正方，
-	#   拿不到竖屏（见函数头注释）。
-	if "--portraittest" in _argv():
-		_portrait_self_test()
 	# 自检：--modeltest 共享数据层 MenuModel（两个菜单共用的槽位语义 / 有效选择 / 恢复校验）
 	if "--modeltest" in _argv():
 		_model_self_test()
@@ -1539,9 +1814,9 @@ func _ready() -> void:
 	# 自检：--esctest ESC 退出确认面板（模拟按键事件，不碰真实输入设备）
 	if "--esctest" in _argv():
 		_esc_test()
-	# 自检：--einsteintest 爱因斯坦（帽子家族）那一槽位的二级行＝种类行（帽子/海龟/幽灵）
+	# 自检：--einsteintest 爱因斯坦这一档的三条口径（只剩海龟 / 恒随机 / 大小三档跟随系统）
 	if "--einsteintest" in _argv():
-		_einstein_kind_test()
+		_einstein_slot_test()
 	# 自检：--lastmatchtest 「上一局选项」的落盘→读回→应用到菜单状态闭环（用独立路径，不碰用户配置）
 	if "--lastmatchtest" in _argv():
 		_last_match_test()
@@ -1561,6 +1836,12 @@ func _ready() -> void:
 	#   进复盘的交接）。★ 全在自检盘上跑（`records_selftest`），不碰玩家的棋谱库。
 	if "--rectest" in _argv():
 		_records_ui_self_test()
+	# 自检：--eguitest **残局页**（底栏第二档那块砖落地的页面：入口 → 页面 → 题目列表 → 开局）。
+	# ★ 为什么它单独一条、而不是塞进 `--rectest`：残局**不是棋谱页的一部分**（那是 11-15 早一版
+	#   的形态，已拆开）⇒ 塞在棋谱页的自检里就成了"判据的范围 ≠ 被测量物的范围"，
+	#   而那种错法是**绿着错**的（下一轮改棋谱页的人不会想到残局也在里面）。
+	if "--eguitest" in _argv():
+		_endgame_page_self_test()
 	# 自检：--musictest 音乐系统（music.gd：拨弦合成 / 固定节拍 / 和声随战况）。
 	#   ★ 判据体在 `Music.run_selftest()` 里 —— 合成器与调度的细节只有音乐引擎自己知道；
 	#     这里只负责「触发 + 统一打印 + 退出」，与 `--steamtest` 的分工一致。
@@ -1635,17 +1916,18 @@ func _set_page(page: int) -> void:
 	_forget_menu_items()          # 上一页的条目/下标/棋子一起清（见该函数的说明）
 	_clear_settings_ui()          # 切换页面时销毁上一页的原生设置控件（若有）
 	_clear_records_ui()           # 棋谱面板的原生控件树同理（两个面板不会同时在，但两处都要清）
+	_clear_endgame_ui()           # 残局页的原生控件树同理（同上）
 	_clear_duel_ui()             # 对弈页（联机大厅）的原生控件树同理（三个面板不会同时在，但三处都要清）
-	_clear_menu_opts()           # 三个下拉（原生控件，不属于 `_items`）—— 切页必须销毁
+	_clear_menu_opts()           # 四个下拉（原生控件，不属于 `_items`）—— 切页必须销毁
 	var descriptors: Array[Dictionary] = []
 	match page:
 		PAGE_MAIN:
 			_title.text = "瓷砖围棋"
-			# ★★ 2026-11-06：棋盘行**不再建瓷砖**，改成原生下拉（用户口令「选项太多了，
-			#   就改成下拉列表选择」）。9 个选项 = 4 张盘 × 固定/随机 + 筝形（没有随机版）。
-			#   ⚠️ 因此 `_items` 里**没有** group=="board" 的条目了 —— 凡是按这个 group
-			#     数块/找块/量可点的地方都得改（`_main_row_roster` / `--menutest` ③⑤ /
-			#     `--labeltest` / `_refresh_selection` 都改过了）。
+			# ↩️ 2026-11-24：`_build_board_opt()` **复活**（11-12 删、11-24 按口令装回）。
+			#   用户最终口径：「**主菜单还是能选定棋盘最好，对弈模式才保留随机选盘环节**」
+			#   ⇒ 练习侧（本地/人机四档）在菜单里把盘定下来、进局直接开局；
+			#   只有联机（「对弈」页那条路）保留「各选一张 → 抽签」。
+			#   ⚠️ 别再把这一行删掉换成"进局再选"—— 那是上午那版，已被口令推翻。
 			_build_board_opt()
 			# ★★ 2026-11-07：「大小 / 种类」也改成**下拉**（用户口令「干脆…也改成下拉菜单」）。
 			#   这一行原本是**同一组 3 块瓷砖承载两种含义**（尺寸三档 ↔ 帽子三种类），
@@ -1653,7 +1935,9 @@ func _set_page(page: int) -> void:
 			#   11-06 的 `slot_idx`）。改成下拉之后那个坑**结构性消失**：项本身就是**重建**的
 			#   （`_rebuild_size_opt_items()`），项文本与项值从同一个数组里一次产出，不存在
 			#   "改了标签没改值"的中间态。
-			#   ★ 语义仍由 `_is_hat_eff()` 现判（爱因斯坦 = 种类，其余 = 尺寸档）。
+			#   ★ 语义**只剩一种**（2026-11-09）：种类行删除 ⇒ 恒为尺寸三档 9×9/13×13/19×19。
+			#     原先这里是 `_is_hat_eff()` 现判「爱因斯坦 = 种类、其余 = 尺寸档」，那个判据
+			#     连同 `slot_meaning()` 一起删了 —— 不是"忘了换判据"，是要判的东西不存在了。
 			_build_size_opt()
 			# ★ 2026-10-09：这里原有「难度三档建项（group = "diff"，靠 `_diff_t` 折叠展开）」——
 			#   按用户口令「人机难度不要折叠菜单，直接和本地按钮并列平铺」整段**下移**到
@@ -1693,9 +1977,24 @@ func _set_page(page: int) -> void:
 			#   ⚠️ 身份字段 `mode_id` 随瓷砖一起退役：下拉用**下标**定位，值从
 			#   `_mode_opt_values()` 现取（与 `_mode_label()` 同源，不会出现"标签一变认不出"）。
 			_build_mode_opt()
+			# 「执色」（2026-11-24 新增）：人机专属，决定玩家执黑（先手）还是执白。
+			# ★ 位置放在「对战方式」**之后**：它是"和谁下"决定之后才成立的一根轴
+			#   （本地双人同屏轮流、联机的颜色由选盘环节定 ⇒ 这两档下它不参与），
+			#   排在"和谁下"前面会让人以为它对每一档都有效。
+			# ★ 排布**不随模式禁用**：值一直存着，只在人机局生效。
+			#   禁用（灰掉）需要 mode 一变就重建控件，而"灰掉的行"与"没有这一行"在
+			#   `--menutest` 的精确计数里是两回事 —— 为一行禁用态引入一条新计数规则不值。
+			_build_side_opt()
+			# ⚰️ 2026-11-15：这里原有 `_build_eg_opt()`（残局题目下拉）与它下面那颗
+			#   「开始残局」（group = "eg_act"，同一条行带的另一栏）—— 与练习页左右分块
+			#   整族一起删除。残局最终去了**底栏第二档的独立页**（`PAGE_ENDGAME`）。
+			#   ⚠️ 因此 `_items` 里**再也不会**出现 group 以 "eg_" 开头的条目 ——
+			#     凡是按这个前缀数块/找块/量可点的地方都已按"没有它"写
+			#     （`_main_row_roster` / `_roster_vs_items_test` / `_board_static_test`）。
 			# 开始（本地 / 磐石 / 疾风都可用；**联机不走这里** —— 它有自己的页与自己的开局入口：
 			# 「对弈」页的「Steam 建房并进入」/「加入」，两处都直接写 `GameConfig` 再转场）
-			descriptors.append({"label": "开始", "group": "action", "sel": false, "cb": _start_from_setup, "disabled": false})
+			descriptors.append({"label": "开始", "group": "action", "sel": false,
+				"cb": _start_from_setup, "disabled": false})
 
 			# ====== 底部一行四入口：四个面板共用**同一份**（2026-10-04 第四版）======
 			# ★★ 用户口令「主菜单底栏四按钮**固定在主菜单不动**，上面的空间用来切换面板，
@@ -1727,6 +2026,13 @@ func _set_page(page: int) -> void:
 			#   叫两个名字时，用户会以为点进去的是别的地方。改名要**成对**改。
 			# ⚠️ 面板名与底栏那块砖**必须同名**，而这条由 ⑥d 逐块比标签来守（不是靠注释）。
 			_title.text = "棋谱"
+			descriptors.append_array(_footer_entry_descriptors())
+		PAGE_ENDGAME:
+			# ★ 2026-11-15：残局独立页。标题与底栏那瓣**同名**（「残局」）—— 入口与落地面板
+			#   叫两个名字时，用户会以为点进去的是别的地方（改名要成对改）。
+			# ★ 本页**没有**「返回」按钮：底栏五档就在下面露着，按「练习」即回 ——
+			#   与设置页同一个口径（那里也是靠"底栏没被盖住"当回程）。
+			_title.text = "死活题"
 			descriptors.append_array(_footer_entry_descriptors())
 		PAGE_LOBBY:
 			# ★ 同上：入口「对弈」↔ 本面板标题必须同名。
@@ -1767,6 +2073,11 @@ func _set_page(page: int) -> void:
 			#   ⇒ 通式：**加身份字段要改两处**（描述符 + 本投影）。少改一处是**静默**的，
 			#     唯一能咬住它的是走"运行期重新派生"那条路的判据（`--menutest` ⑤b2）。
 			"page_id": int(d.get("page_id", -1)),
+			# ★★ 2026-11-14：`col` = 练习页的**栏号**（0 左 / 1 右）。分栏之后它是
+			#   "这块东西落在哪半边"的唯一真源（`_layout_setup()` 按它取栏中心）。
+			#   ⚠️ 与 `page_id` 同一条纪律：描述符侧写了、本投影漏登记 ⇒ 恒取 0
+			#     ⇒ **右栏的两块东西全跑到左栏正中、与左栏的块叠住**，而建项处一切正常。
+			"col": int(d.get("col", 0)),
 			"selected": d.get("sel", false),
 		})
 
@@ -1789,17 +2100,19 @@ func _set_page(page: int) -> void:
 		_build_settings_ui()   # 原生控件树，落在底部行带**之上**（见该函数里的让位算式）
 	if page == PAGE_RECORDS:
 		_build_records_ui()    # 棋谱库面板（同一套纪律：整棵树在底栏行带之上、切页销毁）
+	if page == PAGE_ENDGAME:
+		_build_endgame_ui()    # 残局页（同上：整棵树在底栏行带之上、切页销毁）
 	if page == PAGE_LOBBY:
 		# ★ 2026-10-08：对弈页（联机大厅）——与棋谱面板同一处建树（整棵树在底栏之上、切页销毁）
 		_build_duel_ui()
-	# ★★★ 2026-10-04 v4：**四个面板都必须跑布局** —— 底栏那四块注册在**每一个**面板上
+	# ★★★ 2026-10-04 v4：**每个面板都必须跑布局** —— 底栏那几块注册在**每一个**面板上
 	#   （`_footer_entry_descriptors()`），而 `center`/`poly` 是布局填的 ⇒ 不跑布局的那个
 	#   面板，底栏既不画也点不到 ⇒ **面板变成死胡同**（只能 ESC 退游戏）。
-	#   ★ 这条错是**静默**的：没有任何报错，`_items` 里那四条记录也在，
+	#   ★ 这条错是**静默**的：没有任何报错，`_items` 里那几条记录也在，
 	#   而判据若只看 `_items`（不看 `poly`）会全绿 —— 本轮实测就踩到了：
 	#   设置面板原来走"只建原生控件、不跑布局"那一支，⑥b/⑥d 立刻报「第1面板四块未布局」。
-	#   ⚠️ 为什么写成"无条件一次"而不是在三支里各写一次：三处各写一遍就是三份布局时机，
-	#   将来加第五个面板必漏一处（而漏掉的表现与上面那条一模一样，还是静默的）。
+	#   ⚠️ 为什么写成"无条件一次"而不是在各支里各写一次：各处各写一遍就是几份布局时机，
+	#   将来加第六个面板必漏一处（而漏掉的表现与上面那条一模一样，还是静默的）。
 	_layout_setup()            # 末尾会算一次背景密铺（`_bg_ensure()`）与联机面板重排
 	if page == PAGE_MAIN:
 		_sync_menu_bg()        # 背景棋盘跟当前选择联动（唯一真源，绘制与判据都读它）
@@ -1821,73 +2134,51 @@ func _model_self_test() -> void:
 	var ok := true
 	print("[modeltest] ===== 共享数据层 MenuModel =====")
 
-	# ① 槽位数必须与「种类数」一致 —— 两种含义共用同一组槽位是这套机制的前提。
-	#    这条跨层钉一次（--einsteintest 钉的是菜单侧那一份），加种类时两边都会响。
-	var n_slots: int = MenuModel.slots().size()
-	var ok1: bool = n_slots == 3 and MenuModel.HAT_KINDS.size() == 3
+	# ① 二级行恒为大小三档，且「种类」表只剩海龟 —— 这两条就是 2026-11-09 的新口径。
+	#    谁把「帽子 / 幽灵」加回菜单、或把二级行改回"两种含义"，这里当场红。
+	var n_slots: int = MenuModel.size_slots().size()
+	# ★ 2026-11-26 追加：向日葵只有**中小两档**（这张盘的完整上限就是 126 格，见 `nona_target_max`）。
+	#   阴性对照 = 默认调用必须仍是 3 —— 否则"给一张盘减档"会悄悄波及全部盘型。
+	var n_nona: int = MenuModel.size_slots(GameConfig.BOARD_NONA).size()
+	var ok1: bool = n_slots == 3 and n_nona == 2 and MenuModel.HAT_KINDS.size() == 1 \
+		and int(MenuModel.HAT_KINDS[0]["id"]) == GameConfig.HAT_TURTLE
 	if not ok1:
 		ok = false
-	print("[modeltest] ① 槽位数=%d 种类数=%d（都须为 3）→ %s" % [
-		n_slots, MenuModel.HAT_KINDS.size(), "通过 ✓" if ok1 else "失败 ✗"])
+	print("[modeltest] ① 尺寸槽位=%d（须 3）｜向日葵=%d（须 2）｜种类数=%d（须 1，且必须是海龟）→ %s" % [
+		n_slots, n_nona, MenuModel.HAT_KINDS.size(), "通过 ✓" if ok1 else "失败 ✗"])
 
-	# ② 标签与语义同源：`slot_meaning` 说这行是种类时，标签必须来自 HAT_KINDS；
-	#    说是大小时必须来自 size_label。两种语义在同一 slot 上**必须给不同结果**（阴性对照）。
-	var hat_used := false
-	var size_used := false
+	# ② 标签 / 选中态同源：同一个 slot 上，二者必须指向同一个尺寸档；
+	#    阴性对照 = 另取一个**不同**的尺寸档，标签必须跟着变（否则"同源"无从测起）。
 	var mismatch: Array[String] = []
-	for slot in MenuModel.slots():
-		for hat in [false, true]:
-			var lbl: String = MenuModel.slot_label(slot, hat, GameConfig.BOARD_PENROSE)
-			var want: String = MenuModel.hat_kind_label(slot) if hat \
-				else MenuModel.size_label(slot, GameConfig.BOARD_PENROSE)
-			if lbl != want:
-				mismatch.append("slot%d hat=%s got=%s want=%s" % [slot, str(hat), lbl, want])
-			if hat: hat_used = true
-			else: size_used = true
-	# 阴性对照：同一 slot、两套语义，结果必须不同（否则"同源"这件事根本无从测起）
-	var distinct := true
-	for slot in MenuModel.slots():
-		if MenuModel.slot_label(slot, true, GameConfig.BOARD_PENROSE) \
-			== MenuModel.slot_label(slot, false, GameConfig.BOARD_PENROSE):
-			distinct = false
-	var ok2: bool = mismatch.is_empty() and hat_used and size_used and distinct
+	for slot in MenuModel.size_slots():
+		var lbl: String = MenuModel.slot_label(slot, GameConfig.BOARD_PENROSE)
+		var want: String = MenuModel.size_label(slot, GameConfig.BOARD_PENROSE)
+		if lbl != want:
+			mismatch.append("slot%d got=%s want=%s" % [slot, lbl, want])
+	var lab_small: String = MenuModel.slot_label(GameConfig.SMALL, GameConfig.BOARD_PENROSE)
+	var lab_enh: String = MenuModel.slot_label(GameConfig.ENHANCED, GameConfig.BOARD_PENROSE)
+	var distinct: bool = lab_small != lab_enh and lab_small != "?" and lab_enh != "?"
+	var ok2: bool = mismatch.is_empty() and distinct
 	if not ok2:
 		ok = false
-	print("[modeltest] ② 标签随语义切换：%.0f 处不符%s，两套语义结果不同=%s → %s" % [
+	print("[modeltest] ② 标签随档位变化：%.0f 处不符%s｜9×9=%s vs 19×19=%s 不同=%s → %s" % [
 		mismatch.size(), ("（" + "; ".join(mismatch) + "）") if not mismatch.is_empty() else "",
-		str(distinct), "通过 ✓" if ok2 else "失败 ✗"])
+		lab_small, lab_enh, str(distinct), "通过 ✓" if ok2 else "失败 ✗"])
 
-	# ③ 选中态与标签**同源**：用两组**不同值**的状态，检验两种语义指向不同的槽位。
-	#    （若用相同的 sel_size/sel_hatkind，两种语义恰好重合，判据会假绿 —— 这里刻意分开取。）
-	# ★★ 2026-11-06：两套槽位表**分开**之后（尺寸 3/1/2 vs 种类 0/1/2），这里必须
-	#    **各自遍历自己的表** —— 合成一个循环就只能遍历其中一张，另一套漏掉的槽位永远查不到，
-	#    判据会变成"只验了一半"。顺带这条也就成了"表有没有被重新合并"的探测器：
-	#    合并回一张时 `size_sel` 会变成 -1（3 不在 0/1/2 里）⇒ 当场红。
-	var sel_size: int = GameConfig.SMALL          # 3（旧口径用 RANDOM=0，三档改号后 0 不再是尺寸档）
-	var sel_hat: int = GameConfig.HAT_SPECTRE      # 2
-	var size_sel := -1
-	var hat_sel := -1
+	# ③ 选中态随档位走（与 ② 同源），且**只有一个**槽位被标成选中。
+	#    ★ 用 SMALL=3 而不是 0：三档改号后 0 不再是尺寸档 ⇒ 拿 0 当被测值会假绿。
+	var sel_size: int = GameConfig.SMALL
+	var sel_hits: int = 0
+	var sel_hit := -1
 	for slot in MenuModel.size_slots():
-		if MenuModel.slot_selected(slot, false, sel_size, sel_hat):
-			size_sel = slot
-	for slot in MenuModel.hat_slots():
-		if MenuModel.slot_selected(slot, true, sel_size, sel_hat):
-			hat_sel = slot
-	var ok3: bool = size_sel == sel_size and hat_sel == sel_hat and size_sel != hat_sel
+		if MenuModel.slot_selected(slot, sel_size):
+			sel_hits += 1
+			sel_hit = slot
+	var ok3: bool = sel_hit == sel_size and sel_hits == 1
 	if not ok3:
 		ok = false
-	print("[modeltest] ③ 选中态随语义切换：大小语义选中=%d（应 %d）种类语义选中=%d（应 %d）→ %s" % [
-		size_sel, sel_size, hat_sel, sel_hat, "通过 ✓" if ok3 else "失败 ✗"])
-
-	# ④ 点击落点随语义切换（回调那一条腿）
-	var a_size: Dictionary = MenuModel.slot_activation(1, false)
-	var a_hat: Dictionary = MenuModel.slot_activation(1, true)
-	var ok4: bool = int(a_size.get("size", -1)) == 1 and not a_size.has("hat_kind") \
-		and int(a_hat.get("hat_kind", -1)) == 1 and not a_hat.has("size")
-	if not ok4:
-		ok = false
-	print("[modeltest] ④ 点击落点：大小语义→%s 种类语义→%s → %s" % [
-		str(a_size), str(a_hat), "通过 ✓" if ok4 else "失败 ✗"])
+	print("[modeltest] ③ 选中态：命中槽=%d（应 %d）命中个数=%d（须 1）→ %s" % [
+		sel_hit, sel_size, sel_hits, "通过 ✓" if ok3 else "失败 ✗"])
 
 	# ⑤ 「有效选择」的退化保证：**任何**盘型下 size 都原样透传。
 	#    ★★ 2026-11-06 换了被测物：原先是「爱因斯坦一律强制随机档」那条**已删除**的规则
@@ -1900,11 +2191,21 @@ func _model_self_test() -> void:
 	var ch_pen: Dictionary = MenuModel.effective_choice(
 		GameConfig.BOARD_PENROSE, GameConfig.ENHANCED, GameConfig.HAT_TURTLE)
 	var ch_neg: Dictionary = MenuModel.effective_choice(-1, GameConfig.STANDARD, GameConfig.HAT_HAT)
+	# ★★ 2026-11-09 追加两条（新口径的牙齿）：
+	#   ① 爱因斯坦恒随机 —— 连 `random=false` 传进来也必须是 true（旧记录 / 手改文件都会这么传）；
+	#   ② `hat_kind` 恒收口到海龟 —— 传 0（帽子）进来也必须变 1；
+	#   ③ 对照：筝形**必须**保持 false（证明①那条不是"无脑全 true"）。
+	var ch_hat_neg: Dictionary = MenuModel.effective_choice(
+		GameConfig.BOARD_HAT, GameConfig.SMALL, GameConfig.HAT_HAT, false)
+	var ch_kite: Dictionary = MenuModel.effective_choice(
+		GameConfig.BOARD_KITE, GameConfig.STANDARD, GameConfig.HAT_TURTLE, true)
 	var ok5: bool = int(ch_hat["size"]) == GameConfig.SMALL \
 		and int(ch_hat["hat_kind"]) == GameConfig.HAT_TURTLE \
 		and int(ch_pen["size"]) == GameConfig.ENHANCED \
 		and int(ch_neg["board"]) == GameConfig.BOARD_PENROSE \
-		and int(ch_neg["size"]) == GameConfig.STANDARD
+		and int(ch_neg["size"]) == GameConfig.STANDARD \
+		and bool(ch_hat_neg["random"]) and int(ch_hat_neg["hat_kind"]) == GameConfig.HAT_TURTLE \
+		and not bool(ch_kite["random"])
 	if not ok5:
 		ok = false
 	print("[modeltest] ⑤ 有效选择：帽子盘 size=%d（应 %d，不许被改写）｜彭罗斯 size=%d（应 %d）｜board=-1 回落=%d size=%d（应 %d）→ %s" % [
@@ -1926,24 +2227,32 @@ func _model_self_test() -> void:
 	#   不能夹成"最小档"（那会让旧玩家的盘突然小一半，且静默）。这条是三档改号最容易踩的坑。
 	var r_legacy: Dictionary = MenuModel.restore_state(
 		{"board": GameConfig.BOARD_PENROSE, "size": GameConfig.RANDOM})
-	# ★ 2026-10-15 `xg`（疾风档）的夹取：超界给 5 必须夹到 1，**缺省**必须给 0。
-	#   ⚠️ **两半都要断**：只断"夹到 1"的话，把 `restore_state()` 里那行写成常量 1 也照样绿。
+	# ★ 2026-10-15 `xg`（疾风档）的夹取：超界给 5 必须夹到上限，**缺省**必须给 0。
+	#   ⚠️ **两半都要断**：只断"夹到上限"的话，把 `restore_state()` 里那行写成常量也照样绿。
+	# ★★ 2026-11-24：上限从 **1 改成 3**（`xg` 现在是档位号 0=磐石/1=疾风/2=流水/3=野马）。
+	#   当年这里断的是 "5 → 1"，那是只有两档时的口径；档位号扩容后没人跟着改，
+	#   于是 `restore_state()` 把 2/3 夹成 1 ⇒ 流水/野马**复盘不了自己上一局的选择**。
+	#   ⇒ 现在三段都断：`5 → 3`（夹上限）、`2 → 2`（中档不许被抹）、缺省 `→ 0`。
 	var r_xg_hi: Dictionary = MenuModel.restore_state({"board": GameConfig.BOARD_PENROSE, "xg": 5})
+	var r_xg_mid: Dictionary = MenuModel.restore_state({"board": GameConfig.BOARD_PENROSE, "xg": 2})
 	var r_xg_lo: Dictionary = MenuModel.restore_state({"board": GameConfig.BOARD_PENROSE})
 	var sz_ok: int = int(r_ok.get("size", -9))
 	var sz_valid: bool = sz_ok == GameConfig.SMALL or sz_ok == GameConfig.STANDARD \
 		or sz_ok == GameConfig.ENHANCED
+	# ★ 2026-11-09：`hat_kind` 现在**恒收口海龟**（只剩一种瓦片）⇒ 脏值 -5 也必须是海龟。
 	var ok6: bool = not r_ok.is_empty() and sz_valid and sz_ok != 99 \
-		and int(r_ok["hat_kind"]) == GameConfig.HAT_HAT and int(r_ok["diff"]) == 2 \
+		and int(r_ok["hat_kind"]) == GameConfig.HAT_TURTLE and int(r_ok["diff"]) == 2 \
 		and int(r_ok["mode"]) == GameConfig.VS_AI \
 		and int(r_legacy.get("size", -9)) == GameConfig.STANDARD \
-		and int(r_xg_hi.get("xg", -1)) == 1 and int(r_xg_lo.get("xg", -1)) == 0 \
+		and int(r_xg_hi.get("xg", -1)) == 3 and int(r_xg_mid.get("xg", -1)) == 2 \
+		and int(r_xg_lo.get("xg", -1)) == 0 \
 		and r_bad.is_empty() and int(r_online["mode"]) == GameConfig.LOCAL
 	if not ok6:
 		ok = false
-	print("[modeltest] ⑥ 恢复校验：脏 size=99→%d（须合法且非 99）hat=%d diff=%d xg=%d（缺省→%d）｜旧记录 size=0→%d（应 %d）｜占位 id 作废=%s｜线上→%s（应本地）→ %s" % [
+	print("[modeltest] ⑥ 恢复校验：脏 size=99→%d（须合法且非 99）hat=%d diff=%d xg 5→%d（应 3）xg 2→%d（应 2）xg 缺省→%d（应 0）｜旧记录 size=0→%d（应 %d）｜占位 id 作废=%s｜线上→%s（应本地）→ %s" % [
 		sz_ok, int(r_ok.get("hat_kind", -9)), int(r_ok.get("diff", -9)),
-		int(r_xg_hi.get("xg", -9)), int(r_xg_lo.get("xg", -9)),
+		int(r_xg_hi.get("xg", -9)), int(r_xg_mid.get("xg", -9)),
+		int(r_xg_lo.get("xg", -9)),
 		int(r_legacy.get("size", -9)), GameConfig.STANDARD,
 		str(r_bad.is_empty()), MenuModel.mode_label(int(r_online.get("mode", -9))),
 		"通过 ✓" if ok6 else "失败 ✗"])
@@ -1972,85 +2281,33 @@ func _select_size(id: int) -> void:
 	_refresh_selection()
 	_set_size_opt_selected()      # ★ 同上：下拉的 selected 由它自己维护
 
-## 选爱因斯坦的种类（帽子/海龟/幽灵）。与 _select_size 同一套做法：只改状态 + 重绘，
-## 不重建页面（三瓣瓷砖原位换凹陷态即可）。
-## ★ 这里**不再顺手把 `_sel_size` 改成随机**（曾经这么干过）：那会把用户在其他棋盘上选的大小档
-##   冲掉 —— 选了「海龟」再切回彭罗斯，大小就莫名变成随机档。
-##   「爱因斯坦一律按随机档开局」这件事由 `_push_board_choice()` 一处兜住
-##   （它判 `board_type == BOARD_HAT` 时强制 RANDOM），两个状态各记各的、互不污染。
-func _select_hatkind(id: int) -> void:
-	_sel_hatkind = id
-	_refresh_selection()
-	_set_size_opt_selected()      # ★ 下拉要单独 select（`_refresh_selection()` 只管瓷砖）
-
-## 种类 id → 显示名。★ 已委托 `MenuModel.hat_kind_label()`（两个菜单共用一份，查不到退回「帽子」）
+## 种类 id → 显示名。★ 已委托 `MenuModel.hat_kind_label()`（两个菜单共用一份，查不到退回「海龟」）
 func _hat_kind_label(id: int) -> String:
 	return MenuModel.hat_kind_label(id)
 
-## ★ 二级行第 slot 个槽位在当前「有效选中棋盘」下的显示名。**唯一真源在 `MenuModel.slot_label()`**
-##   （`menu_mobile.gd` 的选项块调的是同一个函数）—— 这一层就是 2026-09-19 那个
-##   「其他棋盘的标准/加强被改名」bug 的结构性防线：两个菜单不可能各写一套槽位语义。
-func _size_slot_label(slot: int) -> String:
-	return MenuModel.slot_label(slot, _is_hat_eff(), _sel_board)
-
-## ★ 二级行第 slot 个槽位的选中态。与 `_size_slot_label` **共用同一个 `_is_hat_eff()` 判据**，
-##   保证「凹陷态」与「标签」永远指同一件事。
-func _size_slot_selected(slot: int) -> bool:
-	return MenuModel.slot_selected(slot, _is_hat_eff(), _sel_size, _sel_hatkind)
-
-## ★★ 2026-11-06：二级行的**唯一回调**，参数是**物理序号**（0/1/2 = 这一行从左到右第几块），
-##   **不是**槽位号。落地到哪个状态字段、写什么值，全在**点击这一刻**由当前含义查表得出。
-##   ⚠️⚠️ 为什么必须改成序号（这是 2026-09-19 那个 bug 的**第三次**，而且这次更隐蔽）：
-##     原先 bind 的是**建项时**的槽位号（彭罗斯下 = 3/1/2）。而这一行是"同一组物理瓷砖、
-##     两种含义"，页面只在 `_set_page()` 重建 —— 不重建地切到爱因斯坦时，
-##     `_activate_size_slot` 里的"现判含义"只决定**写哪个字段**，**改不了手里那个旧数字**
-##     ⇒ 点「帽子」实际执行的是 `_select_hatkind(3)`（3 不在种类表里）⇒ 一瓣都选不中。
-##     旧代码之所以看着没事：三档还是 0/1/2 时两张表同号，建项时的号与点击时的号恒等。
-##   ⇒ 口径统一成「身份 = 物理序号，值 = 序号查当前表」，标签 / 凹陷态 / 回调三者同源。
-func _activate_size_slot(idx: int) -> void:
-	var tbl: Array = MenuModel.slots(_is_hat_eff())
-	if idx < 0 or idx >= tbl.size():
-		return
-	var a: Dictionary = MenuModel.slot_activation(int(tbl[idx]), _is_hat_eff())
-	if a.has("hat_kind"):
-		_select_hatkind(int(a["hat_kind"]))
-	else:
-		_select_size(int(a["size"]))
-
-## 自检用：按**真实点击路径**激活二级行第 slot 个槽位（`slot` = 当前含义下的**槽位号**，
-## 例如 `GameConfig.STANDARD`）—— 定位到该项、过一遍 `_tile_at_point` 命中判定、再调它的 `cb`
-## （与 `_input` 里 `(it["cb"] as Callable).call()` 是同一条链）。
-## 返回 false = 这条链上有一步没过（通常是折叠没收完 → 被 `_board_t` 门槛挡下）。
-## ★ 匹配靠 `size_id`（运行期由 `_refresh_selection()` 从物理序号现算），调用 `cb` 不需要再传参：
-##   它自己按序号查表，与凹陷态/标签是同一个口径。
-func _click_boardsize_slot(slot: int) -> bool:
-	for i in _items.size():
-		var it: Dictionary = _items[i]
-		if str(it["group"]) != "boardsize" or int(it.get("size_id", -99)) != slot:
-			continue
-		if _tile_at_point(it["center"]) != i:
-			return false
-		(it["cb"] as Callable).call()
-		return true
-	return false
-## 「有效选中」的棋盘是不是爱因斯坦。二级行的含义要靠它判定，口径必须与凹陷态一致
-##（切换动画期间用待切换的那个，否则整行已经切成「种类」、标签却还写着「随机/标准/加强」）。
-func _is_hat_eff() -> bool:
-	return _sel_board == BOARD_HAT
+# ⚰️ 2026-11-09 墓碑（名字不许回收）：`_size_slot_label()` / `_size_slot_selected()` /
+#   `_activate_size_slot()` / `_click_boardsize_slot()` 四个已删除，全项目零调用点。
+#   它们服务的对象是「二级行 = 三块可点瓷砖」那套（`_items` 里 group=="boardsize" 的条目、
+#   `it["center"]` 命中判定、`it["cb"]` 回调）。2026-11-07 那一行改成原生下拉后，
+#   `_items` 里**一块这种瓷砖都没有** ⇒ 这四个函数要么恒返回空/恒 false，要么永远找不到项。
+#   ★ 为什么必须删而不是"留着也不碍事"：自检最容易踩的坑就是拿它们去断言 ——
+#     对空集合的断言恒真（§106「有效分母 0 须报红」），于是判据看着绿、实际没测。
+#   要验这一行现在读 `_size_opt_texts()` / `_size_opt_text()`（见 `_board_fold_test` 附近）。
+#   ⚠️ `_activate_size_slot()` / `_click_boardsize_slot()` 一并在同一个墓碑里删掉了 ——
+#     后者的 `_tile_at_point(it["center"])` 是对一块**已经不存在的瓷砖**做命中判定。
 
 ## ★「大小」那一行的**行标题真源**（2026-10-09：该行从"棋盘行右侧的折叠二级菜单"
-##   改成独立一行 ⇒ 必须有个标题，否则 帽子/海龟/幽灵 三个字看不出是什么）。
-##   ⚠️ 为什么必须是函数而不是建项时写死的字符串：这一行的含义**随棋盘变**
-##   （普通盘 = 大小三档；爱因斯坦 = 种类三档，见 `_size_slot_label()` 那一大段说明），
-##   而布局 `_layout_setup()` 会在切棋盘时重跑 —— 写死就会"行已经切成种类、标题还写大小"。
-##   ⇒ 与标签走**同一个判据** `_is_hat_eff()`，两者结构上不可能分家（铁律 7）。
+##   改成独立一行 ⇒ 必须有个标题）。
+##   ★★ 2026-11-09：恒为「大小」—— 「种类」这一行的语义随爱因斯坦只剩海龟而整行删除。
+##   函数形态**保留**（不是残留）：`_layout_setup()` 建行时读它，将来若再出现"某盘二级行
+##   含义不同"也只改这一处 + `MenuModel.size_slots()`，不必去翻布局代码。
 func _size_row_title() -> String:
-	return "种类" if _is_hat_eff() else "大小"
+	return "大小"
 
 ## 把菜单里的棋盘选择推给 GameConfig。**开局前统一走这里**（原先 6 处各写一遍
 ## `board_size / board_type`，加一类棋盘就要改 6 个地方，漏一处就出怪局）。
-## ★ 爱因斯坦不暴露尺寸档：无论 _sel_size 停在哪个槽位，一律按随机档开局，并把种类一起推过去
-##   （种类换的是瓦片边长，直接决定盘面 → 和种子一样属于「盘面参数」，必须一起下发/落盘）。
+## ★★ 2026-11-09：爱因斯坦不再特殊对待 —— 它吃**当前大小档**（格数照档），
+##   「每局形状不同」由它那一项自带的随机位负责（`BoardModel.BOARD_KINDS` 里 random=true）。
 func _push_board_choice() -> void:
 	var ch := _eff_board_choice()
 	# 写 GameConfig 的三个字段走 MenuModel（**唯一**写这里的地方，手机菜单同一入口）
@@ -2102,8 +2359,11 @@ func _push_board_choice() -> void:
 		#      会落进 `game.gd::_ready` 的夹取里变成一个非法 mode）。
 		# ★ 2026-11-06：`rand_shape` 是**新增**参数（插在 `path` 之前）——
 		#   不传的话路径会落到 `rand_shape: int` 上 ⇒ Parse Error（`xg` 那次踩过两回）。
+		# ★ 2026-11-24：`side`（主菜单「执色」）同样是新增参数，同样插在 `path` 之前。
+		#   它读 `GameConfig.practice_side`（那个下拉的**唯一真源**就是它，菜单不另存一份）。
 		GameConfig.save_last_match(_sel_board, _sel_size, _sel_hatkind, DIFF_HARD,
-			_sel_mode_for_config(), _sel_kind_code(), 1 if _sel_board_random else 0)
+			_sel_mode_for_config(), _sel_kind_code(), 1 if _sel_board_random else 0,
+			GameConfig.practice_side)
 
 ## 预览与开局**共用的**「有效选择」四元组：`{board, size, hat_kind, random}`。
 ## ★ 这是这条规则的**唯一落点**：`_push_board_choice()` 与右下角的预览卡都从这里取，
@@ -2168,6 +2428,14 @@ func _apply_last_match(d: Dictionary) -> bool:
 		_sel_mode = MODE_XGAI
 	else:
 		_sel_mode = int(s["mode"])
+	# ★ 2026-11-24：主菜单「执色」跟着恢复 —— 它是**练习侧**的第二根轴（盘 / 格数档 / 执色）。
+	#   真源只有一处：`GameConfig.practice_side`（下拉的写点也在这里，菜单不另存一份）。
+	#   夹取已由 `MenuModel.restore_state()` 做过（0/1），这里直接采纳。
+	#   ★ 为什么放在本函数**末尾**：`_select_board_pair()` 内部会 `_refresh_selection()`，
+	#     而下拉的回显是**派生自这个值**的 ⇒ 必须先把值写好，再让回显去读，否则
+	#     "恢复成执白、下拉却显示执黑"（下一局就真的按执黑开了，且不报错）。
+	GameConfig.practice_side = int(s.get("side", 0))
+	_set_side_opt_selected()
 	return true
 
 ## 回到菜单时恢复上一局的选项（2026-09-19 用户要求：下完棋返回菜单要保留上次的选项）。
@@ -2186,32 +2454,36 @@ func _restore_last_match() -> void:
 	#     而 `MenuModel.mode_label()` 不认识它 ⇒ 会**静默印成 "?"**（一行骗人的日志，
 	#     且 `lastmatch_e2e.sh` 正是 grep 这行来断端到端的 ⇒ 它也会跟着错到看不懂）。
 	#     ⇒ 这就是 `_mode_label()` 存在的理由：两档委托共用真源，哨兵那一档在菜单侧就地给。
-	print("[菜单] 已恢复上一局选项：棋盘=%s 大小档=%d 帽子种类=%d 对战方式=%s（磐石恒最难）" % [
-		_board_label(_sel_board), _sel_size, _sel_hatkind, _mode_label(_sel_mode)])
+	print("[菜单] 已恢复上一局选项：棋盘=%s 大小档=%d 帽子种类=%d 对战方式=%s（磐石恒最难）｜我执=%s" % [
+		_board_label(_sel_board), _sel_size, _sel_hatkind, _mode_label(_sel_mode),
+		"白" if GameConfig.practice_side == 1 else "黑"])
 
-## 选棋盘（下拉 `item_selected` 的唯一落点）。参数是**选项下标**（`MenuModel.BOARD_KINDS`）。
-## ★★ 2026-11-06：棋盘行从"一排瓷砖"改成**下拉列表**（用户口令「选项太多了，就改成下拉列表选择」）
-##   ⇒ 切换不再需要"收回 → 整行滑行 → 展开"三段动画（那套只为让一排瓷砖整体平移），
-##   现在只剩三件事：写状态、重绘选中态、换背景密铺。
-func _select_board_option(index: int) -> void:
-	var o: Dictionary = MenuModel.board_option_at(index)
-	_select_board_pair(int(o["board"]), bool(o["random"]))
+## ↩️ 2026-11-24：`_select_board_option()` / `_set_board_opt_selected()` 复活（见上方
+## `_build_board_opt()` 那段）。下面的 `_select_board_pair()` 仍是**唯一写点** ——
+## 下拉只是它的一个调用方（另有：恢复上一局 `_apply_last_match()` / 自检夹具）。
 
 ## 写「盘型 + 随机位」这一对状态 —— **唯一写点**（铁律 8）。
-## ★ 随机位在这里就被 `MenuModel.board_has_random()` 夹好：筝形 / 爱因斯坦没有随机版，
-##   任何来源传来 `true` 都会被吃掉（筝形没有生成器分支，爱因斯坦那项已下线）。
+## ★ 随机位不在这里算：真源 `MenuModel.board_random_effective()`（筝形夹掉真 / 爱因斯坦强制真）。
+## ★ 2026-11-24：三个调用方 —— 菜单下拉 / 恢复上一局 / 自检夹具。
+##   `_sel_board` / `_sel_board_random` 同时是背景密铺与 `last_match.cfg` 的真源。
 func _select_board_pair(id: int, random: bool) -> void:
 	var b: int = id if id >= 0 else BOARD_PENROSE
-	var rs: bool = random and MenuModel.board_has_random(b)
+	# ★★ 2026-11-09：随机位的真值**只能问 `MenuModel.board_random_effective()`**（唯一真源）。
+	#   原先这里写的是 `random and board_has_random(b)`，而 `effective_choice()` 里另有一份
+	#   "爱因斯坦强制真" —— 传 false 切爱因斯坦时两者打架：状态位 false、配置位 true。
+	#   症状并不响：只有落盘的 `rand_shape` 与自检能看出来（§71 判据与数据矛盾先疑判据
+	#   —— 这次两边都是判据，真凶是两处实现）。
+	var rs: bool = MenuModel.board_random_effective(b, random)
 	if b == _sel_board and rs == _sel_board_random:
 		return
 	_sel_board = b
 	_sel_board_random = rs
 	_refresh_selection()
-	_set_board_opt_selected()
-	# ★★ 2026-11-07：换盘可能让「大小/种类」那一行的**语义翻**（爱因斯坦 ↔ 其它）
-	#   ⇒ 项必须**重建**（标签与值一起换）。这就是 2026-09-19 / 11-06 那两个 bug 的现场，
+	# ★★ 2026-11-07：换盘要**重建**「大小」那一行的项（标签与值一起换）。
+	#   这一行曾是 2026-09-19 / 11-06 那两个 bug 的现场（标签换了、回调没换），
 	#   现在由"重建项"结构性解决，不再靠"派生值现算"的补丁。
+	#   ★ 2026-11-09：种类行删除后，本次重建**不再改变项文本**（恒为三档），它守的是
+	#     "回显跟到当前 `_sel_size`" 这件事 —— 别因为"看着没变化"就把它删掉。
 	_rebuild_size_opt_items()
 	_sync_menu_bg()
 
@@ -2219,34 +2491,30 @@ func _select_board_pair(id: int, random: bool) -> void:
 func _select_board(id: int) -> void:
 	_select_board_pair(id, _sel_board_random)
 
-## 把下拉的选中项同步到状态。**不触发** `item_selected`（`select()` 不发信号）
-## ⇒ 不会在那里绕回 `_select_board_option()`（否则状态写入与被写入就成环了）。
-func _set_board_opt_selected() -> void:
-	if _board_opt == null or not is_instance_valid(_board_opt):
-		return
-	var idx: int = MenuModel.board_option_index(_sel_board, _sel_board_random)
-	if _board_opt.selected != idx:
-		_board_opt.select(idx)
-
 ## 棋盘类型 → 基准瓷砖文字（不带「随机」后缀）。★ 委托 `MenuModel.board_label()`
 func _board_label(id: int) -> String:
 	return MenuModel.board_label(id)
 
-## 当前选项的显示名（带「随机」后缀）—— 页首摘要 / 日志用。
-func _board_opt_label() -> String:
-	return MenuModel.board_option_label(_sel_board, _sel_board_random)
-
-## ====== 主菜单的三个下拉（棋盘 / 大小·种类 / 对战方式）======
+## ====== 主菜单的两个下拉（大小 / 对战方式）======
 ## ★★ 2026-11-07 一并改造：用户口令「下拉选项风格还不一致，而且下拉里面也没有用主题色…
 ##   干脆把练习菜单的对战方式和棋盘大小也改成下拉菜单」。
-##   三个下拉**共用**下面四个入口（建 / 摆 / 清 / 套样式）—— 各写一份就会出现"某一个不一致"，
-##   而这正是本轮要修的病根之一。
+##   两个下拉**共用**下面四个入口（建 / 摆 / 清 / 套样式）—— 各写一份就会出现"某一个不一致"，
+##   而这正是那一轮要修的病根之一。
+## ★ 2026-11-12：第三个（棋盘）随用户口令删除，共用入口一个都没动（结构本来就是 N 个共用）。
 
 ## 下拉的**统一样式入口**（本体 + 弹出列表）。任何新下拉都必须走它。
 ## ★ 本体的样式走 `_style_page_button()`（同时登记进 `_page_btns` ⇒ 换主题会重套本体）；
 ##   **弹出列表是另一个节点**（`PopupMenu`），必须单独套（`GameConfig.style_option_popup()`），
 ##   而且在 `_restyle_page_buttons()` 里还要再套一次（换主题后列表不能留旧色）。
-func _style_menu_opt(opt: OptionButton, fs: int = 20, breathe: bool = true) -> void:
+##
+## ★★ 2026-11-09 加 `flat`（用户口令「设置页的下拉菜单按钮改成普通按钮的样子」）：
+##   · `flat = false`（默认）＝ 立体盒 + 三态侧壁/投影（主菜单三个下拉、对弈页座位下拉）；
+##   · `flat = true` ＝ **就是页面按钮那套盒**（`_style_page_button()`：1px 均匀描边 + 平底 +
+##     同五态），只补两件下拉才有的事：右侧给箭头留位、箭头按主题墨色重上色。
+##   为什么用参数而不是在设置页另建一个下拉：建/摆/清/换主题重套四条链路已经全指向本函数，
+##   另立一份就会漏掉其中一条（本项目已经因为"设置页下拉没登记"返工过一次）。
+func _style_menu_opt(opt: OptionButton, fs: int = 20, breathe: bool = true,
+		flat: bool = false) -> void:
 	# `fit_to_longest_item` 默认 true ⇒ 最小宽由**最长选项**决定，会把固定宽顶掉（横向错位）。
 	# 设置页那对下拉为同一个坑返工过；`clip_text` 保证超长也不裁出边界。
 	opt.fit_to_longest_item = false
@@ -2254,6 +2522,14 @@ func _style_menu_opt(opt: OptionButton, fs: int = 20, breathe: bool = true) -> v
 	opt.focus_mode = Control.FOCUS_NONE
 	opt.add_theme_font_size_override("font_size", fs)
 	_style_page_button(opt)                 # 本体（登记进 _page_btns ⇒ 换主题会重套）
+	opt.set_meta(OPT_META_FLAT, flat)
+	if flat:
+		# 普通按钮外观：盒已经由上面那句给全（与同页其它按钮逐个像素同款），
+		# 这里只补"下拉特有"的两件事。★ 刻意**不**建立体盒、也**不**进呼吸表。
+		_apply_flat_option(opt)
+		_opt_breath.erase(opt)
+		GameConfig.style_option_popup(opt, _page_surface())
+		return
 	# ★★ 2026-11-07（用户口令「给这三个下拉列表也加上按钮同款效果，立体，边缘呼吸」）：
 	#   按钮族是 1px 均匀描边 + 平底色，而主菜单其它可点的东西（底栏四块 /「开始」）都是瓷砖
 	#   —— 面 + 受光斜面 + 3px 描边 + 呼吸发光。并列时一眼两套语言 ⇒ 这里换成**立体盒**
@@ -2268,6 +2544,23 @@ func _style_menu_opt(opt: OptionButton, fs: int = 20, breathe: bool = true) -> v
 	else:
 		_opt_breath.erase(opt)
 	GameConfig.style_option_popup(opt, _page_surface())
+
+## 普通按钮外观的下拉：给五个态补「右侧箭头留位」+ 箭头重上色。
+## ★ 必须能**重复调用**：换主题时 `_restyle_page_buttons()` 先用 `_style_page_button()` 把盒
+##   换成新的（右侧留白随之丢掉）⇒ 那之后必须再走一次本函数，否则箭头会贴着字。
+## ★ 每次都在 `_dialog_box()` 的新实例上 duplicate：`add_theme_stylebox_override` 存的是同一只
+##   实例，直接改会连累**同一主题下别的按钮**（它们也共用……不共用，但改别人的盒更难查）。
+func _apply_flat_option(opt: OptionButton) -> void:
+	if opt == null or not is_instance_valid(opt):
+		return
+	for st in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var sb: StyleBox = opt.get_theme_stylebox(st)
+		if not (sb is StyleBoxFlat):
+			continue
+		var d: StyleBoxFlat = (sb as StyleBoxFlat).duplicate() as StyleBoxFlat
+		d.content_margin_right = d.content_margin_left + 22.0
+		opt.add_theme_stylebox_override(st, d)
+	GameConfig.recolor_option_arrow(opt, _page_surface())
 
 ## 逐帧呼吸：与瓷砖**同一条相位**（`_breath_t` / `BREATH_PERIOD`），只改已保存的盒。
 ## ★ 相位只有 `_process` 里那一个推进点（守卫 S53 钉的纪律：散到绘制侧会变成"帧率越高动得越快"）。
@@ -2287,33 +2580,55 @@ func _pulse_menu_opts() -> void:
 		(o as Control).queue_redraw()
 
 ## 把下拉摆进它那一行带：横向居中，纵向与瓷砖行同一个口径（`cy` = 块心 y）。
-## ★ 宽度按视口取（220~420）；高度随行带自适应并夹在 [36,56] —— 行很矮时别把行压穿。
-func _place_menu_opt(opt: OptionButton, cy: float, band_h: float) -> void:
+## ★ 宽度按视口取（220~420）；高度随行带自适应并夹在 [24,56] —— 行很矮时别把行压穿。
+## ★★ 2026-11-24（恢复「棋盘」+ 新增「执色」⇒ 内容行 3→5）：高度改成**先算剩余空间**再夹。
+##   原来只写 `band_h * 0.34`（下限 36）：bandH 85 时 h=29→夹到 36，而"行标题段"已吃掉
+##   `_row_above_need()`≈35 ⇒ 36+35=71 还行；**5 行之后** bandH 掉到 69~70，
+##   36+35=71 > 69 ⇒ 下拉的下沿**出了行带**（`--boardtest` 实测 1024×640 溢出 8.5px）。
+##   ⇒ 上限改成 `band_h − 行标题段 − 2`，下限放到 24：横行（矮视口）自然变扁，不越界。
+##   ⚠️ 这个量**不是纯审美**：出带后下拉会盖住下一行的标题（`--boardtest` 就是量这个）。
+func _place_menu_opt(opt: OptionButton, cy: float, band_h: float,
+		has_head: bool = true) -> void:
 	if opt == null or not is_instance_valid(opt):
 		return
 	var w: float = clampf(size.x * 0.34, 220.0, 420.0)
-	var h: float = clampf(band_h * 0.34, 36.0, 56.0)
+	var avail: float = band_h - (_row_above_need(band_h) if has_head else 0.0)
+	var h: float = clampf(minf(band_h * 0.34, avail - 2.0), 24.0, 56.0)
 	opt.size = Vector2(w, h)
-	opt.position = Vector2((size.x - w) * 0.5, cy - h * 0.5)
+	opt.position = Vector2(size.x * 0.5 - w * 0.5, cy - h * 0.5)
 
 ## 行 group → 该行的下拉（没有下拉的行返回 null）。布局与判据都读这一张映射。
+## ★ 2026-11-24：`"board"` 分支随棋盘下拉**复活**（见 `_board_opt` 那条 ↩️ 注），
+##   同时新增 `"side"`（执色）。**故意不返回 null 兜底**（别把未知 group 映成 null ——
+##   那会让"某一行没人建下拉"变成静默通过）；未知 group 走到 `return null`。
+## ★ 2026-11-15：`"eg_pick"` 分支随残局下拉进棋谱页一起删除。
 func _menu_opt_of(g: String) -> OptionButton:
 	match g:
 		"board": return _board_opt
 		"boardsize": return _size_opt
 		"mode": return _mode_opt
+		"side": return _side_opt
 	return null
 
 func _clear_menu_opts() -> void:
 	_opt_breath.clear()          # 盒的宿主即将被释放 ⇒ 呼吸表必须同步清空（见 `_pulse_menu_opts()`）
-	for o in [_board_opt, _size_opt, _mode_opt]:
+	for o in [_board_opt, _size_opt, _mode_opt, _side_opt]:
 		if o != null and is_instance_valid(o):
 			o.queue_free()
 	_board_opt = null
 	_size_opt = null
 	_mode_opt = null
+	_side_opt = null
+	# ★ 2026-11-15：原有「题库快照与选中 id 跟着下拉一起清」两句随残局下拉删除。
+	#   现在快照与选中 id 归**棋谱页**（`_build_records_ui()`）：它们在离开棋谱页时由
+	#   `_clear_records_ui()` 清快照，但 `_eg_sel_id` **跨页保留**（玩家选的题不该因为
+	#   回一趟大厅就忘掉）。
 
 # ---------------- ① 棋盘（8 项：3 盘 × 固定/随机 + 筝形 + 爱因斯坦） ----------------
+## ★ 2026-11-24 复活（11-12 删、11-24 装回，沿革见 `_board_opt` 声明处那条 ↩️ 注）。
+## ★ 项文本直接取 `MenuModel.board_options()[i]["label"]`（带「随机」后缀的那一版），
+##   选中的回显走 `board_option_index(盘型, 随机位)` —— **项文本与项值同一个数组产出**，
+##   不存在"标签换了值没换"（这正是 `_rebuild_size_opt_items()` 当年被发明出来治的病）。
 func _build_board_opt() -> void:
 	var opt := OptionButton.new()
 	opt.name = "BoardOpt"
@@ -2325,9 +2640,22 @@ func _build_board_opt() -> void:
 	_board_opt = opt
 	_set_board_opt_selected()
 
-## 下拉回调：走 `_select_board_option()`（唯一落点）。
 func _on_board_opt_selected(index: int) -> void:
 	_select_board_option(index)
+
+## 选棋盘（下拉 `item_selected` 的唯一落点）。参数是**选项下标**（`MenuModel.BOARD_KINDS`）。
+func _select_board_option(index: int) -> void:
+	var o: Dictionary = MenuModel.board_option_at(index)
+	_select_board_pair(int(o["board"]), bool(o["random"]))
+
+## 把下拉的选中项同步到状态。**不触发** `item_selected`（`select()` 不发信号）
+## ⇒ 不会在那里绕回 `_select_board_option()`（否则状态写入与被写入就成环了）。
+func _set_board_opt_selected() -> void:
+	if _board_opt == null or not is_instance_valid(_board_opt):
+		return
+	var idx: int = MenuModel.board_option_index(_sel_board, _sel_board_random)
+	if _board_opt.selected != idx:
+		_board_opt.select(idx)
 
 # ---------------- ② 大小 / 种类（语义随棋盘翻，项**重建**） ----------------
 func _build_size_opt() -> void:
@@ -2339,38 +2667,41 @@ func _build_size_opt() -> void:
 	_size_opt = opt
 	_rebuild_size_opt_items()
 
-## 重建项（语义翻的时候必须调：爱因斯坦 = 帽子/海龟/幽灵，其余 = 9×9/13×13/19×19）。
-## ★ 项文本与项值**从同一个数组产出**（`MenuModel.slots()`）⇒ 不存在"标签换了值没换"。
+## 重建项（2026-11-09 起恒为 9×9/13×13/19×19 —— 种类行已删除，不再有"语义翻"）。
+## ★ 项文本与项值**从同一个数组产出**（`MenuModel.size_slots()` + `slot_label()`）
+##   ⇒ 不存在"标签换了值没换"。
 ## ★ 切棋盘走的就是这条（`_select_board_pair()`）—— 页面**不重建**，所以这里必须自己重算。
 func _rebuild_size_opt_items() -> void:
 	if _size_opt == null or not is_instance_valid(_size_opt):
 		return
+	var tbl: Array = MenuModel.size_slots(_sel_board)
+	# ★ 2026-11-26：换盘后档位表可能**变短**（向日葵只有中小两档）⇒ 把越界的尺寸档夹到末档。
+	#   不夹的话下拉会回显第一项、而 `_sel_size` 仍是旧档 ⇒ 显示与开局用的档位不一致
+	#   （这正是"标签换了值没换"那族 bug 的变体，症状同样静默）。
+	if not tbl.has(_sel_size):
+		_sel_size = int(tbl[tbl.size() - 1])
 	_size_opt.clear()
-	for v in MenuModel.slots(_is_hat_eff()):
-		_size_opt.add_item(MenuModel.slot_label(int(v), _is_hat_eff(), _sel_board))
+	for v in tbl:
+		_size_opt.add_item(MenuModel.slot_label(int(v), _sel_board))
 	_set_size_opt_selected()
 
 func _set_size_opt_selected() -> void:
 	if _size_opt == null or not is_instance_valid(_size_opt):
 		return
-	var tbl: Array = MenuModel.slots(_is_hat_eff())
-	var cur: int = _sel_hatkind if _is_hat_eff() else _sel_size
-	var idx: int = tbl.find(cur)
+	var tbl: Array = MenuModel.size_slots(_sel_board)
+	var idx: int = tbl.find(_sel_size)
 	if idx < 0:
 		idx = 0
 	if _size_opt.selected != idx:
 		_size_opt.select(idx)
 
 func _on_size_opt_selected(index: int) -> void:
-	var tbl: Array = MenuModel.slots(_is_hat_eff())
+	var tbl: Array = MenuModel.size_slots(_sel_board)
 	if index < 0 or index >= tbl.size():
 		return
-	if _is_hat_eff():
-		_select_hatkind(int(tbl[index]))
-	else:
-		_select_size(int(tbl[index]))
+	_select_size(int(tbl[index]))
 
-# ---------------- ③ 对战方式（5 档） ----------------
+# ---------------- ② 对战方式（5 档） ----------------
 ## 下拉项的顺序 = 值数组的顺序（**取值的唯一真源**）。
 func _mode_opt_values() -> Array:
 	return [MODE_LOCAL, MODE_VS_AI, MODE_XGAI, MODE_LIUSHUI, MODE_YEMA]
@@ -2397,6 +2728,42 @@ func _on_mode_opt_selected(index: int) -> void:
 	var vals: Array = _mode_opt_values()
 	if index >= 0 and index < vals.size():
 		_select_mode(int(vals[index]))
+
+# ---------------- ③ 执色（人机专属：执黑 / 执白） ----------------
+## 顺序 = 值数组的顺序 = `GameConfig.practice_side` 的取值（0 黑 / 1 白）。
+## ★ 文案用「执黑 / 执白」而不是「先手 / 后手」：颜色是玩家脑子里的那张画面，
+##   而"黑先"是规则常识 —— 后者写上去只是把规则抄一遍（同 11-05 那条"按钮只说功能词"）。
+func _side_opt_values() -> Array:
+	return [0, 1]
+
+func _side_label(v: int) -> String:
+	return "执白" if int(v) == 1 else "执黑"
+
+func _build_side_opt() -> void:
+	var opt := OptionButton.new()
+	opt.name = "SideOpt"
+	_style_menu_opt(opt)
+	for v in _side_opt_values():
+		opt.add_item(_side_label(int(v)))
+	opt.item_selected.connect(_on_side_opt_selected)
+	add_child(opt)
+	_side_opt = opt
+	_set_side_opt_selected()
+
+func _set_side_opt_selected() -> void:
+	if _side_opt == null or not is_instance_valid(_side_opt):
+		return
+	var idx: int = _side_opt_values().find(GameConfig.practice_side)
+	if idx < 0:
+		idx = 0
+	if _side_opt.selected != idx:
+		_side_opt.select(idx)
+
+func _on_side_opt_selected(index: int) -> void:
+	var tbl: Array = _side_opt_values()
+	if index < 0 or index >= tbl.size():
+		return
+	GameConfig.practice_side = int(tbl[index])
 
 # 选方式：必须重建本页——线上模式要增出「联机方式」行(netmode 瓷砖)，
 # 其余模式要把该行移除。★ 2026-10-09：原先这里还写着「难度块展开/收回由 _diff_target
@@ -2446,48 +2813,128 @@ func _mode_label(id: int) -> String:
 
 	return MenuModel.mode_label(id)
 
-## 联机方式常量 → 标签（**单一真源**）。描述符的 `label` 与 `_refresh_selection()` 的
-## 选中态判定都从这里取 —— 免得"加了一瓣、忘了改 `_refresh_selection` 里的硬编码"
-## ⇒ 那一瓣永远选不中（黑子标记不出现 = 点了没反应，而且**静默**）。
+# ---------------- 残局数据（题库快照 / 选中 / 开局下发，2026-11-15） ----------------
+#
+# ★★ 入口搬过三次，**数据层一次都没动**（这正是把它留在 `endgame.gd` + 这几个函数里的原因）：
+#   练习页右栏下拉（11-14）→ 棋谱页「残局」页签（11-15 早）→ **底栏第二档独立页**（11-15 晚，
+#   用户口令「这样不是很容易找到，还是按照之前的在底栏放5个按钮吧」）。
+#   页面本体（`_build_endgame_ui()`）只做"列出来 / 选一道 / 带着它进对局"。
+#
+# ★ 为什么题目是**列表行**而不是下拉：题量是玩家自己攒的（可能 0 道、可能 50 道），
+#   而残局页有整页高度可用、列表可滚动 —— 下拉能做的它都能做，还多给一行"限几手 / 目标几目"。
+#   ⚰️ 2026-11-14～11-15 那一版是练习页右栏的一个下拉，已随两栏机制删除（见 §墓碑）。
+#
+# ★★ 「残局」与「对战方式」是**两根不同的轴**（别把残局塞进对战方式下拉）：
+#   战方式选的是"跟谁下"（本地 / 磐石 / 疾风 / 流水 / 野马），残局选的是"从哪儿开始"。
+#   合并成一维就无法表达"用疾风下一道残局" —— 而那正是练习残局最自然的用法。
+#
+# ⚠️ 残局页签里**没有**对战方式下拉：`_start_endgame()` 读的是**练习页**当前的对战方式
+#   （`_start_config_plan()` 走 `GameConfig`），所以"用疾风下一道残局"的操作路径是
+#   「练习页选好疾风 → 对弈页 → 棋谱 → 残局」。这条跨页耦合是有意的：战方式是**一局之外**
+#   仍然成立的偏好，不该在每道题上重设一遍。
 
-
-func _netmode_label(id: int) -> String:
-	match id:
-		NET_LOBBY: return "公开大厅"
-		_: return "好友联机"
-
-## 选联机档（页内两个切换块的**唯一写点**）。
-## ★★★ 2026-10-08：本函数从"翻开练习面板上的浮层"改成"翻对弈页里的档" ——
-##   练习面板的「线上」档与 netmode 两瓣已整族删除，联机只有「对弈」页一个入口。
-## ★ 顺序仍然是「先过闸、再翻档」（2026-10-02 订正过的那条）：闸不过时档位**不动**，
-##   玩家看到"没反应 + 明确提示"，而不是"选中了却空着"（判据 ⑪）。
-## ★ 翻档之后：① 不在对弈页就切过去（底栏「对弈」与这里**同一个落点**）；
-##   ② 走一遍 `_refresh_duel_tabs()` 派生（标签 / 按下态 / 两块可见性三个量一起）；
-##   ③ 选公开大厅 ⇒ 顺手刷列表。
-## ★ 同档连点早退（防连点抖列表）：它的**视觉后果**由 `_on_duel_tab_pressed()` 末尾那句
-##   "无条件重派生"兜住（toggle 按钮会自己翻面，见那里的注释）。
-
-
-func _select_netmode(id: int) -> void:
-	if id == _sel_netmode:
+## 重读题库快照。**唯一快照写点**（`_eg_list`），页面建树与"存了新题"之后都走它。
+## ★ 空题库时把 `_eg_sel_id` 清空：选中 id 指着一道不存在的题，是所有"按 id 找题"的读口
+##   （`_eg_current()`）唯一会静默返回 `{}` 的情形 —— 那正是"按钮亮着但点不动"的来源。
+func _eg_reload() -> void:
+	_eg_list = EndGame.list_all()
+	if _eg_list.is_empty():
+		_eg_sel_id = ""
 		return
-	if id == NET_LOBBY and not SteamNet.ensure_init():
-		_show_error_toast("Steam 不可用：%s" % SteamNet.reason())
-		return
-	_sel_netmode = id
-	if _page != PAGE_LOBBY:
-		_set_page(PAGE_LOBBY)      # 不在本页时切过去（切页里会建树并派生一次）
-	_refresh_duel_tabs()
-	# ★ 页首那行「未连接 Steam」要跟着刷新：进页时 Steam 可能还没起来（建页不碰 Steam），
-	#   而这里已经过了 `ensure_init()` 那道闸 ⇒ 此刻的昵称才是真的
-	#   （不刷的话会一直挂着"未连接 Steam"，而玩家明明已经能建房了 —— 量具说谎）。
-	_refresh_duel_header()
-	if id == NET_LOBBY:
-		_refresh_lobby_list()
+	for p in _eg_list:
+		if str((p as Dictionary).get("id", "")) == _eg_sel_id:
+			return
+	# 上次选的题没了（被删 / 换了题库）⇒ 落到第一条，并让 id 跟着改（一个真源）。
+	_eg_sel_id = str((_eg_list[0] as Dictionary).get("id", ""))
 
-# ====== 对弈页（联机大厅）：两档真源 + 页首（2026-10-08）======
+## 选一道题（**唯一写点**）。残局页签的行按钮回调走这里，然后只重建列表行（不重建页）。
+func _eg_select(id: String) -> void:
+	if id == _eg_sel_id:
+		return
+	_eg_sel_id = id
+	# ★ 分两步：状态行 / 按钮可用性立刻跟上（纯文字，不动控件树）；
+	#   而行按钮的**选中态**必须重建列表 ⇒ 走 `call_deferred`。
+	#   理由：本函数由行按钮的 `pressed` 回调进来，就地重建 = 在信号源上删它自己
+	#   （`_select_mode()` 那条注释记过同一个坑）。
+	_sync_eg_state()
+	_eg_rebuild_rows.call_deferred()
+
+## 行文本：`序号 · 题名 ｜ 限 N 手 · 目标 +M 目 · 执黑`。
+## ★ 参数**必须写在这一行里**：残局页是列表，没有"某一道题的说明行"这种位置
+##   （旧版练习页有一行专门写它，那是单题语境才成立的排版）。
+func _eg_row_text(p: Dictionary, idx: int) -> String:
+	return "%d · %s ｜ %s" % [idx + 1, str(p.get("name", "死活题")), EndGame.describe(p)]
+
+## 当前选中的题目（`{}` = 题库空 / 没选）。**唯一读口**：开始做题、状态行都读它。
+func _eg_current() -> Dictionary:
+	if _eg_sel_id == "":
+		return {}
+	for p in _eg_list:
+		if str((p as Dictionary).get("id", "")) == _eg_sel_id:
+			return p as Dictionary
+	return {}
+
+## 残局页签的状态行（页头那行小字）。空题库时给"怎么造题"的一句话
+## （否则玩家永远不知道题从哪来 —— 空列表 + 一颗灰按钮是讲不清这件事的）。
+func _eg_info_text() -> String:
+	var p: Dictionary = _eg_current()
+	if p.is_empty():
+		return "题库是空的：在对弈里复盘一局 → 「存为死活题」"
+	return "共 %d 道 ｜ 已选：%s" % [_eg_list.size(), str(p.get("name", "死活题"))]
+
+## 「开始做题」：把选中题目下发给对局侧，然后转场。
 ##
-## ★★★ 用户口令「完善联机大厅，把主菜单的好友联机也搬到联机大厅里」⇒ 本页是**唯一**的联机入口。
+## ★ 与 `_start_from_setup()` **同一套下发**（档位标记四行逐字同构）：残局也是一种人机局，
+##   `GameConfig.mode` 必须写 `VS_AI`（题目没有"跟谁下"的字段，AI 由**练习页**的对战方式下拉决定）。
+## ★ `request_endgame()` 收的是**题目字典本身**（不是 id）—— 题目自包含，见 `endgame.gd` 顶部。
+func _start_endgame() -> void:
+	var p: Dictionary = _eg_current()
+	if p.is_empty():
+		return
+	var plan: Dictionary = _start_config_plan()
+	GameConfig.mode = GameConfig.VS_AI
+	GameConfig.xg_opponent = bool(plan["xg"])
+	GameConfig.liushui_opponent = bool(plan["liushui"])
+	GameConfig.yema_opponent = bool(plan["yema"])
+	# ★ 棋盘规格由**题目**决定，不走 `_push_board_choice()`：那道题是在某张具体的盘上截出来的
+	#   （种子/盘型/尺寸都定了），换成菜单上的那张盘 ⇒ 手顺一格都对不上（落子直接被拒）。
+	#   盘规格在 `game.gd` 里由 `replay_apply_board_spec(_endgame)` 应用。
+	_apply_ai_config()
+	GameConfig.request_endgame(p)
+	Transition.change_scene("res://game.tscn")
+
+## 房间可见性 → 文案（**单一真源**）。状态栏那一行、勾选块的说明都读它。
+## ★ 2026-11-09：取代 `_netmode_label()`（两档标签）—— 两档整族删除后只剩**建房选项**一个语义。
+func _duel_vis_label() -> String:
+	if _duel_visibility == LOBBY_VIS_FRIENDS:
+		return "仅好友"
+	return "公开大厅"
+
+## 建房时勾「仅好友」⇒ 换真源（**唯一写点**）。
+## ★ `CheckButton` 自己会翻面 ⇒ 这里只把**状态**跟上，其余（状态栏文案）由
+##   `_refresh_duel_status()` 派生 —— 一个真源、多处显示（铁律 7）。
+## ⚠️ 连点同一个勾选块不会走这里（`toggled` 只在状态**变化**时发）⇒ 真源不会被搞乱。
+func _on_duel_friends_toggled(pressed: bool) -> void:
+	_duel_visibility = LOBBY_VIS_FRIENDS if pressed else LOBBY_VIS_PUBLIC
+	_refresh_duel_status()
+
+# ====== 对弈页 = 常规联机大厅（2026-11-09 大改）======
+##
+## ★★★ 用户口令「对弈页要大改才行，默认显示联机大厅，对手列表直接列在下面，
+##   然后顶部状态栏把关键信息全部写清楚，好友联机不单列，想好友联机就在建房时选仅好友就行，
+##   一切都按照常规的游戏联机大厅做」⇒ 本页从"两档切换"改成**一个大厅视图**：
+##     ① **两档整族删除**（`NET_INVITE` / `NET_LOBBY` / 切换块 / 两块互斥可见性）。
+##        好友联机**不再是并列的一档**，它降级成**建房时的一个选项**（房间可见性）。
+##     ② **顶部状态栏**：一个 `PanelContainer`，几行 Label 把关键信息一次写清 ——
+##        我是谁 / 联机战绩 / Steam 连没连 / 本局怎么定盘 / 房间可见性。
+##        全部由 `_refresh_duel_status()` **一处**派生（铁律 7：一个真源、多处显示）。
+##     ③ **对手列表直接列在下面**：刷新行之下就是列表（不再藏在某个档位背后）。
+##     ④ 建房 / 刷新 / 加入房间号 三件事都在同一页，顺序 = 常规大厅的顺序。
+##   ⚰️ 随两档一起退役的旧判据：`--steamuitest` ②（两档互斥）/ ⑪c（连点当前档）、
+##     `struct_guard` S85（两档派生）/ S86（两块 visible 不得写常量）、
+##     `negctl` F25（闸的顺序）—— **编号不复用**，墓碑见各自的注。
+##
+## ★★★ 旧档位的历史（读下面这段之前先知道它已经退役）：本页曾是**唯一**的联机入口。
 ##   与旧实现（「塞进 netmode 标签带与 mode 行之间那条缝里的浮层」）的三点结构差异，改之前先读：
 ##     ① **不再是浮层**：本页是普通原生控件树（与设置页 / 棋谱页同一套纪律），位置由容器布局给出。
 ##        ⇒ `_online_panel_pos()` / `_online_panel_w()` / `_lobby_panel_h()` / `_reflow_*()` /
@@ -2496,121 +2943,63 @@ func _select_netmode(id: int) -> void:
 ##     ② 可见性**仍然只有一个写点**（`_refresh_duel_tabs()`）—— 铁律 8 不变，只是从
 ##        「两个浮层二选一」变成「页内两块二选一 + 两个切换块的按下态」。三个量必须一起派生，
 ##        否则就是「按下的是 A、显示的是 B」（铁律 7）。
-##     ③ 档位常量（`NET_INVITE` / `NET_LOBBY`）与标签真源（`_netmode_label()`）不变 ——
-##        换的只是「谁把这个档画出来」。
-##
-## ★ 判据：`--steamuitest` ⑪/⑪b/⑪c（降级闸 / 阳性对照 / 真实入口不翻档）
-##   ＋ ⑫a/⑫b（**从控件出发**找到真切换块、真按一下 ⇒ 档位与按下态跟着变）
+## ★ 判据：`--steamuitest` ⓪/⑫（建页自洽 / 可见性勾选块的**接线**）
+##   ＋ ⑬（状态栏写清规则 + 换盘不改口）
 ##   ＋ `--labeltest` 的对弈页布局四档视口扫描（页内控件不越界 / 不压底栏）。
 
 
-func _refresh_duel_tabs() -> void:
-	var lobby: bool = _sel_netmode == NET_LOBBY
-	for id in _duel_tabs.keys():
-		var b: Button = _duel_tabs[id]
-		if b == null or not is_instance_valid(b):
-			continue
-		# ★ 标签也在这里重派生（而不是只在建的时候写一次）：`_netmode_label()` 是标签的唯一真源，
-		#   将来改档名只改那一处；只在建时写死就会留下「切换块还挂着旧名字」（静默）。
-		b.text = _netmode_label(int(id))
-		b.button_pressed = int(id) == _sel_netmode
-		# ★ 选中态还必须**看得见**：主题给的 toggle 按下态在这里几乎分不出来（目检实测两档一样灰），
-		#   而"看不出当前在哪一档"正是玩家会当成"点了没反应"的那一家（铁律 7 的观感那一半）。
-		#   样式同样**在这里派生**（与标签、按下态同一个真源 `_sel_netmode`），不在建控件时写死 ——
-		#   建控件时套一次的话，切档之后"选中的块"就永远停在第一次建页时那一档上（静默）。
-		# ★★ 2026-10-15 改口径：从"只覆盖字色"改成**整套样式按两态分别套**
-		#   （选中 = 实心 accent + 贴合字色；未选 = 主题色描边 + 表面浮起）。
-		#   为什么必须整套：旧版只改字色 ⇒ 两块的**盒子**都还是引擎默认灰底，
-		#   于是"选中的那一块"读起来只是"字换了颜色"，而用户报的原话正是
-		#   「设置按钮等大多数按钮也没有用上主题色」——判定它的判据不能只看字。
-		#   ⚠️ 旧注里那条"按下那一刻字色会闪回默认白"的坑没消失，它已经**上收进了真源**
-		#   （`GameConfig.style_theme_button*()` 现在连 `font_hover_pressed_color` 一起覆盖）。
-		if int(id) == _sel_netmode:
-			_style_page_button_selected(b)
+## 顶部**状态栏**（本页唯一视图的关键信息面板）。
+## ★ 派生**只有这一处**：状态栏几行 + 建房行的可见性勾选块，全部读 `_duel_visibility`
+##   与 Steam 的**当前状态**。别在任何别处另写一份"我是不是连上了"（量具说谎比不显示更坏）。
+## ★★ 2026-11-09：原来这里只报"我是谁 + 战绩"（`_refresh_duel_header()`），
+##   而"Steam 连没连""房间可见性"两件**关键信息**根本没写出来 ⇒ 玩家进了大厅
+##   也不知道自己在不在联机、开的房是公开还是仅好友 ⇒ 这次补齐。
+func _refresh_duel_status() -> void:
+	# ① 身份 + 战绩（可能很长的大昵称 ⇒ 仍 `clip_text`；截的是昵称，不是别的）
+	if _duel_me != null and is_instance_valid(_duel_me):
+		var nm: String = SteamNet.my_persona()
+		# ★ 拿不到昵称时**明说**「未连接 Steam」而不是留空（量具说谎比不显示更坏）。
+		# ★★ 2026-11-04 改口：本页**不再报盘名** —— 棋盘与格数都在**对局内**定
+		#   （双方各选一张 → 随机抽一张），页面上的盘名与实际开的盘对不上（"量具说谎"更坏）。
+		#   规则那句归 `_duel_rule_lb`，由 `--steamuitest` ⑬ 双向钉住
+		#   （既查文案含「各选一张」「随机抽」，也查换盘之后不许改口）。
+		_duel_me.text = "我：%s ｜ 联机战绩 %s" % [
+				nm if nm != "" else "未连接 Steam", GameConfig.record_str()]
+	# ② Steam 连接状态（**只读**当前状态，不在这里 `ensure_init()` ——
+	#   建页绝不碰 Steam，见 `_build_duel_ui()` 的注释）
+	if _duel_steam_lb != null and is_instance_valid(_duel_steam_lb):
+		var st: String = SteamNet.state()
+		if st == SteamNet.ST_READY:
+			_duel_steam_lb.text = "Steam：已连接（可以建房与加入）"
+		elif st == SteamNet.ST_IDLE:
+			_duel_steam_lb.text = "Steam：尚未连接（点「刷新」或建房时会自动尝试）"
 		else:
-			_style_page_button(b)
-	if _duel_invite_box != null and is_instance_valid(_duel_invite_box):
-		_duel_invite_box.visible = not lobby
-	if _duel_lobby_box != null and is_instance_valid(_duel_lobby_box):
-		_duel_lobby_box.visible = lobby
-
-## 页首那一行：我是谁 + 我的联机战绩（真源：`SteamNet.my_persona()` / `GameConfig.record_str()`）。
-##
-## ★ 为什么值得占一行：房主把自己的战绩写进 lobby data 供陌生人浏览时显示
-##   （`SteamNet.LOBBY_RECORD_KEY`）—— 自己反而看不到就成了单向镜；
-##   而「进大厅前先确认自己登录了」也是这条最便宜的自检。
-## ★ 拿不到昵称时**明说**「未连接 Steam」而不是留空：留空会被读成「我的昵称是空的」，
-##   而实际是「Steam 没起来」（同族的「量具说谎」比不显示更坏）。
-
-
-func _refresh_duel_header() -> void:
-	if _duel_me == null or not is_instance_valid(_duel_me):
-		return
-	var nm: String = SteamNet.my_persona()
-	# ★★ 2026-11-04 改口（用户口令「虽然现在是选择棋盘制，但对弈菜单还能选棋盘，好好设计一下」）：
-	#   本页**不再报盘名** —— 棋盘与格数都在**对局内**定（房主定格数档 → 双方各选一张 →
-	#   随机抽一张），页面上的盘名已经和实际开的盘对不上了（"量具说谎"比不显示更坏）。
-	#   ⇒ 这行改成**规则说明**，而且它必须**恒定**：由 `--steamuitest` ⑬ 双向钉住
-	#     （既查文案含「各选一张」「随机抽」，也查换盘之后不许改口）。
-	_duel_me.text = "我：%s ｜ 联机战绩 %s ｜ 棋盘与格数进入对局后各选一张、随机抽" % [
-			nm if nm != "" else "未连接 Steam", GameConfig.record_str()]
+			_duel_steam_lb.text = "Steam：不可用（%s）" % SteamNet.reason()
+	# ③ 规则：棋盘与格数**在对局内**定（双方各选一张、随机抽）
+	if _duel_rule_lb != null and is_instance_valid(_duel_rule_lb):
+		_duel_rule_lb.text = "棋盘与格数进入对局后各选一张、随机抽"
+	# ④ 房间可见性（公开大厅 / 仅好友）—— 与建房那个勾选块**同一个真源**
+	if _duel_vis_lb != null and is_instance_valid(_duel_vis_lb):
+		_duel_vis_lb.text = "房间可见性：%s（%s）" % [
+				_duel_vis_label(),
+				"只有 Steam 好友能看到并加入" if _duel_visibility == LOBBY_VIS_FRIENDS
+				else "任何人都能看到"]
+	# ⑤ 勾选块自身的按下态（状态栏与它必须一致 ⇒ 同一真源派生）
+	if _duel_friends_btn != null and is_instance_valid(_duel_friends_btn):
+		_duel_friends_btn.button_pressed = (_duel_visibility == LOBBY_VIS_FRIENDS)
 
 # ⚰️ 2026-11-04 墓碑（名字不许回收）：这里原有 `_duel_board_summary()` —— 把主菜单那三个
 #   `_sel_*` 拼成"盘名·大小"给页首显示。棋盘改成「对局内各选一张、随机抽」之后，
 #   本页显示的盘名与真正开的盘已经不是同一件事 ⇒ 函数与它的调用点一起删除。
 #   ★ 删的是**显示**，不是状态：主菜单的 `_sel_board` / `_sel_size` 仍是对局内选盘的初值。
 
-# ====== 对弈页的本局设置：座位（2026-10-21；★ 2026-11-04 起只剩座位）======
-## 座位下拉的显示名。★★ **顺序就是** `GameConfig.SEAT_BLACK/WHITE/RANDOM` 的数值（0/1/2）：
-##   "索引即常量"在这里是契约 —— 顺序一改，选「我执白」就会真的发黑，而且**不报错**。
-##   由 `--steamuitest` ⑭ 双向钉住（既查这张表的内容，也查它写进 GameConfig 的值）。
-const SEAT_PICK_LABELS: Array[String] = ["我执黑", "我执白", "随机"]
+# ====== 对弈页的本局设置（2026-11-09 起整块删除）======
+# ⚰️ 墓碑（名字不许回收）：这里原有 `SEAT_PICK_LABELS` / `_duel_make_pick_row()` /
+#   `_refresh_duel_picks()` / `_on_duel_seat_pick()` —— 座位下拉那一族。
+#   用户口令「删掉（座位），两边撞车也是一样流程随机就好」⇒ 执色完全由抽签定
+#   （抽中谁选的盘谁执白），这只下拉只剩"抽签占哪个槽位" ⇒ 死旋钮，连 `GameConfig.seat_choice` 一起删。
+#   ★ 判据没删，换了靶子：`--steamuitest` ⑭ 现在断"本页一个 OptionButton 都没有"。
 
-## 一行「标签 + 下拉」（本页**只剩座位**这一个选择器，2026-11-04 起）。
-## ★ `_style_page_button()` 会把它登记进 `_page_btns`（主题切换时 `_restyle_page_buttons()`
-##   会一起重套盒子 + 弹出列表）—— OptionButton 是 Button 的子类，走同一套主题没错。
-func _duel_make_pick_row(parent: VBoxContainer, label_text: String, items: Array,
-		cb: Callable) -> OptionButton:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	parent.add_child(row)
-	var lb := _ui_label(label_text, 16)
-	lb.custom_minimum_size = Vector2(56.0, 0.0)
-	row.add_child(lb)
-	var opt := OptionButton.new()
-	opt.name = "DuelPick" + label_text
-	opt.custom_minimum_size = Vector2(240.0, 36.0)
-	opt.focus_mode = Control.FOCUS_NONE
-	for it in items:
-		opt.add_item(str(it))
-	# ★ 2026-11-07：与主菜单三个下拉共用**同一套**样式入口（登记 / 立体 / 呼吸 / popup）。
-	#   原来只 `_style_page_button()`：登记了，但既没立体盒也没套弹出列表 ⇒ 同一页里两种下拉语言。
-	_style_menu_opt(opt, 18)
-	opt.item_selected.connect(cb)
-	row.add_child(opt)
-	return opt
-
-# ⚰️ 2026-11-04 墓碑（名字不许回收）：这里原有 `_duel_board_pick_labels()` 与
-#   `_duel_size_pick_labels()` —— 给本页那两个"棋盘 / 大小"下拉铺项。棋盘与格数改到
-#   **对局内**定之后，两个下拉是死旋钮 ⇒ 函数、调用点、`_duel_board_opt` / `_duel_size_opt`
-#   两个成员一起删除。★ 判据换成"控件树里恰好 1 个 OptionButton"（`--steamuitest` ⑭），
-#   谁把它们加回来当场红。
-
-## 座位下拉的选中项 —— **唯一派生点**（建页、每次改选、切档都走它）。
-## ★ 从真源现读，不缓存：`GameConfig.seat_choice` 才是状态，下拉只是它的显示器（铁律 7）。
-func _refresh_duel_picks() -> void:
-	if _duel_seat_opt != null and is_instance_valid(_duel_seat_opt):
-		_duel_seat_opt.select(clampi(int(GameConfig.seat_choice), 0, SEAT_PICK_LABELS.size() - 1))
-
-## 座位下拉（**房主视角**）：加入方选它没有意义 —— 它的颜色由房主经 `init` 消息下发
-## （`game.gd::_send_init()` 的 `net_color`）。这一栏存在是为了让房主建房前能换边。
-
-
-func _on_duel_seat_pick(idx: int) -> void:
-	GameConfig.seat_choice = clampi(idx, GameConfig.SEAT_BLACK, GameConfig.SEAT_RANDOM)
-	_refresh_duel_picks()
-	_refresh_duel_header()
 
 ## 页内容的可用下沿（**唯一真源**：底栏行带上沿 − 净空）。
 ## ★ 与设置页 / 棋谱页同一口径（读 `_footer_band()`），别再写 `size.y - 常数`：
@@ -2619,6 +3008,65 @@ func _on_duel_seat_pick(idx: int) -> void:
 
 func _duel_panel_bottom() -> float:
 	return _footer_band().position.y - FOOT_GAP
+
+## 本页内容的**统一列宽**（= 大厅列表那一列）。★ 2026-11-09 UI 优化新增。
+## 为什么不再"左对齐、宽屏下各控件宽窄不一"（用户口令「对弈菜单还需优化UI」）：
+##   目检（1600×1000）当时的样子是 —— 内容全挤在左边 1/3，右边一大片空白；
+##   而且「座位」下拉 240、「建房」按钮 300、「加入」那行 320 三个**右缘三处不齐**
+##   ⇒ 读起来像三堆不相干的控件，而不是一张表单。
+##   ⇒ 现在：表头 / 切换块 / 两档内容**同宽 620 + 水平居中**，控件列内一律 `EXPAND_FILL`
+##     （右缘全部落在同一条竖线上）。列内右缘对齐 = 设置页表单的同一条纪律。
+## ⚠️ 窄窗（< 620 + 2×`DUEL_PAD`）会横向溢出 —— 这不是新引入的：大厅档的列表
+##   （`_lobby_scroll`）从 2026-10-08 起就是这个列宽，本来就要求 ≥700 的窗宽。
+func _duel_content_width() -> float:
+	return DUEL_LIST_W
+
+## 把一个页级子控件钉成"内容列宽 + 水平居中"。**唯一写点**。
+## ★ 抽成函数而不是每处写三行：这三个量必须**一起**变（只改宽度不改 flags ⇒ 又被拉满整页）。
+func _duel_set_content_width(c: Control) -> void:
+	if c == null or not is_instance_valid(c):
+		return
+	c.custom_minimum_size = Vector2(_duel_content_width(), c.custom_minimum_size.y)
+	c.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+
+## `--steamuitest` ⑮ 的判定体：返回"没对准基准线"的控件描述（空数组 = 通过）。
+## ★ 抽成函数**只为**让阴性对照能跑两次（改坏 → 再判一次必须变红）。判据自己证明自己
+##   会变红，是本工程的老纪律（§13⑫ 工具栏接线那条同款）：只断"看着对"的判据，
+##   改坏那次是谁都看不见的。
+func _duel_page_width_problems() -> Array:
+	var w: float = _duel_content_width()
+	var out: Array = []
+	# ★ 2026-11-09：名单跟着新结构走 —— 状态栏 + 内容列（两档删除后只剩一条列）。
+	for c in [_duel_status_box, _duel_col]:
+		if c == null or not is_instance_valid(c):
+			out.append("页级子控件缺失")
+			continue
+		if not is_equal_approx(c.custom_minimum_size.x, w):
+			out.append("%s 宽=%.0f≠%.0f" % [c.name, c.custom_minimum_size.x, w])
+		elif int(c.size_flags_horizontal) != Control.SIZE_SHRINK_CENTER:
+			out.append("%s flags=%d≠居中" % [c.name, int(c.size_flags_horizontal)])
+	if _duel_col == null or not is_instance_valid(_duel_col) \
+			or _duel_col.get_parent() != _duel_root:
+		out.append("内容列不在页根里")
+	return out
+
+## 本页的小节标题（左对齐、强调色）+ 一条细分隔线。
+## ★ 与练习页 / 设置页那些**居中**的分组标题（`_ui_group_label`）**故意不同**：
+##   本页是左对齐表单（标签列 + 控件列），居中小节标题会飘在控件之外，看不出它管着哪几行。
+## ★★ 为什么还要一条线（2026-11-09 目检）：单纯换成强调色 + 18px **读不出是标题** ——
+##   本工程的主题里 `accent_color()` 与 `ink_color()` 明度差得不多（宣纸档实测几乎同色），
+##   于是「本局设置 / 建房 / 加入好友的房间」三行看着和普通说明文字一样，分段作用 = 0。
+##   线用 `StyleBoxLine` 而不是 `HSeparator` 的默认皮：默认皮是引擎灰，深色主题下还行、
+##   浅色主题下会变成一条突兀的灰杠（同 `_ui_label()` 那条"配色不许写死"的纪律）。
+## 小节标题本体（单独可用的那一半 —— 「加入」那段的标题**就是**它自己那句提示文案
+## `_join_hint`，见 `_build_duel_ui()`：一行同时干两件事，省掉一整行高度）。
+## ★ 字号 18（不是 20）：本页行数多、640 高视口差 ~90px 才能装下（`--menutest` ⑬）。
+##   标题的辨识靠**强调色 + 分隔线**，不靠字大一号 —— 目检确认 18px 仍读得出是小节。
+func _duel_section_title(text: String) -> Label:
+	var l := _ui_label(text, 18)
+	l.add_theme_color_override("font_color", GameConfig.accent_color())
+	return l
+
 
 ## 建对弈页控件树（`_set_page(PAGE_LOBBY)` 调；每次先销毁上一棵）。
 ## ★ 本函数**绝不碰 Steam**：页面能画出来与「Steam 可用」是两件事 ——
@@ -2636,91 +3084,148 @@ func _build_duel_ui() -> void:
 	root.offset_bottom = -(size.y - duel_bottom)
 	root.offset_left = DUEL_PAD
 	root.offset_right = -DUEL_PAD
-	root.add_theme_constant_override("separation", 12)
+	root.add_theme_constant_override("separation", 8)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(root)
 	_duel_root = root
 
-	# ── 页首：我 ──
+	# ── 内容列（620 宽、水平居中）：本页**所有**内容都在这一列里 ──
+	#   ★ 两档删除后不再有"两档各一块"，只剩**一条**列 ⇒ 列宽 / 居中 / 右缘对齐
+	#     各只有一处说了算（`_duel_content_width()` / `_duel_set_content_width()`）。
+	var col := VBoxContainer.new()
+	col.name = "DuelCol"
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# ★★ 2026-11-09 目检抓到的：列**必须纵向也伸展**，否则页根多出来的高度全落在
+	#   外面 —— 里面的滚动区（对手列表）被压成 0 高，于是"刷新行 / 加入行"贴在一起，
+	#   下方留一大片空白，而列表里一有对手就把"加入行"顶出去。
+	#   ⇒ 列占满页根 → 滚动区吃掉**剩余**空间 → 加入行永远在列表下面、贴着底栏。
+	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 8)
+	_duel_set_content_width(col)
+	root.add_child(col)
+	_duel_col = col
+
+	# ── ① 顶部状态栏：关键信息一次写清（用户口令）──
+	#   框（描边 + 圆角）而不是实心面板：实心面板的底色要跟页面对比度达标，
+	#   而页面的字色是 `ink_color()`（浅色主题下近黑）⇒ 实心底上那套字会看不见。
+	#   ⇒ 这里只画**描边**，字仍走页面的墨色 ⇒ 对比度由既有纪律保证。
+	var sbox := PanelContainer.new()
+	sbox.name = "DuelStatus"
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0)
+	var ac: Color = GameConfig.accent_color()
+	sb.border_color = Color(ac.r, ac.g, ac.b, 0.35)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 14.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_top = 10.0
+	sb.content_margin_bottom = 10.0
+	sbox.add_theme_stylebox_override("panel", sb)
+	_duel_set_content_width(sbox)
+	col.add_child(sbox)
+	_duel_status_box = sbox
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 2)
+	sbox.add_child(sv)
 	_duel_me = _ui_label("", 18)
-	# ★ 这一行现在带「本局棋盘」⇒ 可能变长。Label 会按文本撑开**最小宽度**，不夹住就把整页
-	#   顶出右沿（大厅列表那几处踩过同一条）。夹住 + 省略号：宁可截断，也不许挤坏布局。
+	# ★ 这一行带昵称 ⇒ 可能很长。Label 会按文本撑开**最小宽度**，不夹住就把整页顶出右沿。
 	_duel_me.clip_text = true
 	_duel_me.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	root.add_child(_duel_me)
+	sv.add_child(_duel_me)
+	_duel_steam_lb = _ui_label("", 16)
+	sv.add_child(_duel_steam_lb)
+	_duel_rule_lb = _ui_label("", 16)
+	_duel_rule_lb.add_theme_color_override("font_color", GameConfig.ink_color())
+	sv.add_child(_duel_rule_lb)
+	_duel_vis_lb = _ui_label("", 16)
+	sv.add_child(_duel_vis_lb)
 
-	# ── 两档切换块 ──
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 10)
-	root.add_child(tabs)
-	_duel_tabs.clear()
-	for id in DUEL_TAB_ORDER:
-		var b := Button.new()
-		b.text = _netmode_label(id)
-		b.toggle_mode = true                  # 按下态由 `_refresh_duel_tabs()` 派生（铁律 7）
-		b.custom_minimum_size = Vector2(DUEL_TAB_W, 40.0)
-		b.pressed.connect(_on_duel_tab_pressed.bind(id))
-		tabs.add_child(b)
-		_duel_tabs[id] = b
-	# ★★ 这里**曾经**有一句 `_refresh_duel_tabs()`（"建完切换块就派生"）—— 那是**空转**：
-	#   此刻两块内容还没建出来（两个成员都是 null）⇒ 一个 `visible` 都没设过
-	#   ⇒ 首帧**两块同时可见**。派生的唯一正确时点在函数末尾（两块都建好之后），见那里。
-	#   ⚠️ 别在这里补回来：它看着"更早生效"，实际什么都没做。
-
-	# ── 好友联机（档 NET_INVITE）──
-	# ★ 文案是**常量**（第 5 步删掉自建中继后只剩 Steam 一种语义）⇒ 就地写死，
-	#   不再抽「刷新文案」的函数：一套只有一种取值的刷新函数等于给常量做断言
-	#   （本工程在 `MenuModel.netmode_label` 上正是因为这个把它删掉的）。
-	_duel_invite_box = VBoxContainer.new()
-	_duel_invite_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_duel_invite_box.add_theme_constant_override("separation", 10)
-	root.add_child(_duel_invite_box)
-	# ── 本局设置：**只剩座位**（2026-10-21 用户口令「联机页面…还要能选择座位（黑白棋）」；
-	#    ★ 2026-11-04 用户口令「虽然现在是选择棋盘制，但对弈菜单还能选棋盘，好好设计一下」）
-	#    ⇒ 棋盘与格数挪到**对局内**定（房主定格数档 → 双方各选一张 → 随机抽一张），
-	#      本页那两个下拉成为死旋钮，连成员一起删除。判据见 `--steamuitest` ⑭
-	#      （从控件树数 OptionButton，数量必须恰好 1）。
-	# ★ 这一个下拉**不另存状态**：真源是 `GameConfig.seat_choice`，下拉只是显示器（铁律 7）。
-	var picks := VBoxContainer.new()
-	picks.name = "DuelPicks"
-	picks.add_theme_constant_override("separation", 8)
-	picks.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_duel_invite_box.add_child(picks)
-	_duel_seat_opt = _duel_make_pick_row(picks, "座位", SEAT_PICK_LABELS,
-			_on_duel_seat_pick)
-	# ★ 需求「一定要双方都准备好了再进入对局」在 UI 上必须**提前说清**：
-	#   真正的闸在对局侧（`game.gd::_can_local_play()` 的 `_net_phase != "playing"` +
-	#   双方各点「准备」→ 房主广播 start），这里只负责让玩家知道有这么一道闸，
-	#   免得有人以为"点了建房就能落子"。
-	var prep := _ui_label("双方进入对局后各点一次「准备」，两人都准备好才开始落子", 16)
-	prep.add_theme_color_override("font_color", GameConfig.ink_color())
-	_duel_invite_box.add_child(prep)
-	_code_hint = _ui_label("Steam 房间号：建房后显示在对局界面（右上角），把它发给好友", 16)
-	# ★★ 别用写死的浅灰（0.82,0.84,0.88）：那是**旧浮层**的配色 —— 旧面板自带深色底
-	#   （`_lobby_bg` α=1.0），所以浅字读得出来；本页没有自绘底色、背景是主题色，
-	#   浅色系主题下浅灰字几乎看不见（目检实测就是一条淡痕）。
-	#   ⇒ 一律走 `_ui_label()` 的主题自适应墨色（与棋谱页/设置页同一条纪律：
-	#     配色不许写死，判据要读运行时亮度）。这行**显式**写出来而不是省掉，
-	#     是为了把"这里曾经写死过颜色"留在纸面上。
-	#   ⚠️ 2026-10-08 踩过：这段代码被"删旧族 + 重插"带回过旧版本一次
-	#     （重插会把重插**之前**的手工修补一起丢掉）⇒ 重插后必须逐条对照改动清单。
-	_code_hint.add_theme_color_override("font_color", GameConfig.ink_color())
-	_duel_invite_box.add_child(_code_hint)
+	# ── ② 建房（常规大厅的「创建房间」）──
+	#   ★ 用户口令「想好友联机就在建房时选仅好友就行」⇒ **可见性是建房时的一个选项**，
+	#     不是并列的一页。它只写**一个**真源（`_duel_visibility`），状态栏那行同步派生。
+	#   ⚠️ 用 `CheckButton` 而不是下拉：判据 ⑭ 钉着"本页零下拉"（座位下拉删掉后的口径）。
+	var host_row := HBoxContainer.new()
+	host_row.add_theme_constant_override("separation", 12)
+	host_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(host_row)
 	_enter_btn = Button.new()
 	_enter_btn.text = "Steam 建房并进入"
-	_enter_btn.custom_minimum_size = Vector2(300.0, 40.0)
-	_enter_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_enter_btn.custom_minimum_size = Vector2(0.0, 40.0)
+	_enter_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_page_button(_enter_btn)          # 主题色（未选态）；本页按钮都浮在页面底上
 	_enter_btn.pressed.connect(_host_enter_game)
-	_duel_invite_box.add_child(_enter_btn)
-	_join_hint = _ui_label("输入好友的 Steam 房间号", 16)
-	_duel_invite_box.add_child(_join_hint)
+	host_row.add_child(_enter_btn)
+	_duel_friends_btn = CheckButton.new()
+	_duel_friends_btn.text = "仅好友"
+	_duel_friends_btn.custom_minimum_size = Vector2(0.0, 40.0)
+	_duel_friends_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_duel_friends_btn.toggled.connect(_on_duel_friends_toggled)
+	host_row.add_child(_duel_friends_btn)
+	# 建房须知（两句合一）：① 双方都要点「准备」才开始落子；② 房间号在哪、怎么给好友。
+	#   ★ `_code_hint` 仍是这个 Label：`--steamuitest` ① 读它的 `.text` 找 "Steam"。
+	_code_hint = _ui_label("双方进入对局后各点一次「准备」，两人都准备好才开始落子\n"
+			+ "Steam 房间号：建房后显示在对局界面（右上角），把它发给好友", 16)
+	# ★★ 别用写死的浅灰（0.82,0.84,0.88）：那是**旧浮层**的配色 —— 旧面板自带深色底，
+	#   浅色系主题下浅灰字几乎看不见（目检实测就是一条淡痕）。
+	#   ⇒ 一律走 `_ui_label()` 的主题自适应墨色（与棋谱页/设置页同一条纪律）。
+	_code_hint.add_theme_color_override("font_color", GameConfig.ink_color())
+	col.add_child(_code_hint)
+
+	# ── ③ 刷新行（大厅工具条）──
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 12)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(bar)
+	_lobby_refresh_btn = Button.new()
+	_lobby_refresh_btn.text = "刷新"
+	_lobby_refresh_btn.custom_minimum_size = Vector2(92.0, 34.0)
+	_style_page_button(_lobby_refresh_btn)
+	_lobby_refresh_btn.pressed.connect(_refresh_lobby_list)
+	bar.add_child(_lobby_refresh_btn)
+	# ★★ 2026-11-14：「棋谱」进门（原底栏那瓣）。用户口令「把棋谱从主菜单剔除，移到对弈内部」
+	#   ⇒ 与「刷新」并排、同一尺寸 —— 两者都是"大厅的工具条动作"，读起来是一行。
+	#   ⚠️ 精简版没有棋谱页（`request_replay()` 在写入口就拦了、`PAGE_RECORDS` 也不建列表）
+	#     ⇒ `lite` 下**不建这颗按钮**（建了就是一条点进去空白的死路）。
+	if not GameConfig.lite:
+		_duel_records_btn = Button.new()
+		_duel_records_btn.text = "棋谱"
+		_duel_records_btn.custom_minimum_size = Vector2(92.0, 34.0)
+		_style_page_button(_duel_records_btn)
+		_duel_records_btn.pressed.connect(func() -> void: _set_page(PAGE_RECORDS))
+		bar.add_child(_duel_records_btn)
+	_lobby_status = _ui_label("点「刷新」搜索正在等待的对手", 16)
+	_lobby_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# ★ clip 不能省：Label 会被长文案**撑大最小宽** ⇒ 把整页顶出右沿（与列表行同一族）。
+	_lobby_status.clip_text = true
+	bar.add_child(_lobby_status)
+
+	# ── ④ 对手列表（**直接列在下面**，占满剩余空间）──
+	_lobby_scroll = ScrollContainer.new()
+	_lobby_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# ★ 横向跟着内容列走（见 `_duel_content_width()`）：铺满整页会让「加入」飘到屏幕
+	#   最右端，与它那一行的昵称隔开近千像素。
+	_lobby_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_lobby_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	col.add_child(_lobby_scroll)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 6)
+	_lobby_scroll.add_child(box)
+	_lobby_list_box = box
+
+	# ── ⑤ 加入房间号（好友局的另一条路：房间号）──
+	#   ★ 与提示**同一行**（不另起一行）：常规大厅里"加入房间"是工具条上的一小块，
+	#     而本页 640 高视口的余量只有几十像素（`--menutest` ⑬ 的"最紧余量"）。
+	#   ⚠️ `_join_hint` **必须仍是 Label**：`--steamuitest` ① 读的是它的 `.text`。
 	var join_row := HBoxContainer.new()
 	join_row.add_theme_constant_override("separation", 8)
-	# ★ 别让输入行吃满整页宽：它是"一格输入 + 一个按钮"，拉成近千像素的长条既难看、
-	#   也让「加入」跑到视线最右端（离它要操作的东西最远）。SHRINK_BEGIN = 只占内容宽。
-	join_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_duel_invite_box.add_child(join_row)
+	join_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(join_row)
+	_join_hint = _duel_section_title("输入 Steam 房间号加入")
+	_join_hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	join_row.add_child(_join_hint)
 	_ip_edit = LineEdit.new()
 	_ip_edit.placeholder_text = "房间号（数字）"
 	_ip_edit.custom_minimum_size = Vector2(220.0, 34.0)
@@ -2734,55 +3239,16 @@ func _build_duel_ui() -> void:
 	_join_btn.pressed.connect(_start_join)
 	join_row.add_child(_join_btn)
 
-	# ── 公开大厅（档 NET_LOBBY）──
-	_duel_lobby_box = VBoxContainer.new()
-	_duel_lobby_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_duel_lobby_box.add_theme_constant_override("separation", 10)
-	root.add_child(_duel_lobby_box)
-	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 12)
-	# ★ 工具条与列表**同时**收进内容列宽（`DUEL_LIST_W`）：只收列表、让工具条铺满整页的话，
-	#   「刷新」与它的状态行会飘在左边、列表却在中间，看着像两块不相干的东西。
-	bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	bar.custom_minimum_size = Vector2(DUEL_LIST_W, 0.0)
-	_duel_lobby_box.add_child(bar)
-	_lobby_refresh_btn = Button.new()
-	_lobby_refresh_btn.text = "刷新"
-	_lobby_refresh_btn.custom_minimum_size = Vector2(92.0, 34.0)
-	_style_page_button(_lobby_refresh_btn)
-	_lobby_refresh_btn.pressed.connect(_refresh_lobby_list)
-	bar.add_child(_lobby_refresh_btn)
-	_lobby_status = _ui_label("点「刷新」搜索正在等待的对手", 16)
-	_lobby_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# ★ clip 不能省：Label 会被长文案**撑大最小宽** ⇒ 把整页顶出右沿（与列表行同一族）。
-	_lobby_status.clip_text = true
-	bar.add_child(_lobby_status)
-	_lobby_scroll = ScrollContainer.new()
-	_lobby_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	# ★ 横向**不铺满**：收进 `DUEL_LIST_W` 的内容列宽（见该常量的注释：铺满会让「加入」
-	#   飘到屏幕最右端，与它那一行的昵称隔开近千像素）。
-	_lobby_scroll.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_lobby_scroll.custom_minimum_size = Vector2(DUEL_LIST_W, 0.0)
-	_lobby_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_lobby_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
-	_duel_lobby_box.add_child(_lobby_scroll)
-	var box := VBoxContainer.new()
-	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 6)
-	_lobby_scroll.add_child(box)
-	_lobby_list_box = box
-
-	# ★★ 派生的**时机**是契约的一部分（2026-10-08，被目检抓出来的真 bug）：
-	#   必须在**两块内容都建好之后**才落第一次 —— 曾经把它写在"建完切换块、还没建两块"的
-	#   位置 ⇒ 那时 `_duel_invite_box` / `_duel_lobby_box` 都还是 null，两个 `visible`
-	#   一个都没设过 ⇒ **首帧两块内容同时可见**（VBox 里叠着两套控件，截图一眼可见）。
-	#   ⚠️ 这条坑**判据抓不到**：`--steamuitest` ②/`--labeltest` ③ 都自己显式调
-	#   `_refresh_duel_tabs()` 再量（量的是函数，不是"建页有没有调它"）
-	#   ⇒ 又一条"探针/判据/目检三件分工"（铁律 11）。现已补 ⓪ 号判据专守"建页即自洽"。
-	_refresh_duel_tabs()
-	_refresh_duel_header()
-	_refresh_duel_picks()
-
+	# ★★ 派生的**时机**是契约的一部分：必须在**所有控件都建好之后**才落第一次 ——
+	#   曾经把它写在"两块内容还没建出来"的位置 ⇒ 空转 ⇒ 首帧两块同时可见。
+	#   ⚠️ 这条坑**判据抓不到**：判据都自己显式调一次 `_refresh_duel_status()` 再量
+	#   （量的是函数，不是"建页有没有调它"）⇒ 又一条"探针/判据/目检三件分工"（铁律 11）。
+	#   现已补 ⓪ 号判据专守"建页即自洽"。
+	_refresh_duel_status()
+	# 进页自动刷一次大厅（常规大厅的观感：打开就有列表）。
+	# ⚠️ 自动化运行**不刷**：自检不该依赖 Steam，也不该在日志里留联机痕迹。
+	if not _is_automated_run():
+		_refresh_lobby_list(true)
 
 ## 销毁对弈页控件树 + **清干净所有引用**（切页 / 重建时调用）。
 ## ★ 清引用只有 `_forget_duel_refs()` 一处（铁律 8：清空点也是写点）——
@@ -2798,52 +3264,47 @@ func _clear_duel_ui() -> void:
 
 func _forget_duel_refs() -> void:
 	_duel_root = null
+	_duel_status_box = null
 	_duel_me = null
-	_duel_tabs.clear()
-	_duel_invite_box = null
-	_duel_lobby_box = null
+	_duel_steam_lb = null
+	_duel_rule_lb = null
+	_duel_vis_lb = null
+	_duel_col = null
+	_duel_friends_btn = null
 	_code_hint = null
 	_enter_btn = null
 	_join_hint = null
 	_ip_edit = null
 	_join_btn = null
 	_lobby_refresh_btn = null
+	_duel_records_btn = null
 	_lobby_status = null
 	_lobby_scroll = null
 	_lobby_list_box = null
-	_duel_seat_opt = null
+	# ⚰️ 2026-11-09 墓碑（名字不许回收）：这里原有 `_duel_tabs.clear()` /
+	#   `_duel_invite_box = null` / `_duel_invite_col = null` / `_duel_lobby_box = null`
+	#   —— 两档（好友联机 / 公开大厅）整族删除后，这三个成员与 `_duel_tabs` 一起没了。
+	#   ⇒ 清引用名单必须与成员声明**同步**（少清一个 = 访问已 queue_free 的节点）。
 
-## 切换块的回调：**点击时现判含义**（铁律 7）—— 「这一块指哪一档」由它绑定的 id 现判，
-## 档位切换本身交给 `_select_netmode()`（那里有环境闸 + 翻档 + 派生三件，一处写）。
-## ★★ 末尾**无条件**重派生一次，这条看着多余、其实是在堵一个静默坏法：
-##   `toggle_mode` 的按钮**自己**会把 `button_pressed` 翻面 ⇒ 连点当前档时它会翻成「未按下」，
-##   而 `_select_netmode()` 对同档早退（防连点抖面板）⇒ 不重派生就留下
-##   「当前档的块看起来没被选中」的假象（「点了没反应」同一家）。
+## ⚰️ 2026-11-09 墓碑（名字不许回收）：这里原有 `_duel_find_tab_button(id)` ——
+##   按**档位 id** 从控件树里找出那个切换块（判据 ⑫a 用）。两档整族删除后没有"切换块"
+##   这个对象了 ⇒ 函数与它的调用点一起退役。
+##   ★ 取代它的新写法：`_duel_find_button()`（按**控件文本**找）—— 可见性勾选块
+##   是**唯一**的一个可按文本认的控件（`_duel_find_button()` 保留、继续用）。
 
-
-func _on_duel_tab_pressed(id: int) -> void:
-	_select_netmode(id)
-	_refresh_duel_tabs()
-
-## 两个切换块此刻的按下态（id → bool）。**给判据用的唯一读法** ——
-## 判据不自己去 `_duel_tabs` 里翻字典（那是内部结构），也不另算一遍派生逻辑。
-
-
-func _duel_tab_state() -> Dictionary:
-	var out: Dictionary = {}
-	for id in _duel_tabs.keys():
-		var b: Button = _duel_tabs[id]
-		out[int(id)] = (b != null and is_instance_valid(b) and b.button_pressed)
-	return out
-
-## 从**控件树**里找出第 id 档的切换块（判据用）。
-## ★★ 为什么必须从控件出发：读 `_duel_tabs` 是"自己人给自己人打分"—— 按钮没接上、
-##   甚至没建出来，照样能读到按下态。而"按钮连错 / 没连"正是"点了没反应"那一族
-##   （与棋谱面板 ⑫ 的工具栏接线同一条纪律，见 rules.md §13⑫）。
-
-
-func _duel_find_tab_button(id: int) -> Button:
-	return _duel_find_button(_duel_root, _netmode_label(id)) as Button
+## 从**控件树**里按文本找出 `CheckButton`（判据用）。
+## ★ 与 `_duel_find_button()` 并存但**故意不合并**：那个找 `Button`、这个找 `CheckButton`
+##   —— 合并成一个"按文本找按钮"会在找不到时让人猜是哪一类（**静默选错分支**）。
+func _duel_find_check(node: Node, text: String) -> CheckButton:
+	if node == null or not is_instance_valid(node):
+		return null
+	if node is CheckButton and (node as CheckButton).text == text:
+		return node as CheckButton
+	for c in node.get_children():
+		var hit := _duel_find_check(c, text)
+		if hit != null:
+			return hit
+	return null
 
 
 func _duel_find_button(node: Node, text: String) -> Button:
@@ -2858,9 +3319,27 @@ func _duel_find_button(node: Node, text: String) -> Button:
 	return null
 
 
-func _refresh_lobby_list() -> void:
+func _refresh_lobby_list(quiet: bool = false) -> void:
+	# ★★ 2026-11-09：环境闸**从 `_select_netmode()` 搬到这里** —— 两档删除后
+	#   「刷新」是本页**唯一**触发列表的入口 ⇒ 闸必须在这一道（原先它在切档那一步）。
+	#   Steam 不可用 ⇒ 状态行**写明原因**（不是"正在搜索…"那种永远不动的假话）、
+	#   列表**不去请求**（请求了也不会有回调 ⇒ 玩家干等）。
+	if not SteamNet.ensure_init():
+		if _lobby_status != null and is_instance_valid(_lobby_status):
+			_lobby_status.text = "Steam 不可用：%s" % SteamNet.reason()
+		if not quiet:
+			_show_error_toast("Steam 不可用：%s" % SteamNet.reason())
+		return
+	_do_refresh_lobby_list()
+
+
+## 闸之外那一半：真正去请求大厅列表。**只**由 `_refresh_lobby_list()` 调。
+## ★ 为什么要拆成两个函数：判据要能**单独**量这一半（阴性对照 = 把闸挪掉 ⇒
+##   不可用时也去请求 ⇒ 状态行变成"正在搜索…"而不是"不可用"）—— 拆开才量得到。
+##   若把两半写在一个函数里，"闸之外那半会动"这条阳性对照就**恒真**（怎么都不动也绿）。
+func _do_refresh_lobby_list() -> void:
 	_clear_lobby_list()
-	if _lobby_status:
+	if _lobby_status != null and is_instance_valid(_lobby_status):
 		_lobby_status.text = "正在搜索对手…"
 	if not SteamNet.steam_lobby_list_received.is_connected(_on_lobby_list_received):
 		SteamNet.steam_lobby_list_received.connect(_on_lobby_list_received)
@@ -2974,6 +3453,12 @@ func _lobby_row_name(nm: String) -> Label:
 	name_lbl.clip_text = true
 	name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_lbl.add_theme_font_size_override("font_size", 16)
+	# ★★ 2026-11-09 目检抓到的：这一行原来**没有字色**，于是停在引擎默认主题的
+	#   近白浅灰上 —— 而旧版大厅是**深色浮层**，看着正常；搬进页面后压在浅色底
+	#   （宣纸/天青…）上对比度只有 ~1.1 ⇒ **等于没字**，而整页自检全绿。
+	#   ⇒ 字色必须取页面墨色（主题自适应）。`group` 保持默认（false）⇒
+	#     `_apply_ink_recursive()` 之后也会把它刷成同一个墨色（改主题时不会掉色）。
+	name_lbl.add_theme_color_override("font_color", GameConfig.ink_color())
 	return name_lbl
 
 
@@ -2988,7 +3473,12 @@ func _lobby_row_record(rec: String) -> Label:
 	#   几乎不可读，而这是"胜率"这种需要被看到的辅助信息。16 与同层的 16（L4 上沿的
 	#   紧凑按钮字）同档，L3/L4/L5 阶梯自此在设置区也统一了。
 	rec_lbl.add_theme_font_size_override("font_size", 16)
-	rec_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
+	# ★★ 2026-11-09：原来这里是**写死的黄** `Color(1.0, 0.85, 0.3)` —— 那是给
+	#   **深色浮层**配的；页面化之后它压在浅色底上基本看不清（同一条静默缺陷）。
+	#   ⇒ 改走主题**强调色**，并打上 `group` 标记 ⇒ 之后 `_apply_ink_recursive()`
+	#     也会把它刷成同一个强调色（改主题时两边不打架）。
+	rec_lbl.set_meta("group", true)
+	rec_lbl.add_theme_color_override("font_color", GameConfig.accent_color())
 	return rec_lbl
 
 
@@ -3020,9 +3510,31 @@ func _join_lobby(lid: int) -> void:
 ##   旧版走 `_select_netmode()` 会被环境闸挡下、截出空图）。
 
 
+## 目检辅助：进设置页并**真的点一次**「无边框全屏」，让"操作回显"那条路径跑一遍。
+## ★ 为什么必须真的点（2026-11-10）：原来那条「屏幕模式：无边框全屏」是
+##   **点完才出现**的 2.5 秒飘条 ⇒ 静态截图（`--shotpage=settings`）**永远看不到它**
+##   ⇒ 只看静态图会以为"本来就没有"。这条路径必须被**走一遍**才看得见。
+## ★ 走的是**真实入口**（`emit_signal("pressed")` ⇒ `_on_display_mode_pressed()`），
+##   不是直接改 `GameConfig.window_mode` —— 后者绕过整个回调 ⇒ 飘条不会建出来
+##   ⇒ 截图会"看着干净"但其实什么都没验证到（§87）。
+func _menu_shot_click_display_mode() -> void:
+	await get_tree().process_frame
+	_layout_setup()
+	await get_tree().process_frame
+	# 滚到「显示」分组（索引 2 = 声音/语音/显示/外观 的第三项）——
+	# 不滚的话截图停在「声音」那截，看不见刚点的三个屏幕模式按钮。
+	_settings_nav_goto(2)
+	await get_tree().process_frame
+	var btns := _find_display_buttons()
+	if btns.size() == 3:
+		btns[GameConfig.MODE_BORDERLESS].emit_signal("pressed")
+	await get_tree().process_frame
+	print("[shot] 点屏幕模式后顶层 Label 数 =", _top_extra_labels().size(),
+		"（", str(_top_extra_labels()), "）")
+
+
 func _menu_shot_lobby() -> void:
 	await get_tree().process_frame
-	_sel_netmode = NET_LOBBY
 	_set_page(PAGE_LOBBY)
 	_layout_setup()
 	if _lobby_status:
@@ -3036,8 +3548,8 @@ func _menu_shot_lobby() -> void:
 	]
 	for e in fake:
 		_lobby_list_box.add_child(_make_lobby_row_shot(String(e[0]), String(e[1])))
-	print("[shotlobby] 夹具填入 %d 行（长昵称 + 无战绩两档都含）｜页=%d 档=%s 页内宽=%.0f" % [
-		fake.size(), _page, _netmode_label(_sel_netmode), _duel_root.size.x])
+	print("[shotlobby] 夹具填入 %d 行（长昵称 + 无战绩两档都含）｜页=%d 页内宽=%.0f" % [
+		fake.size(), _page, _duel_root.size.x])
 
 ## 「对战方式」行某一档此刻该不该高亮 —— **建项处的 `sel` 与运行期的
 ## `_refresh_selection()` 共用的唯一口径**。
@@ -3091,6 +3603,13 @@ func _mode_tile_selected(mode_id: int) -> bool:
 
 
 func _nav_tile_selected(page_id: int) -> bool:
+	# ★★ 2026-11-09：底栏多了一块**动作砖**「退出」—— 它没有 `page_id`
+	#   （描述符里不写、`_items` 投影按 `int(d.get("page_id", -1))` 落成 −1）。
+	#   ⇒ 这里**显式**判"不指向任何页面 ⇒ 永远不亮"。
+	#   ⚠️ 不写这一句也"碰巧"是对的（`_page` 恒 ≥ 0），但那是个**没写下来的前提** ——
+	#     将来谁加一个负页码常量，「退出」就会在那一页上莫名亮起凹陷态，而没有任何报错。
+	if page_id < 0:
+		return false
 	return _page == page_id
 
 # 根据当前选择状态刷新各瓷砖的 selected 标记并重绘。
@@ -3108,9 +3627,9 @@ func _refresh_selection() -> void:
 			#   这三组的条目 ⇒ 三臂永不命中（恒假的闸 = 没闸）。
 			#   ★ 它们守过的那些 bug（"改标签不改值"、"身份按 label 认"）现在结构性不存在：
 			#     下拉的项是**重建**出来的，文本与值同源。
-			#   ⚠️ 但"运行期重新派生"这件事仍然存在（换棋盘 ⇒ 大小行的语义翻）⇒ 归
+			#   ⚠️ 但"运行期重新派生"这件事仍然存在（换棋盘 ⇒ 大小行要重建、随机位要立起来）⇒ 归
 			#     `_rebuild_size_opt_items()`，由 `_select_board_pair()` 调。判据在
-			#     `--einsteintest` 2b（走真实路径、不重建页面）。
+			#     `--einsteintest` 第 4 段（走真实路径、不重建页面）。
 			"nav":
 				now_sel = _nav_tile_selected(int(it.get("page_id", -1)))
 				# ★★ 2026-10-16 补（用户报的 bug：「主菜单切换棋盘刷新后『练习』的已选状态会取消」）：
@@ -3125,10 +3644,13 @@ func _refresh_selection() -> void:
 		# ⚰️ 2026-10-12：这里原有「把选中项同步进 `_stones`（铺黑子）/ 取消选择则移除，
 		#   并触发落子或提子动画」那一整段 —— 随黑砖族整族删除。
 		#   ⇒ `selected` 现在是**唯一**的选中态真源，没有再需要跟它同步的第二份记账。
-	# 三个下拉的选中项与状态同源（瓷砖只处理 `selected`，下拉要单独 select）。
+	# 四个下拉的选中项与状态同源（瓷砖只处理 `selected`，下拉要单独 select）。
+	# ★ 2026-11-24：棋盘与执色**复活/新增** ⇒ 这里补上它们两个的回显。
+	#   ⚠️ 漏一个的症状是"状态变了但下拉还停在旧项"，而几何判据全绿（它们量的是瓷砖）。
 	_set_board_opt_selected()
 	_set_size_opt_selected()
 	_set_mode_opt_selected()
+	_set_side_opt_selected()
 	_sync_menu_bg()        # ★ 同理：首页主视觉的背景盘型也跟选择走（2026-10-02 重设计）。
 	#   ★ 挂在这个"选择变了"的统一收口上，而不是散在 `_select_board` / `_activate_size_slot`
 	#   各自调一遍 —— 后者是"两处真相"的温床：将来新增一条改选择的路径就会漏掉背景同步，
@@ -3166,26 +3688,20 @@ func _build_settings_ui() -> void:
 	add_child(outer)
 	_settings_root = outer
 
-	# —— 左栏：外观预览（正方形，五角星按栏宽放大；上下用弹性空白把它垂直居中）——
-	var left := VBoxContainer.new()
-	left.add_theme_constant_override("separation", 6)
-	var left_w := clampf(vw * 0.30, 280.0, 460.0)
-	# 窗口很矮时按可用高度收敛，避免预览把说明文字挤出可视区
-	# ★ v4：可用高度改按**面板**高度算（原来是"屏幕高 − 上下外边距"）—— 面板比整屏矮
-	#   一整条底栏带，照旧算式会让预览按整屏高度放大、把右栏设置行挤出面板。
-	var avail_h := maxf(panel_bottom - (TOP_MARGIN + 12.0) - 48.0, 180.0)
-	# ★★ 2026-10-04 v4 修正（**扁视口下预览被压成非正方形**）：预览边长与左栏宽必须取
-	#   **同一个量**。原先左栏宽写 `left_w`（= 屏宽的 30%）、预览高写 `minf(left_w, avail_h)`
-	#   —— 只有"avail_h ≥ left_w"时这两个才相等，于是正方形是**假设**出来的而不是构造出来的。
-	#   实测：`--winsize=1152x648`（**设计基准分辨率**）下 avail_h=338 < left_w=346
-	#   ⇒ 预览 346×338 ⇒ `--settest`「预览近似正方形」**✗**。
-	#   ⚠️ 为什么一直没发现：headless 视口恒 1152×1152（`--canvassize=` **也**改不动它，
-	#     实测三次都是 1152）⇒ 这条判据在回归里**只跑过一档**，而它会出问题的那一档
-	#     （扁屏）压根没跑过（铁律 4）。⇒ 修完另配一条**真窗口扁屏**回归，见 regress.sh。
-	var preview_sz: float = minf(left_w, avail_h)
-	left.custom_minimum_size = Vector2(preview_sz, 0.0)
-	outer.add_child(left)
-	_build_appearance_preview(left, preview_sz)
+	# —— 左栏：导航栏（2026-11-09 起。以前这里是"主题预览迷你棋盘"，用户口令「其实没啥用」）——
+	# ★ 删预览为什么不留一点：换主题时**整页**都跟着换色（背景 / 字 / 按钮 / 滑条 / 色块），
+	#   预览盘只是同一件事的第二次展示 ⇒ 它唯二独有的一点是"能点格子试摆"，而那不是设置页的活。
+	# ★ 导航项在右栏建完之后才填（锚控件得先存在），见 `_build_settings_nav()`。
+	var nav := VBoxContainer.new()
+	nav.add_theme_constant_override("separation", 2)
+	nav.custom_minimum_size = Vector2(SET_NAV_W, 0.0)
+	nav.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	nav.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	outer.add_child(nav)
+	_settings_nav = nav
+	_settings_nav_btns.clear()
+	_settings_nav_anchors.clear()
+	_settings_nav_cur = -1
 
 	# —— 右栏：设置内容（内容较多，用滚动容器包裹，小屏也能完整操作）——
 	var sc := ScrollContainer.new()
@@ -3193,6 +3709,7 @@ func _build_settings_ui() -> void:
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.mouse_filter = Control.MOUSE_FILTER_STOP   # 拦截点击，避免穿透到菜单瓷砖逻辑
 	outer.add_child(sc)
+	_settings_scroll = sc
 	# ScrollContainer 禁用横向滚动时会把子控件拉满整行宽（SHRINK_CENTER 失效）→ 文字全挤在左侧。
 	# 套一层 CenterContainer，让内容列真正水平居中。
 	var center := CenterContainer.new()
@@ -3203,60 +3720,74 @@ func _build_settings_ui() -> void:
 	root.add_theme_constant_override("separation", 14)
 	center.add_child(root)
 
+	# —— 各小节：建的同时记下**锚控件**（左栏导航按这份表跳转；顺序 = 页面里的顺序）——
+	var secs: Array = []
 	# —— 声音（音乐 + 音效）——
 	# ★ 2026-10-05：分组标签由「音效」改成「声音」—— 原来"背景音乐"滑条挂在"音效"
 	#   分组底下，名不副实；新版音乐也不再是"背景音乐"（是固定节拍的拨弦生成）。
-	root.add_child(_ui_group_label("声音"))
+	var lb_sound := _ui_group_label("声音")
+	root.add_child(lb_sound)
+	secs.append(["声音", lb_sound])
 	# 音乐音量（新版音乐引擎：固定节拍 + 拨弦合成，和声随战况）
-	var bgm_row := HBoxContainer.new()
+	# ★★ 2026-11-11：四行全部改走 `_ui_setting_row()` 的三列网格（标签列 / 控件列 / 尾列）。
+	#   改造前是四段现搭的 `HBoxContainer`，控件起点跟着标签长短漂（音乐 263 / 音效 303 /
+	#   自动播放音乐 348），百分比又各不相同 ⇒ 滑条左右两端都不齐。见 `_ui_setting_row()` 的注。
+	var r_bgm := _ui_setting_row("音乐")
 	var bgm_sl := HSlider.new()
-	bgm_sl.min_value = 0.0; bgm_sl.max_value = 100.0; bgm_sl.step = 1.0
+	_style_setting_slider(bgm_sl)
 	bgm_sl.value = int(Music.bgm_volume * 100.0)
-	bgm_sl.custom_minimum_size = Vector2(260.0, 28.0)
-	# 不 EXPAND_FILL：撑满整列会把滑条拉得过长（此前 1150 宽的列里尤其难看）
-	var bgm_val := _ui_label("%d%%" % int(bgm_sl.value), 18)
+	var bgm_val := _ui_value_label("%d%%" % int(bgm_sl.value))
 	bgm_sl.value_changed.connect(func(v: float) -> void:
 		Music.set_bgm_volume(v / 100.0)
 		bgm_val.text = "%d%%" % int(v))
-	bgm_row.add_child(_ui_label("音乐")); bgm_row.add_child(bgm_sl); bgm_row.add_child(bgm_val)
-	root.add_child(bgm_row)
+	(r_bgm[2] as HBoxContainer).add_child(bgm_sl)
+	(r_bgm[3] as HBoxContainer).add_child(bgm_val)
+	root.add_child(r_bgm[0])
 	# 音效音量
-	var sfx_row := HBoxContainer.new()
+	var r_sfx := _ui_setting_row("音效音量")
 	var sfx_sl := HSlider.new()
-	sfx_sl.min_value = 0.0; sfx_sl.max_value = 100.0; sfx_sl.step = 1.0
+	_style_setting_slider(sfx_sl)
 	sfx_sl.value = int(Music.sfx_volume * 100.0)
-	sfx_sl.custom_minimum_size = Vector2(260.0, 28.0)
-	var sfx_val := _ui_label("%d%%" % int(sfx_sl.value), 18)
+	var sfx_val := _ui_value_label("%d%%" % int(sfx_sl.value))
 	sfx_sl.value_changed.connect(func(v: float) -> void:
 		Music.set_sfx_volume(v / 100.0)
 		sfx_val.text = "%d%%" % int(v))
-	sfx_row.add_child(_ui_label("音效音量")); sfx_row.add_child(sfx_sl); sfx_row.add_child(sfx_val)
-	root.add_child(sfx_row)
+	(r_sfx[2] as HBoxContainer).add_child(sfx_sl)
+	(r_sfx[3] as HBoxContainer).add_child(sfx_val)
+	root.add_child(r_sfx[0])
 	# 静音
-	var mute_row := HBoxContainer.new()
+	var r_mute := _ui_setting_row("静音")
 	var mute_cb := CheckButton.new()
+	_style_setting_toggle(mute_cb)
 	mute_cb.button_pressed = Music.muted
 	mute_cb.toggled.connect(func(p: bool) -> void: Music.set_muted(p))
-	mute_row.add_child(_ui_label("静音")); mute_row.add_child(mute_cb)
-	root.add_child(mute_row)
+	(r_mute[2] as HBoxContainer).add_child(mute_cb)
+	root.add_child(r_mute[0])
 	# 自动播放 BGM
-	var auto_row := HBoxContainer.new()
+	var r_auto := _ui_setting_row("自动播放音乐")
 	var auto_cb := CheckButton.new()
+	_style_setting_toggle(auto_cb)
 	auto_cb.button_pressed = Music.autoplay_bgm
 	auto_cb.toggled.connect(func(p: bool) -> void:
 		Music.autoplay_bgm = p
 		if p: Music.play_bgm() else: Music.stop_bgm())
-	auto_row.add_child(_ui_label("自动播放音乐")); auto_row.add_child(auto_cb)
-	root.add_child(auto_row)
+	(r_auto[2] as HBoxContainer).add_child(auto_cb)
+	root.add_child(r_auto[0])
 	# ★ 精简版（开源包）不构建「语音」组：语音只服务于联机，而精简版连「对弈」入口都没有
 	#   ⇒ 留着它等于给玩家一个永远用不到的麦克风设置（还会泄漏"这游戏本该能联机"的暗示）。
 	#   组本身不建，`_tick_mic_debug` 里的 `_mic_dev_pick` / `_mic_out_pick` 为空即自然空转。
 	if not GameConfig.lite:
-		root.add_child(_build_mic_group())
-	root.add_child(_build_display_group())
+		var mic_box := _build_mic_group()
+		root.add_child(mic_box)
+		secs.append(["语音", mic_box])
+	var disp_box := _build_display_group()
+	root.add_child(disp_box)
+	secs.append(["显示", disp_box])
 
 	# —— 外观（背景色 / 瓷砖色，实时预览并持久化）——
-	_build_appearance_group(root)
+	secs.append(["外观", _build_appearance_group(root)])
+	# 右栏建完 ⇒ 左栏导航现在有锚可指
+	_build_settings_nav(secs)
 
 
 	# ★ 2026-09-30 §24 第 5 步：这里原有设置页的「联机」组 —— 一个信令服务器地址输入框
@@ -3266,12 +3797,140 @@ func _build_settings_ui() -> void:
 	#   留着一个填了不生效的输入框，比没有更坏（"量具说谎"）。
 
 	# —— 返回 ——
+	# ★★ 2026-11-11：也走行网格（标签为空）⇒ 按钮左沿与上面所有控件**同一条基线**。
+	#   直接 `root.add_child(back)` 会让它顶到内容列最左边，在一排缩进过的行下面格外扎眼。
+	var r_back := _ui_setting_row("")
 	var back := Button.new()
 	back.text = "返回主菜单"
-	back.custom_minimum_size = Vector2(240.0, 44.0)
+	back.custom_minimum_size = Vector2(200.0, SET_ROW_H)
+	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_style_page_button(back)
 	back.pressed.connect(func() -> void: _set_page(PAGE_MAIN))
-	root.add_child(back)
+	(r_back[2] as HBoxContainer).add_child(back)
+	root.add_child(r_back[0])
+
+## 左栏导航栏：每个小节一个入口（顺序 = 右栏里的顺序），点一下把右栏滚到那一节。
+## ★ 为什么是"滚动定位"而不是"切换分页"：设置项之间是联动的（换主题改全页、显示模式改布局），
+##   分页会把"改完要回头看的那一节"藏起来；滚动保留上下都看得见的连续性。
+##
+## ★★★ 2026-11-11（用户口令「设置页的导航栏就不用突出按钮形状了，直接用文字表明就好」）：
+##   **纯文字导航** —— 不再套 `_style_page_button()` 的立体盒（无底、无边框、无厚度）。
+##   视觉语言只剩两层：**字色**（选中 = 强调色 / 未选 = 墨色降一档）+ 首列一条
+##   `SET_NAV_MARK_W` 宽的**选中指示条**（画在 `b.draw` 里，见 `_style_settings_nav_item()`）。
+##   ★ 为什么保留 `Button` 而不换成 `Label`：判据（`--settest`「导航跳转」「高亮」）读的是
+##     `button_pressed` / `text`，换成 Label 就得给判据另造一套状态读取口径；
+##     而按钮**拥有**点击面与焦点语义，本来就是"能点的文字"的正解 —— 只是不该长成一块砖。
+##   ★ 指示条画在 `Button` 自己的 `draw` 里（不是另插一个 ColorRect）：
+##     另插控件会多一份"该不该显示"的状态（= 第二个真源），
+##     而 `button_pressed` 已经由 `_refresh_settings_nav()` 一处派生。
+func _build_settings_nav(secs: Array) -> void:
+	if _settings_nav == null or not is_instance_valid(_settings_nav):
+		return
+	_settings_nav_btns.clear()
+	_settings_nav_anchors.clear()
+	for i in secs.size():
+		var it: Array = secs[i]
+		var b := Button.new()
+		b.text = str(it[0])
+		b.toggle_mode = true                    # 高亮态由 `_refresh_settings_nav()` 派生
+		b.focus_mode = Control.FOCUS_NONE
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.flat = true                           # ★ 纯文字：不画底、不画边框
+		b.custom_minimum_size = Vector2(SET_NAV_W, SET_NAV_ITEM_H)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		# 指示条：只在按下态画，位置/尺寸走常量（改宽度只改这里与 `SET_NAV_MARK_W`）
+		b.draw.connect(func() -> void:
+			if not b.button_pressed:
+				return
+			var m: float = 8.0                  # 指示条上下各留 8px（不贴满整行，读起来像"标记"而不是"竖线"）
+			b.draw_rect(Rect2(0.0, m, SET_NAV_MARK_W, maxf(b.size.y - 2.0 * m, 2.0)),
+				GameConfig.accent_color(), true))
+		b.pressed.connect(_settings_nav_goto.bind(i))
+		_settings_nav.add_child(b)
+		_style_settings_nav_item(b, false)
+		_settings_nav_btns.append(b)
+		_settings_nav_anchors.append(it[1] as Control)
+	_settings_nav_cur = -1
+	_refresh_settings_nav()
+
+## 导航项的**唯一**样式入口（两态各套一次；建页与高亮派生都走它）。
+## ★ 空 StyleBox 只为了拿"文字左边距"：`flat=true` 已经保证不画底，
+##   但 `Button` 的文字位置仍由 stylebox 的 content margin 决定 ⇒
+##   不给左 margin 的话文字会贴在指示条上（0px 间距，笔画与色条黏在一起）。
+## ★ 字色取 `GameConfig` 的 `ink_color()` / `accent_color()`（**对页面底**可读的墨色）——
+##   这里**不是**按钮，所以不该用 `button_palette()`（那套是对着按钮填充色拟合的）。
+func _style_settings_nav_item(b: Button, selected: bool) -> void:
+	if b == null or not is_instance_valid(b):
+		return
+	var ink: Color = GameConfig.ink_color()
+	var acc: Color = GameConfig.accent_color()
+	var empty := StyleBoxEmpty.new()
+	empty.content_margin_left = SET_NAV_TEXT_PAD
+	empty.content_margin_right = 6.0
+	empty.content_margin_top = 0.0
+	empty.content_margin_bottom = 0.0
+	for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+		b.add_theme_stylebox_override(st, empty)
+	var fs: int = 19 if selected else 18
+	b.add_theme_font_size_override("font_size", fs)
+	# 未选：墨色降一档（0.78）—— 一眼能看出"当前不在这里"，但仍是可读的字（不是灰到发虚）
+	var col: Color = acc if selected else Color(ink.r, ink.g, ink.b, ink.a * 0.78)
+	for k in ["font_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(k, col)
+	# 悬停：未选提到强调色（"能点"的反馈只靠字色，因为没有盒子可以变亮）
+	b.add_theme_color_override("font_hover_color", acc if selected else ink)
+	b.queue_redraw()      # 指示条读的是 `button_pressed` ⇒ 换态必须重绘
+
+## 点导航：把右栏滚到第 `i` 节的上沿。
+## ★ 偏移用"全局坐标差 + 当前滚动值"反解，不假设中间那层 `CenterContainer` 的边距是多少 ——
+##   写死边距那一版换列宽（窄窗）会差十几像素：差得不多 ⇒ 更难看，而且不报错。
+func _settings_nav_goto(i: int) -> void:
+	if _settings_scroll == null or not is_instance_valid(_settings_scroll):
+		return
+	if i < 0 or i >= _settings_nav_anchors.size():
+		return
+	var a: Control = _settings_nav_anchors[i]
+	if a == null or not is_instance_valid(a):
+		return
+	_settings_scroll.scroll_vertical = int(roundf(_settings_anchor_offset(a)))
+	_refresh_settings_nav()
+
+## 锚控件相对**滚动内容顶端**的偏移（= 把它顶到可视区上沿所需的 `scroll_vertical`）。
+func _settings_anchor_offset(a: Control) -> float:
+	if _settings_scroll == null or not is_instance_valid(_settings_scroll):
+		return 0.0
+	return maxf(a.global_position.y - _settings_scroll.global_position.y
+			+ float(_settings_scroll.scroll_vertical), 0.0)
+
+## 导航高亮 —— **唯一派生点**（建页 / 点导航 / 每帧滚动都走它）。
+## ★ 判据是"**可视区上沿落在哪一节里**"，不是"最后点了哪个按钮"：后者在玩家手动滚动之后
+##   就成了谎（亮着的不是眼前那一节），本工程把"量具说谎"一律当 bug（不是当小瑕疵）。
+func _refresh_settings_nav() -> void:
+	if _settings_nav_btns.is_empty():
+		return
+	if _settings_scroll == null or not is_instance_valid(_settings_scroll):
+		return
+	var top: float = float(_settings_scroll.scroll_vertical) + 8.0
+	var cur: int = 0
+	for i in _settings_nav_anchors.size():
+		var a: Control = _settings_nav_anchors[i]
+		if a != null and is_instance_valid(a) and _settings_anchor_offset(a) <= top:
+			cur = i
+	if cur == _settings_nav_cur:
+		return
+	_settings_nav_cur = cur
+	for i in _settings_nav_btns.size():
+		var b: Button = _settings_nav_btns[i]
+		if b == null or not is_instance_valid(b):
+			continue
+		b.button_pressed = i == cur
+		# ★ 选中态必须**看得见**（与对弈页两档切换块同一条纪律：主题自带的 toggle 按下态
+		#   几乎分不出来）⇒ 两态各套一次，而不是只改字色。
+		# ⚠️ 2026-11-11 起导航是**纯文字**（用户口令「不用突出按钮形状」）⇒ 这里调的是
+		#   `_style_settings_nav_item()`，不再走 `_style_page_button*()`。
+		#   ★ 那条"看得见"的要求没有放松，反而更硬：纯文字没有底色可借，
+		#     所以选中态靠**字色 + 首列指示条**两件事一起说（见该函数的注）。
+		_style_settings_nav_item(b, i == cur)
 
 # ====== 麦克风（设置页，2026-11-01）======
 ## 用户口令（2026-11-01 第二轮）：「设置页麦克风别搞这么专业啊，只要选择麦克风设备和
@@ -3292,65 +3951,75 @@ func _build_mic_group() -> VBoxContainer:
 	box.add_theme_constant_override("separation", 8)
 	box.add_child(_ui_group_label("语音"))
 	# ---- ① 麦克风（输入设备）----
-	var row_dev := HBoxContainer.new()
-	row_dev.add_theme_constant_override("separation", 10)
-	row_dev.add_child(_ui_label("麦克风"))
+	var r_dev := _ui_setting_row("麦克风")
 	_mic_dev_pick = _make_device_pick()
 	# ★ `select()` **不发** `item_selected`（Godot 4 口径）⇒ 下面 `_refresh_mic_devices()`
 	#   里同步当前设备不会误触发"切设备"。实测踩过同类坑的是 `CheckButton.button_pressed`：
 	#   那个用普通赋值**会**回调 ⇒ 本工程给它配了幂等守卫。这里两种语义都写清楚，免得混淆。
 	#   ⚠️ 这条口径由 `--mictest` ④ 守着（正例：手工 emit 必须触发；负例：刷新必须不触发）。
 	_mic_dev_pick.item_selected.connect(_on_mic_device_selected)
-	row_dev.add_child(_mic_dev_pick)
-	box.add_child(row_dev)
+	(r_dev[2] as HBoxContainer).add_child(_mic_dev_pick)
+	box.add_child(r_dev[0])
 
 	# ---- ② 扬声器（输出设备）----
 	# ★ 放在这里而不是「声音」组：玩家换耳机时脑子里想的是"语音这条要走耳机"，
 	#   两个下拉相邻才找得到；而且 `AudioServer.output_device` 是**整台引擎**的，
 	#   语音、音乐、音效一起走 —— 分开放反而会让人以为语音单独出一条线。
-	var row_out := HBoxContainer.new()
-	row_out.add_theme_constant_override("separation", 10)
-	row_out.add_child(_ui_label("扬声器"))
+	var r_out := _ui_setting_row("扬声器")
 	_mic_out_pick = _make_device_pick()
 	_mic_out_pick.item_selected.connect(_on_mic_output_selected)
-	row_out.add_child(_mic_out_pick)
-	box.add_child(row_out)
+	(r_out[2] as HBoxContainer).add_child(_mic_out_pick)
+	box.add_child(r_out[0])
 
 	# ---- ③ 说话音量 + 声音阈值：**同一条** ----
 	# ★ 阈值就是 `VoiceChat.vad_rms`（噪声门限）：低于它的采集块**不编码、不发送**。
 	#   玩家口径上这叫"声音阈值 / 灵敏度"——调高 = 更不容易被环境噪声打开。
 	# ★ 为什么合成一条（用户 2026-11-01 口令）：见 `_MicBar` 的头注 ——
 	#   分两行时"滑条的 0.05"和"电平条的 25%"是两把尺子，玩家无法对照。
-	var row_lv := HBoxContainer.new()
-	row_lv.add_theme_constant_override("separation", 10)
-	row_lv.add_child(_ui_label("说话音量"))
+	#
+	# ⚠️ 本行是网格里**唯一一行为此让步**的：它有"值 + 操作按钮"两个尾元素，
+	#   而 `SET_TAIL_W` 只放得下那个按钮（110）⇒ 阈值文案退回 `mid` 列、
+	#   于是这条电平条比别的滑条短 `SET_VALUE_W + 8`（≈72px）。
+	#   接受的理由：右边紧跟着一个动作按钮，短一截读起来是"给按钮让位"而不是"没对齐"。
+	#   ★ 别为了凑齐把「测试麦克风」挪走：它必须紧挨着电平条（要边说边看条）。
+	var r_lv := _ui_setting_row("说话音量",
+		"在这条上按住左右拖动 = 设置声音阈值（竖线所在位置）；说话时音量涨过竖线，对面才听得到；太吵就往右拖。")
 	_mic_bar = _MicBar.new()
-	_mic_bar.custom_minimum_size = Vector2(120.0, 28.0)
+	_mic_bar.custom_minimum_size = Vector2(120.0, SET_ROW_H)
 	_mic_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mic_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_mic_bar.tooltip_text = "在这条上按住左右拖动 = 设置声音阈值（竖线所在位置）"
 	# 初值**直接写字段、不发信号**：建页时发 `value_changed` 会走一遍存盘（自检口径也不许）
 	_mic_bar.norm = clampf(GameConfig.voice_vad / _MicBar.VAD_MAX, 0.0, 1.0)
 	_mic_bar.value_changed.connect(_on_mic_vad_changed)   # 发的是**物理量** rms
-	row_lv.add_child(_mic_bar)
-	_mic_vad_val = _ui_label(_vad_text(GameConfig.voice_vad), 16)
-	_mic_vad_val.custom_minimum_size = Vector2(96.0, 0.0)
-	row_lv.add_child(_mic_vad_val)
+	(r_lv[2] as HBoxContainer).add_child(_mic_bar)
+	_mic_vad_val = _ui_value_label(_vad_text(GameConfig.voice_vad))
+	(r_lv[2] as HBoxContainer).add_child(_mic_vad_val)
 	# 「测试麦克风」= 采集开关（`VoiceChat.start_monitor()`：只采不算、不进网络、不建包）
 	_mic_mon_btn = Button.new()
 	_mic_mon_btn.text = "测试麦克风"
 	_mic_mon_btn.toggle_mode = true
-	_mic_mon_btn.custom_minimum_size = Vector2(110.0, 32.0)
+	_mic_mon_btn.custom_minimum_size = Vector2(0.0, SET_ROW_H)
+	_mic_mon_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mic_mon_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_style_page_button(_mic_mon_btn)
 	_mic_mon_btn.toggled.connect(_on_mic_monitor_toggled)
-	row_lv.add_child(_mic_mon_btn)
-	box.add_child(row_lv)
+	(r_lv[3] as HBoxContainer).add_child(_mic_mon_btn)
+	box.add_child(r_lv[0])
 
 	# ---- ④ 一句状态（说人话：能用 / 不能用 + 为什么）----
-	_mic_status = _ui_label("状态：点「测试麦克风」可以试一下", 16)
+	# ★ 与标签列左沿对齐：它是这一组的"读数"，缩进到内容列起始处才不像正文说明。
+	# ★★ 走 `_ui_hint()`（自动换行）不是随手选：这句在**麦克风失败**时会拼进
+	#   `VoiceChat.mic_reason()`，而那串话长度不可控 —— 不换行就会把内容列顶宽（见该函数注）。
+	_mic_status = _ui_hint("状态：点「测试麦克风」可以试一下", 16)
 	box.add_child(_mic_status)
 
-	box.add_child(_ui_hint("点「测试麦克风」说话：音量涨过竖线，对面才听得到；太吵就往右拖。"))
+	# ⚰️ 2026-11-11 删除（用户口令「删掉设置页里的冗余说明」）：
+	#   这里原有 `_ui_hint("点「测试麦克风」说话：音量涨过竖线，对面才听得到；太吵就往右拖。")`。
+	#   它说的三件事已经各有承载处 ——「点测试麦克风」在**上面那行常驻状态**里、
+	#   阈值竖线在**电平条上看得见**且条自带 tooltip、「对面才听得到」是阈值的定义。
+	#   ⇒ 屏幕上再说一遍 = 纯冗余（与 2026-11-10「不出现在屏幕上即可」同一条纪律）。
+	#   ★ 信息没丢：这句的后半段并进了「说话音量」标签的 tooltip（见上面 `_ui_setting_row` 的第二参）。
 	_refresh_mic_devices()
 	_refresh_out_devices()
 	return box
@@ -3391,9 +4060,12 @@ func _make_device_pick() -> OptionButton:
 	#   ⇒ 改走**统一入口** `_style_menu_opt()`：登记 + 立体盒 + 呼吸 + popup 主题色一次到位，
 	#     也顺带解决"扁平长条和页面其它按钮不是一套语言"。
 	#   ⚠️ 字号用 18（设置页标签是 16，主菜单三个下拉用 20），别让设备名比整页大一号。
-	#   ★ `breathe=false`：设置页下拉**不要动效**（用户 2026-11-07 口令）。立体盒照给，
-	#     只是不进 `_opt_breath`；主菜单三个下拉与对弈页座位下拉仍用默认 true。
-	_style_menu_opt(p, 18, false)
+	#   ★ `breathe=false`：设置页下拉**不要动效**（用户 2026-11-07 口令）。
+	# ★★ 2026-11-09（用户口令「设置页的下拉菜单按钮改成普通按钮的样子」）：
+	#   第四个参数 `flat=true` ⇒ 走**与同页其它按钮逐个像素同款**的盒（1px 均匀描边 + 平底），
+	#   不要立体盒、不要投影、不要呼吸 —— 上一版是"静态立体盒"，在一排扁平按钮中间
+	#   仍然显眼（用户看到的就是这个）。`breathe` 参数在 flat 下不参与判断。
+	_style_menu_opt(p, 18, false, true)
 	return p
 
 
@@ -3415,13 +4087,19 @@ func _fill_device_pick(p: OptionButton, names: Array[String], cur: String) -> in
 	return sel
 
 
-## 长说明文字：**必须自动换行**。
+## 长文字：**必须自动换行**（判据「内容列不过宽 / 不横向溢出」咬的就是它）。
 ## ★★ 这是一个真实踩到的回归（`--settest` 那两条「内容列不过宽 ✗ / 不横向溢出 ✗」）：
-##   `Label` 默认不换行 ⇒ 它的最小宽度 = **整行文字宽度**（这条 60 多字 × 14px ≈ 840px），
+##   `Label` 默认不换行 ⇒ 它的最小宽度 = **整行文字宽度**（那条 60 多字 × 14px ≈ 840px），
 ##   于是 VBox 的最小宽被撑到 860，把设置页右栏从 520 顶到 860，整页横向溢出。
-##   ⇒ 凡是"一句人话"级别的说明都走本函数，别直接 `_ui_label(long_text, 14)`。
-func _ui_hint(text: String) -> Label:
-	var l := _ui_label(text, 14)
+##   ⇒ 凡是"长度不可控的一句话"都走本函数，别直接 `_ui_label(long_text, 14)`。
+##
+## ★★ 2026-11-11（「删掉设置页里的冗余说明」）之后，**屏幕上的长说明只剩一处**：
+##   麦克风状态行 —— 它平时是短句，但失败时会拼进 `VoiceChat.mic_reason()`（驱动侧的原话，
+##   长度不可控：可能是"没有可用的输入设备"，也可能是一整句后端报错）。
+##   ⇒ 那条**必须**走本函数，否则换一台机器就可能把内容列顶宽。
+##   ★ 别因为"现在看着短"就换成 `_ui_label()` —— 这个坑只有在那台机器上才现形。
+func _ui_hint(text: String, size: int = 14) -> Label:
+	var l := _ui_label(text, size)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	# ★ 最小宽给 1：autowrap 只在**宽度受限**时才折行，而"受不受限"由最小宽度决定。
 	#   留 0 或 1 都行，但**不能**不设 —— 不设时 Label 仍会把整行宽度报给容器。
@@ -3464,7 +4142,8 @@ func _on_mic_device_selected(idx: int) -> void:
 	# `clip_text` 之后长设备名会被裁，悬停给全名（这句就是裁字的补偿，不是可选装饰）
 	_mic_dev_pick.tooltip_text = "当前：%s" % ("（系统默认）" if dev == "" else dev)
 	_mic_status_text = ""            # 强制下一个 tick 重写状态行
-	_tip("输入设备：%s" % ("系统默认" if dev == "" else dev))
+	# ★ 2026-11-10 用户口令「不出现再屏幕上即可」：原来的 `_tip("输入设备：…")` 已删 ——
+	#   下拉框当前项 + tooltip 已经是同一句话，顶部再飘一条是纯冗余。
 
 
 func _refresh_mic_devices() -> void:
@@ -3496,7 +4175,8 @@ func _on_mic_output_selected(idx: int) -> void:
 	GameConfig.mark_appearance_dirty()
 	GameConfig.save_appearance()
 	GameConfig.apply_audio_output_device()
-	_tip("扬声器：%s" % ("系统默认" if dev == "" else dev))
+	# ★ 2026-11-10 用户口令「不出现再屏幕上即可」：原来的 `_tip("扬声器：…")` 已删 ——
+	#   下拉框当前项已显示同一句话，顶部再飘一条是纯冗余。
 
 
 ## 开始 / 停止监听。★ 只采不算（`VoiceChat.start_monitor()`）：不进网络、不建包。
@@ -3509,7 +4189,11 @@ func _on_mic_monitor_toggled(on: bool) -> void:
 			if _mic_mon_btn != null and is_instance_valid(_mic_mon_btn):
 				_mic_mon_btn.set_pressed_no_signal(false)
 			_mic_status_text = ""
-			_tip("麦克风不可用：%s" % vm.mic_reason())
+			# ★ 2026-11-10 用户口令「不出现再屏幕上即可」：原来的 `_tip("麦克风不可用：…")`
+			#   已删 —— **理由不丢**：失败时 `start_capture()` 已经 `_set_mic(false, reason)`，
+			#   下一帧 `_tick_mic_debug()` → `_mic_status_line()` 走 `mic_available()==false`
+			#   那一支，直接把「麦克风用不了：<原因>」写进**常驻状态行**。
+			#   ★ 常驻状态行比 2.5 秒飘条更可靠（飘条会消失，状态行一直在）。
 			return
 	else:
 		vm.stop_monitor()
@@ -3885,39 +4569,49 @@ func _build_display_group() -> VBoxContainer:
 	box.add_theme_constant_override("separation", 8)
 	box.add_child(_ui_group_label("显示"))
 
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	row.add_child(_ui_label("屏幕模式"))
+	# ★ 说明改为**标签 tooltip**（2026-11-11「删掉设置页里的冗余说明」）：
+	#   原来这行下面挂着一整句「全屏为独占模式；无边框全屏切出桌面更流畅，多屏/老显卡下更稳」
+	#   压在两行控件中间，把「显示」这一节拉得又高又碎；而那句话是**补充知识**、
+	#   不是操作必需（三个按钮的名字已经说清选什么）。⇒ 屏幕上不出现，鼠标停「屏幕模式」才给。
+	var r_mode := _ui_setting_row("屏幕模式",
+		"全屏为独占模式；无边框全屏切出桌面更流畅，多屏/老显卡下更稳")
 	var btns: Array[Button] = []
 	var modes: Array[int] = [GameConfig.MODE_WINDOW, GameConfig.MODE_FULLSCREEN, GameConfig.MODE_BORDERLESS]
 	for m in modes:
 		var b := Button.new()
 		b.text = GameConfig.window_mode_name(m)
-		b.custom_minimum_size = Vector2(120.0, 34.0)
+		# ★ 三个按钮在控件列里**均分**（EXPAND_FILL）⇒ 右端与别的行同一条线，
+		#   不再各自 120px 硬宽（改造前三颗加起来 380，在 520 的列里只占七成、右边空一截）。
+		b.custom_minimum_size = Vector2(0.0, SET_ROW_H)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		b.toggle_mode = true
 		b.pressed.connect(_on_display_mode_pressed.bind(m, btns))
-		row.add_child(b)
+		(r_mode[2] as HBoxContainer).add_child(b)
 		btns.append(b)
-	box.add_child(row)
+	box.add_child(r_mode[0])
 	_refresh_display_buttons(btns)
-	var hint := _ui_label("全屏为独占模式；无边框全屏切出桌面更流畅，多屏/老显卡下更稳", 14)
-	box.add_child(hint)
 
 	# —— 图模式（2026-10-19 用户需求：「设置里加一个图模式开关，打开后棋盘以经典棋盘
 	#    （点线）方式展示」）——
 	# 归「显示」组而不是「外观」组：它是「进对局后画面怎么呈现」，与配色预设互不相干
 	# （「恢复默认主题」不会把它一起抹掉）。
-	var g_row := HBoxContainer.new()
-	g_row.add_theme_constant_override("separation", 10)
+	#
+	# ★ 同理，下面那行「开：网格棋盘 + 圆形棋子（经典观感）；关：显示瓷砖面」改成 tooltip。
+	#   ⚠️ 与 2026-11-10 那条的关系：当时删顶部飘条时，这行**常驻说明**是"图模式状态"的承载处之一；
+	#     现在屏幕上仍有两处说状态 ——**开关态本身**（一眼看出开还是关）+ 进对局看到的样子。
+	#     删掉的是"开是什么意思"这句解释，不是状态显示。
+	var r_graph := _ui_setting_row("图模式",
+		"开：网格棋盘 + 圆形棋子（经典观感）；关：显示瓷砖面")
 	_graph_cb = CheckButton.new()
+	_style_setting_toggle(_graph_cb)
 	# ★ 与 `_cursor_cb` 同一套写法：`toggled(bool)` + 回调开头的幂等守卫。
 	#   （`_sync_graph_control()` 用**普通赋值**写 `button_pressed` —— 只有它会刷新
 	#     CheckButton 的视觉，见 `_sync_cursor_controls()` 的实测记录 —— 而普通赋值**会**
 	#     回调到这里 ⇒ 没有守卫的话「打开设置页」就等于写了一次盘。）
 	_graph_cb.toggled.connect(_on_graph_mode_toggled)
-	g_row.add_child(_ui_label("图模式")); g_row.add_child(_graph_cb)
-	box.add_child(g_row)
-	box.add_child(_ui_label("开：网格棋盘 + 圆形棋子（经典观感）；关：显示瓷砖面", 14))
+	(r_graph[2] as HBoxContainer).add_child(_graph_cb)
+	box.add_child(r_graph[0])
 	_sync_graph_control()
 	return box
 
@@ -3931,7 +4625,9 @@ func _on_display_mode_pressed(m: int, btns: Array[Button]) -> void:
 	GameConfig.mark_appearance_dirty()      # 用户操作 ⇒ 置脏（第 0 步脏标记门，否则这次改动存不下来）
 	GameConfig.save_appearance()
 	_refresh_display_buttons(btns)
-	_tip("屏幕模式：%s" % GameConfig.window_mode_name())
+	# ★ 2026-11-10 用户口令「这个属于废话，删掉」：原来的 `_tip("屏幕模式：…")` 已删 ——
+	#   三个按钮的**选中态**本身就是"当前是哪个模式"的唯一真源（`_refresh_display_buttons()`
+	#   刚刷过），顶部再飘一行「屏幕模式：无边框全屏」= 把同一个信息说两遍。
 
 ## 按钮选中态与 GameConfig.window_mode 对齐（用 toggle 高亮当前模式）
 ## ★★ 选中/未选**两套样式都在这里套**（同一处派生）：建控件时套一次、刷新时只改 `button_pressed`
@@ -3955,7 +4651,9 @@ func _on_graph_mode_toggled(on: bool) -> void:
 	#   真机上点开关时引擎已经把 `button_pressed` 翻好了，但 `--settest` 是用
 	#   `toggled.emit()` 模拟的 —— 那条路上没人翻它 ⇒ 少了这句，判据量到的是"没接上"。
 	_sync_graph_control()
-	_tip("图模式：%s" % ("开（网格 + 圆棋子）" if on else "关（瓷砖面）"))
+	# ★ 2026-11-10 用户口令「不出现再屏幕上即可」：原来的 `_tip("图模式：…")` 已删 ——
+	#   CheckButton 的开关态 + 它下面那行常驻说明（「开：网格棋盘 + 圆形棋子…」）
+	#   已经把状态讲清了，顶部再飘一条是纯冗余。
 
 ## 开关状态 ← `GameConfig.graph_mode`（唯一真源）。
 ## ★ 用普通赋值（不是 `set_pressed_no_signal()`）：后者不刷新 CheckButton 的视觉，
@@ -3982,7 +4680,8 @@ func _refresh_display_buttons(btns: Array[Button]) -> void:
 # ====== 外观设置（背景色 / 瓷砖色）======
 # 配色统一存于 GameConfig（user://appearance.cfg），菜单与对局场景共用。
 # 设置页改动即时生效（菜单背景/瓷砖、文字对比度），关闭取色面板时才写盘。
-## 把 GameConfig 的配色同步到菜单绘制变量，并刷新预览
+## 把 GameConfig 的配色同步到菜单绘制变量，并重套页面按钮的盒子（⚰️ 2026-11-09：原先这里
+## 还调 `_sync_appearance_controls()` 刷左栏预览盘，预览随试摆盘一起删除，调用一并撤掉）
 
 
 func _apply_appearance() -> void:
@@ -3993,7 +4692,6 @@ func _apply_appearance() -> void:
 	#   它的唯一读者是已删除的黑砖族 ⇒ 赋值一并删除（只写不读的成员）。
 	if is_instance_valid(_title):
 		_title.add_theme_color_override("font_color", _accent)
-	_sync_appearance_controls()
 	_sync_graph_control()      # 图模式开关也与外观同源（`GameConfig.graph_mode`）
 	# ★★ 2026-10-19 修用户报「设置页选主题后整体主题立即应用，但设置页内的按钮没变」：
 	#   必须先重套按钮的 **StyleBox**，再刷字色 —— 二者管的是两层，缺一层就是
@@ -4092,13 +4790,20 @@ func _restyle_page_buttons() -> void:
 		#   ⇒ 换主题必须重造并换掉 `_opt_breath` 里的那一份（否则呼吸还在按旧主题的 accent 脉动）。
 		if b is OptionButton:
 			var ob: OptionButton = b as OptionButton
-			var boxes: Dictionary = GameConfig.style_option_button(ob, _page_surface())
-			# ★ 换主题重造盒时同样尊重 `OPT_META_NO_BREATH`：设置页下拉保持静态立体，
-			#   不因为"重套了一次"就复活呼吸。
-			if not boxes.is_empty() and not bool(ob.get_meta(OPT_META_NO_BREATH, false)):
-				_opt_breath[ob] = boxes
-			else:
+			if bool(ob.get_meta(OPT_META_FLAT, false)):
+				# ★ 普通按钮外观（设置页设备下拉）：盒刚被上面那句 `_style_page_button()`
+				#   换成新主题的一套了，但**右侧箭头留白随盒一起丢了** ⇒ 必须再补一次
+				#   `_apply_flat_option()`（否则换主题后箭头贴字）。不建立体盒、不进呼吸表。
+				_apply_flat_option(ob)
 				_opt_breath.erase(ob)
+			else:
+				var boxes: Dictionary = GameConfig.style_option_button(ob, _page_surface())
+				# ★ 换主题重造盒时同样尊重 `OPT_META_NO_BREATH`：设置页下拉保持静态立体，
+				#   不因为"重套了一次"就复活呼吸。
+				if not boxes.is_empty() and not bool(ob.get_meta(OPT_META_NO_BREATH, false)):
+					_opt_breath[ob] = boxes
+				else:
+					_opt_breath.erase(ob)
 			GameConfig.style_option_popup(ob, _page_surface())
 	_page_btns = alive
 
@@ -4117,7 +4822,9 @@ func _run_appearance_self_test() -> void:
 	var user_path: String = ProjectSettings.globalize_path(GameConfig.APPEARANCE_PATH)
 	var user_before: PackedByteArray = FileAccess.get_file_as_bytes(user_path)
 	_set_page(PAGE_SETTINGS)
-	var built: bool = is_instance_valid(_appr_preview_bg)
+	var built: bool = is_instance_valid(_settings_nav) \
+			and _settings_nav_btns.size() >= 3 \
+			and _settings_nav_btns.size() == _settings_nav_anchors.size()
 	var ok_preset: bool = GameConfig.apply_preset(GameConfig.DEFAULT_PRESET)
 	var saved_bg: Color = GameConfig.bg_color
 	var saved_board: Color = GameConfig.board_color
@@ -4157,8 +4864,8 @@ func _run_appearance_self_test() -> void:
 			if prev.is_equal_approx(ac):
 				ok_accents = false       # 标题色重复
 		seen_accent.append(ac)
-		# ① 标题 vs 背景 ≥3.0（WCAG 正文可读线）
-		if GameConfig.contrast_of(GameConfig.bg_color, ac) < 3.0:
+		# ① 标题 vs 背景 ≥3.0（WCAG 正文可读线；阈值真源 = `GameConfig.ACCENT_TEXT_MIN_CONTRAST`）
+		if GameConfig.contrast_of(GameConfig.bg_color, ac) < GameConfig.ACCENT_TEXT_MIN_CONTRAST:
 			ok_accents = false           # 标题在背景上读不清
 		# ② 棋盘 vs 背景 ≥1.35（棋盘边界不能糊进背景）
 		if GameConfig.contrast_of(GameConfig.bg_color, GameConfig.board_color) < 1.35:
@@ -4440,10 +5147,31 @@ func _run_appearance_self_test() -> void:
 					r_bad.append("%s 底色 %s≠期望 %s" % [String(probes[i].name), str(fb), str(pr["fill_expect"])])
 				if not fb.is_equal_approx(fills_a[i]):
 					r_changed += 1
-			ok_restyle = ok_apply_r and r_bad.is_empty() and r_changed > 0 and dev_registered
-			restyle_msg = "「%s」→「%s」｜逐颗 %d 颗（变了 %d 颗）｜设备下拉登记=%s｜异常 %d 处 %s" % [
+			# ★★ 2026-11-09 第三颗牙（用户口令「设置页的下拉菜单按钮改成普通按钮的样子」）：
+			#   换主题后设备下拉必须**仍然是扁平的**。立体盒的指纹有两条，缺一个就漏：
+			#   ① 底边比其余三边厚（"侧壁"）；② 有投影（`shadow_size > 0`）。
+			#   为什么必须落在**换主题之后**量：`_restyle_page_buttons()` 会给已登记的
+			#   `OptionButton` 重造盒，旧实现（无 `OPT_META_FLAT` 分支）会在这里把它变回
+			#   立体盒 —— 建页时那条判据看不到，用户也是"换个主题之后"才复发。
+			var flat_bad: Array[String] = []
+			for d in [_mic_dev_pick, _mic_out_pick]:
+				if not (is_instance_valid(d) and d.is_inside_tree()):
+					continue
+				var sb_d: StyleBox = d.get_theme_stylebox("normal")
+				if not (sb_d is StyleBoxFlat):
+					flat_bad.append("%s 的 normal 盒不是 StyleBoxFlat" % String(d.name))
+					continue
+				var sfd: StyleBoxFlat = sb_d as StyleBoxFlat
+				if sfd.border_width_bottom != sfd.border_width_top or sfd.shadow_size != 0:
+					flat_bad.append("%s 仍是立体盒（底%d/上%d 投影%d）" % [
+						String(d.name), sfd.border_width_bottom, sfd.border_width_top,
+						sfd.shadow_size])
+			ok_restyle = ok_apply_r and r_bad.is_empty() and r_changed > 0 and dev_registered \
+					and flat_bad.is_empty()
+			restyle_msg = "「%s」→「%s」｜逐颗 %d 颗（变了 %d 颗）｜设备下拉登记=%s｜扁平 %d 处异常 %s｜异常 %d 处 %s" % [
 				GameConfig.DEFAULT_PRESET, other, probes.size(), r_changed,
-				str(dev_registered), r_bad.size(), str(r_bad.slice(0, 3))]
+				str(dev_registered), flat_bad.size(), str(flat_bad.slice(0, 2)),
+				r_bad.size(), str(r_bad.slice(0, 3))]
 	# 复原成默认主题（后面还会写一次自检盘，口径保持一致）
 	GameConfig.apply_preset(GameConfig.DEFAULT_PRESET)
 	GameConfig.bg_brightness = 1.0
@@ -4457,7 +5185,7 @@ func _run_appearance_self_test() -> void:
 	# 清理：user:// 下不留垃圾；内存配色读回用户的（本进程随后退出，只为口径干净）
 	DirAccess.open("user://").remove(GameConfig.APPEARANCE_SELFTEST_PATH.get_file())
 	GameConfig.load_appearance()
-	print("[apptest] 预览=%s 预设=%s 持久化=%s 文字自适应=%s 全部主题可用=%s 标题色独立=%s 棋盘对背景=%s 单档=%s 色块按钮=%s 不碰用户配置=%s（自检盘已写=%s） → %s" % [
+	print("[apptest] 导航=%s 预设=%s 持久化=%s 文字自适应=%s 全部主题可用=%s 标题色独立=%s 棋盘对背景=%s 单档=%s 色块按钮=%s 不碰用户配置=%s（自检盘已写=%s） → %s" % [
 		built, ok_preset, ok_persist, ok_ink, ok_all_presets, ok_accents, ok_contrast, ok_single, ok_swatch,
 		str(ok_nopollute), str(test_written),
 		"通过 ✓" if ok_all else "失败 ✗"])
@@ -4592,11 +5320,16 @@ func _settings_layout_test() -> void:
 	print("[settest]   打开设置页不写盘 %s（自检盘存在=%s）" % [
 		"✓" if not opened_wrote else "✗", str(opened_wrote)])
 	var vw := get_viewport_rect().size.x
-	var pv := _appr_preview_bg                     # 左栏预览色块
-	var left_w: float = pv.size.x                  # 左栏宽（ColorRect 水平 FILL 满左栏）
-	var pv_h: float = pv.size.y
-	var a := minf((left_w - 12.0) / 3.804, (pv_h - 12.0) / 3.618)   # 与 PreviewBoard 同一公式
-	var star_h := 3.618 * a
+	# ★★ 2026-11-09：左栏从「主题预览迷你棋盘」换成**导航栏**（用户口令「其实没啥用，改成导航栏吧」）。
+	#   量具跟着换：以前量"预览块多大、是不是正方形"，现在量"导航项齐不齐、宽度收不收敛、
+	#   点了会不会把右栏滚到该节"。★ 换量具时**没有**顺手删掉旧判据就完事 —— 旧的三条
+	#   （预览够大 / 近似正方形 / 点格子试摆）随被测物一起退役，它们守的东西已不存在。
+	var nav_w: float = _settings_nav.size.x if is_instance_valid(_settings_nav) else -1.0
+	var nav_h: float = _settings_nav.size.y if is_instance_valid(_settings_nav) else -1.0
+	var nav_bot: float = _settings_nav.get_global_rect().end.y if is_instance_valid(_settings_nav) else -1.0
+	var nav_btn_w: float = _settings_nav_btns[0].size.x if not _settings_nav_btns.is_empty() else -1.0
+	var nav_btn_h: float = _settings_nav_btns[0].size.y if not _settings_nav_btns.is_empty() else -1.0
+	var left_w: float = nav_w                      # 左栏宽 = 导航栏宽（下面「不横向溢出」沿用它）
 	var cen: Control = _find_first(_settings_root, "CenterContainer")
 	var col_w: float = cen.get_child(0).size.x if cen != null and cen.get_child_count() > 0 else -1.0
 	var sl: Control = _find_first(_settings_root, "HSlider")
@@ -4636,9 +5369,114 @@ func _settings_layout_test() -> void:
 			if col_right > 0.0 and b.get_global_rect().end.x > col_right + 1.0:
 				sw_out += 1
 		sw_rows = ys.size()
+	# —— 左栏导航的量化（2026-11-09）——
+	# ① 导航项**齐且同序**：`_build_settings_ui()` 里每一节都要 `secs.append([名字, 锚控件])`，
+	#    而"加一节忘了登记"在画面上**完全看不出来**（少一个入口，没有报错、没有空位）。
+	#    ⇒ 期望表写死在这里，多/少/换序一条都算红。★ 精简版不建「语音」组（见那里的说明）。
+	var want_nav: Array[String] = ["声音", "语音", "显示", "外观"]
+	if GameConfig.lite:
+		want_nav = ["声音", "显示", "外观"]
+	var got_nav: Array[String] = []
+	for nb in _settings_nav_btns:
+		got_nav.append(nb.text if is_instance_valid(nb) else "<失效>")
+	var nav_same: bool = true
+	for nb in _settings_nav_btns:
+		if not is_instance_valid(nb):
+			nav_same = false
+			continue
+		if absf(nb.size.x - nav_btn_w) > 0.5 or absf(nb.size.y - nav_btn_h) > 0.5:
+			nav_same = false
+	var nav_anchor_ok: bool = _settings_nav_btns.size() == want_nav.size() \
+			and _settings_nav_anchors.size() == want_nav.size()
+	for na in _settings_nav_anchors:
+		if na == null or not is_instance_valid(na):
+			nav_anchor_ok = false
+	var nav_vsb: VScrollBar = _settings_scroll.get_v_scroll_bar() \
+			if is_instance_valid(_settings_scroll) else null
+	var max_scroll: float = maxf(0.0, float(nav_vsb.max_value) - float(nav_vsb.page)) \
+			if nav_vsb != null else 0.0
+	# —— 排版整齐 + 控件尺寸（2026-11-11）——
+	# ★★ 量的是**眼睛看到的几何**（控件在屏幕上的左右沿），不是"我调过哪个常量"：
+	#   有人回头再手搭一个 `HBoxContainer` 行，那些常量照样在、判据照样绿 ——
+	#   只有量几何才抓得住（改造前实测：音乐滑条 x=263 / 音效 303 / 自动播放音乐开关 348）。
+	var all_ctrls: Array[Control] = []
+	if _settings_root != null and is_instance_valid(_settings_root):
+		GameConfig.collect_controls(_settings_root, all_ctrls)
+	var mid_xs: Array[float] = []       # 控件列左沿（滑条 / 开关 / 下拉）
+	var right_xs: Array[float] = []     # 伸展类的右沿（滑条 / 下拉）
+	for c in all_ctrls:
+		var gr: Rect2 = c.get_global_rect()
+		if c is HSlider:
+			mid_xs.append(gr.position.x)
+			right_xs.append(gr.end.x)
+		elif c is OptionButton:
+			mid_xs.append(gr.position.x)
+			right_xs.append(gr.end.x)
+		elif c is CheckButton:
+			mid_xs.append(gr.position.x)
+	var mid_spread: float = (mid_xs.max() - mid_xs.min()) if not mid_xs.is_empty() else -1.0
+	var right_spread: float = (right_xs.max() - right_xs.min()) if not right_xs.is_empty() else -1.0
+	# 控件尺寸放大（用户口令「把开关、滑条尺寸调大一点」）：
+	# ★ 与**引擎默认主题那张图**比，不写魔法数字 —— 谁改 `SET_NATIVE_ICON_SCALE` 都不用改判据；
+	#   而"把放大那段删掉"会当场掉回 1.0 ⇒ 报红。
+	var def_theme: Theme = ThemeDB.get_default_theme()
+	var def_grab: Texture2D = def_theme.get_icon("grabber", "HSlider")
+	var got_grab: Texture2D = sl.get_theme_icon("grabber") if sl != null else null
+	var grab_scale: float = (float(got_grab.get_height()) / maxf(float(def_grab.get_height()), 1.0)) \
+			if got_grab != null and def_grab != null and def_grab.get_height() > 0 else -1.0
+	var cb0: CheckButton = null
+	for c2 in all_ctrls:
+		if c2 is CheckButton:
+			cb0 = c2 as CheckButton
+			break
+	var def_tog: Texture2D = def_theme.get_icon("unchecked", "CheckButton")
+	var got_tog: Texture2D = cb0.get_theme_icon("unchecked") if cb0 != null else null
+	var tog_scale: float = (float(got_tog.get_height()) / maxf(float(def_tog.get_height()), 1.0)) \
+			if got_tog != null and def_tog != null and def_tog.get_height() > 0 else -1.0
+	# 导航**不再是按钮**（用户口令「不用突出按钮形状了，直接用文字表明就好」）：
+	# ① 每一项的 `normal` 盒必须是 `StyleBoxEmpty`（= 不画底、不描边）；
+	# ② 选中项与非选中项的**字色必须不同** —— 纯文字没有底色可借，选中态只剩字色与指示条两件事，
+	#    少了这一条就等于"看不出当前在哪一节"（判据「导航跳转」只量 `button_pressed`，看不见颜色）。
+	var nav_flat_ok: bool = not _settings_nav_btns.is_empty()
+	var nav_col_sel: Color = Color.WHITE
+	var nav_col_unsel: Color = Color.WHITE
+	for i in _settings_nav_btns.size():
+		var nb: Button = _settings_nav_btns[i]
+		if not is_instance_valid(nb):
+			nav_flat_ok = false
+			continue
+		# ★ 两条**各记各的**：盒子不对也照样把字色记下来 —— 否则盒子那条一红，
+		#   字色这条会因为"没读到值"跟着红（级联假红，读日志的人会以为是第二处没修）。
+		if not (nb.get_theme_stylebox("normal") is StyleBoxEmpty):
+			nav_flat_ok = false
+		if i == _settings_nav_cur:
+			nav_col_sel = nb.get_theme_color("font_color")
+		else:
+			nav_col_unsel = nb.get_theme_color("font_color")
+	var nav_two_state: bool = not nav_col_sel.is_equal_approx(nav_col_unsel)
+	# ★★「删掉冗余说明」**不等于**「删掉信息」（2026-11-11）：
+	#   三条说明（屏幕模式的独占/流畅性、图模式开是什么样、阈值的用法）从屏幕上撤掉，
+	#   改成挂在**标签的 tooltip** 上。⇒ 判据只断"那三个标签身上确实挂着 tooltip"。
+	#   为什么这条值得有：删一行 `_ui_label()` 是**零输出**的改动 —— 提交时看不出少了什么，
+	#   而"说明真的丢了"要等玩家来问才会发现。
+	#   ★ 不断言具体文案：文案会改，判据绑死文案就成了"每次改文案都要改判据"的负担。
+	var tip_want: Array[String] = ["屏幕模式", "图模式", "说话音量"]
+	var tip_ok: int = 0
+	for c3 in all_ctrls:
+		if c3 is Label:
+			var lb3 := c3 as Label
+			if str(lb3.text) in tip_want and lb3.tooltip_text.strip_edges() != "":
+				tip_ok += 1
 	var checks := {
-		"预览够大": star_h >= 200.0,
-		"预览近似正方形": absf(pv_h - left_w) <= 2.0,
+		# ★ 宽度判据的牙齿：导航是 `SHRINK_BEGIN` + `custom_minimum_size = SET_NAV_W`，
+		#   而按钮是 `EXPAND_FILL` ⇒ 两者**都会**在"有人把宽度改回自适应/把列撑满"时立刻变值。
+		#   （旧口径「左栏不过宽 ≤460」是给那块大预览写的，套到 176 的导航上恒真 ⇒ 已退役。）
+		"导航宽度收敛": absf(nav_w - SET_NAV_W) <= 0.5 and absf(nav_btn_w - SET_NAV_W) <= 0.5,
+		"导航项齐且同序": got_nav == want_nav,
+		"导航与锚一一对应": nav_anchor_ok,
+		"导航按钮同宽同高": nav_same and nav_btn_h >= 34.0,
+		"导航无按钮盒": nav_flat_ok,
+		"导航两态字色可辨": nav_two_state,
 		"不压标题": _settings_root.position.y >= TOP_MARGIN,
 		# ★★ 2026-10-04 v4（设置从"独立页"变成主菜单的一个**面板**）：这棵原生控件树必须
 		#   **整棵落在底栏行带之上**。为什么这条必须有牙齿：底栏四块是换面板的**唯一入口**，
@@ -4647,9 +5485,22 @@ func _settings_layout_test() -> void:
 		#   ⚠️ 这里读的是**派生结果**（控件树的实际下沿）与**真源**（`_footer_band()`）的关系，
 		#   不是"把 `offset_bottom` 的算式抄一遍"—— 抄一遍就是把判据写成恒真式。
 		"不压底栏": _settings_root.get_rect().end.y <= _footer_band().position.y + 0.5,
-		"左栏不过宽": left_w <= 460.5,
+		# 导航自己也得在底栏之上：它是左栏唯一的东西，压上去一样点不到（与上一条分开量，
+		# 因为控件树是锚定尺寸、导航是内容尺寸 —— 两条算出红的理由完全不同）。
+		"导航不压底栏": nav_h > 0.0 and nav_bot <= _footer_band().position.y + 0.5,
 		"内容列不过宽": col_w <= 720.5,
-		"滑条未被拉长": sl_w <= 321.0,
+		# ★★ 2026-11-11 取代「滑条未被拉长（≤321）」：那条的射程是"别再把滑条拉成 1150 宽"，
+		#   而滑条现在改 `EXPAND_FILL`（用户要"尺寸调大"+ 排列整齐）⇒ 上限失去意义。
+		#   换成两条**真能抓回潮**的：① 有效分母 ≥ 4 个控件（太少时极差恒 0 = 假绿，§106）；
+		#   ② 左沿 / 右沿各自收在 0.6px 内。有人手搭一行没走 `_ui_setting_row()`，
+		#     这两条当场报红。
+		"设置行左沿齐": mid_xs.size() >= 4 and mid_spread <= 0.6,
+		"设置行右沿齐": right_xs.size() >= 3 and right_spread <= 0.6,
+		"滑条不越列": sl_w <= 0.0 or (sl != null and col_w > 0.0 \
+				and sl.get_global_rect().end.x <= col_right + 0.5),
+		"滑条手柄已放大": grab_scale >= 1.4,
+		"开关已放大": tog_scale >= 1.4,
+		"说明已转为tooltip": tip_ok == tip_want.size(),
 		"不横向溢出": total <= vw + 1.0,
 		"色块行不溢出": sw_row_w > 0.0 and sw_out == 0 \
 				and (col_w < 0.0 or sw_row_w <= col_w + 1.0),
@@ -4657,8 +5508,20 @@ func _settings_layout_test() -> void:
 	print("[settest] 控件树 y=%.0f..%.0f · 底栏带上沿=%.0f · 视口高=%.0f" % [
 		_settings_root.get_rect().position.y, _settings_root.get_rect().end.y,
 		_footer_band().position.y, size.y])
-	print("[settest] 视口宽=%.0f 左栏预览=%.0f×%.0f 星高≈%.0f 内容列=%.0f 滑条=%.0f 总占宽=%.0f 色块行=%.0f 换行=%d 行 探出=%d 个" % [
-		vw, left_w, pv_h, star_h, col_w, sl_w, total, sw_row_w, sw_rows, sw_out])
+	print("[settest] 视口宽=%.0f 左栏导航=%.0f×%.0f（按钮 %.0f×%.0f）内容列=%.0f 滑条=%.0f 总占宽=%.0f 可滚=%.0f 色块行=%.0f 换行=%d 行 探出=%d 个" % [
+		vw, nav_w, nav_h, nav_btn_w, nav_btn_h, col_w, sl_w, total, max_scroll,
+		sw_row_w, sw_rows, sw_out])
+	# 排版整齐的**实测值**（判据红了先看这一行：极差是几像素、样本几个）
+	print("[settest] 设置行网格：控件 %d 个，左沿 x=%.0f..%.0f（极差 %.1f）｜伸展类 %d 个，右沿 x=%.0f..%.0f（极差 %.1f）" % [
+		mid_xs.size(), (mid_xs.min() if not mid_xs.is_empty() else -1.0),
+		(mid_xs.max() if not mid_xs.is_empty() else -1.0), mid_spread,
+		right_xs.size(), (right_xs.min() if not right_xs.is_empty() else -1.0),
+		(right_xs.max() if not right_xs.is_empty() else -1.0), right_spread])
+	print("[settest] 控件放大：滑条手柄 %.0f→%.0f（%.2f×）｜开关胶囊 %.0f→%.0f（%.2f×）" % [
+		float(def_grab.get_height()) if def_grab != null else -1.0,
+		float(got_grab.get_height()) if got_grab != null else -1.0, grab_scale,
+		float(def_tog.get_height()) if def_tog != null else -1.0,
+		float(got_tog.get_height()) if got_tog != null else -1.0, tog_scale])
 	if not _preset_btns.is_empty():
 		var b0: Button = _preset_btns[0]
 		print("[settest]   色块实测 %.0f×%.0f（min %.0f×%.0f）" % [
@@ -4668,260 +5531,56 @@ func _settings_layout_test() -> void:
 		if not good:
 			ok = false
 		print("[settest]   %s %s" % [k, "✓" if good else "✗"])
-	# 预览试摆：点第一格落黑 → 点第二格落白 → 再点第一格提回（黑白交替）
-	var pb := _appr_preview_board as PreviewBoard
-	if pb == null:
+	# —— 导航跳转 + 高亮（2026-11-09；取代原「点预览格试摆」那五条）——
+	# ★ 为什么必须真点：`_settings_nav_goto()` 是"点一下能到那一节"的**唯一实现**，它读的是
+	#   全局坐标差（不假设 CenterContainer 的边距）；写死了边距那一版在窄窗下差十几像素、
+	#   不报错、只是"滚到差一点"。⇒ 这里逐项点一遍，比"滚动值 == 该锚的上沿（被夹后）"。
+	# ★ 两端会被 ScrollContainer 夹住（第一节顶到 0、最后一节到底）⇒ 期望值也用 `clampf` 算，
+	#   否则第一/最后一条会假红。
+	# ★ 高亮只判"恰好一个按下且就是 `_settings_nav_cur`" —— 不重算"哪一节在可视区上沿"
+	#   那套口径（§70：判据不许把被测逻辑再实现一遍）。
+	var nav_bad: Array[String] = []
+	var prev_scroll: float = -1.0
+	var mono_ok := true
+	for i in _settings_nav_btns.size():
+		_settings_nav_goto(i)
+		# ★ 必须等一帧再读：`scroll_vertical` 的赋值只登记**本轮**的滚动值，而
+		#   ScrollContainer 会在下一次布局里用**新的**内容高度重新夹一次
+		#   （实测扁视口 1152×648：赋值 424，同步读回是 **212** —— 那一刻量到的内容高度
+		#    还没算进下面几节，夹完就短了；隔一帧后稳定在 424）。
+		#   ⚠️ 这不是"判据宽容"而是**量具的口径**：玩家看到的是布局稳定后的位置。
+		#   同步读会被中间态骗，而中间态只存在于同一帧里（人眼看不到）。
+		await get_tree().process_frame
+		var off: float = _settings_anchor_offset(_settings_nav_anchors[i])
+		var want_s: float = clampf(off, 0.0, max_scroll)
+		var got_s: float = float(_settings_scroll.scroll_vertical)
+		if absf(got_s - want_s) > 1.5:
+			# 失败时把**滚动上限的三元组**一起印出来：这一族红过的两种原因
+			# （① 锚偏移算错 ② 内容高度在点击过程中变了 ⇒ 被 ScrollContainer 夹住）
+			# 光看"要 424 给了 212"分不出来，必须看到 max/page 才知道是哪一个。
+			nav_bad.append("第%d项 %.0f→应%.0f（锚 %.0f｜上限 %.0f = max %.0f - page %.0f）" % [
+				i, got_s, want_s, off, max_scroll,
+				float(nav_vsb.max_value) if nav_vsb != null else -1.0,
+				float(nav_vsb.page) if nav_vsb != null else -1.0])
+		var pressed := 0
+		var pressed_i := -1
+		for j in _settings_nav_btns.size():
+			if _settings_nav_btns[j].button_pressed:
+				pressed += 1
+				pressed_i = j
+		if pressed != 1 or pressed_i != _settings_nav_cur:
+			nav_bad.append("第%d项 高亮%d个/当前%d" % [i, pressed, _settings_nav_cur])
+		if prev_scroll >= 0.0 and got_s < prev_scroll - 0.5:
+			mono_ok = false
+		prev_scroll = got_s
+	var nav_ok: bool = nav_bad.is_empty() and mono_ok
+	if not nav_ok:
 		ok = false
-		print("[settest]   预览可落子 ✗ 控件缺失")
-	else:
-		pb._rebuild_polys()
-		_click_preview_cell(pb, 0)
-		var m0: int = pb._marks[0]
-		_click_preview_cell(pb, 1)
-		var m1: int = pb._marks[1]
-		_click_preview_cell(pb, 0)
-		var m0b: int = pb._marks[0]
-		var ok_play: bool = (m0 == 1) and (m1 == 2) and (m0b == 0)
-		if not ok_play:
-			ok = false
-		print("[settest]   预览可落子 %s（首格=%d 次格=%d 再点提回=%d）" % [
-			"✓" if ok_play else "✗", m0, m1, m0b])
-		# 吃子：五格环 0-1-2-3-4-0。黑0 → 白1 → 黑2 ⇒ 白1 两邻皆黑、无气被提
-		pb._marks.fill(0)
-		pb._fade.clear()
-		pb._turn = 1
-		_click_preview_cell(pb, 0)
-		_click_preview_cell(pb, 1)
-		_click_preview_cell(pb, 2)
-		var ok_eat: bool = (pb._marks[0] == 1) and (pb._marks[2] == 1) and (pb._marks[1] == 0) \
-				and pb._fade.has(1) and (not bool(pb._fade[1]["in"]))   # 被提格走的是渐隐动画
-		if not ok_eat:
-			ok = false
-		print("[settest]   预览可吃子 %s（白1=%d 提子动画=%s）" % [
-			"✓" if ok_eat else "✗", pb._marks[1], pb._fade.has(1)])
-		# ★★ 提子动画必须**排在落子动画之后**（2026-09-29 用户口令）。
-		#   两条一起判 —— ① 起手 delay ≥ 落子动画时长 ② **真的推进半个落子时长之后**，
-		#   被提那一格的剩余时长必须**一点没少**（= 它一动没动）。
-		#   ⚠️ 只有 ① 是不够的：`_process` 若改成 delay 与 t **并排**递减，起手那一帧
-		#      两种写法完全一样，只有推进之后才分得出来。
-		var seq_delay: float = float(pb._fade[1].get("delay", 0.0))
-		pb._process(PreviewBoard.ANIM_TIME * 0.5)
-		var seq_hold: bool = pb._fade.has(1) \
-				and is_equal_approx(float(pb._fade[1]["t"]), PreviewBoard.ANIM_TIME)
-		var ok_seq: bool = seq_delay >= PreviewBoard.ANIM_TIME and seq_hold
-		if not ok_seq:
-			ok = false
-		print("[settest]   提子排在落子之后 %s（delay %.2fs ≥ %.2fs；落子半途时提子剩余仍未变 %s）" % [
-			"✓" if ok_seq else "✗", seq_delay, PreviewBoard.ANIM_TIME, str(seq_hold)])
-		# 自杀手：白1/白3 各有外气（0、4 空），黑下 2 → 自己无气且没吃子 → 这手不成立
-		pb._marks.fill(0)
-		pb._fade.clear()
-		pb._marks[1] = 2
-		pb._marks[3] = 2
-		pb._turn = 1
-		pb._place(2)
-		var ok_sui: bool = (pb._marks[2] == 0) and (pb._turn == 1)
-		if not ok_sui:
-			ok = false
-		print("[settest]   自杀手不成立 %s（第2格=%d 轮次仍黑=%s）" % [
-			"✓" if ok_sui else "✗", pb._marks[2], pb._turn == 1])
-		# 动画推进：喂 0.5s（> ANIM_TIME 0.3）后所有落子/提子动画都应结束
-		# （不推进的话颜色会卡在渐显起点，落子看起来没反应）
-		pb._process(0.5)
-		var ok_anim: bool = pb._fade.is_empty()
-		if not ok_anim:
-			ok = false
-		print("[settest]   动画会推进 %s（残留 %d 个）" % ["✓" if ok_anim else "✗", pb._fade.size()])
-		# 提子**向上平移淡出**（2026-09-29 用户口令；菜单盘与对局盘 `_capture_fade_state()` 同源）。
-		#  ★ 四件事一起判，每一条都对应一种"看起来改了、其实没平移"的死法：
-		#   ① 起手：位移 = 0 且 alpha = 1（还在原格、不透明 —— 否则棋子会"跳一下"）
-		#   ② 终点：位移 == 落子的**起点**位移（两个动画共用**同一个**高度旋钮 `_drop_h()`，
-		#      口径上"提子的终点就是落子的起点"，不许多开一个旋钮）
-		#   ③ 半途：**已经向上走完 ≥40% 行程** —— 防"只淡出不平移"，也防把位移全挤进末尾
-		#      （末尾 alpha ≈ 0.2，那里再动等于没动）
-		#   ④ 终点 alpha = 0（散尽、不留残影）
-		var fz0: Dictionary = pb._fade_state(0.0)
-		var fz1: Dictionary = pb._fade_state(1.0)
-		var fzm: Dictionary = pb._fade_state(0.5)
-		var rise_tot: float = -Vector2(fz1["off"]).y
-		var ok_capfade: bool = Vector2(fz0["off"]) == Vector2.ZERO \
-				and is_equal_approx(float(fz0["alpha"]), 1.0) \
-				and is_equal_approx(float(fz1["alpha"]), 0.0) \
-				and rise_tot > 0.0 \
-				and Vector2(fzm["off"]).x == 0.0 and Vector2(fzm["off"]).y < 0.0 \
-				and -Vector2(fzm["off"]).y >= rise_tot * 0.4 \
-				and Vector2(fz1["off"]) == Vector2(pb._drop_state(0.0)["off"])
-		if not ok_capfade:
-			ok = false
-		print("[settest]   提子向上平移淡出 %s（行程 %.1f，半途 %.1f 需 ≥%.1f）" % [
-			"✓" if ok_capfade else "✗", rise_tot, -Vector2(fzm["off"]).y, rise_tot * 0.4])
-		# ★★ 提子**波前顺序 + 总时长封顶**（2026-09-29 用户口令；口径与对局盘逐字同源）。
-		#   五格环 0-1-2-3-4-0 上造一个**两层**局面：黑3 已占，白1、白2 连成一块（白2 的另一个
-		#   邻居 3 被黑占掉），白块的最后一口气是 0 ⇒ 黑下 0 提掉 {1,2}。
-		#   **层号可手算**：0 与 1 相邻 ⇒ 1 是第 0 层；0 与 2 不相邻（2 的邻居是 1、3）⇒ 2 是第 1 层。
-		#   期望值就写死成 {1:0, 2:1}，并先把"0 与 1 相邻 / 0 与 2 不相邻"断言出来，期望值才不是魔数。
-		pb._marks.fill(0)
-		pb._fade.clear()
-		pb._marks[3] = 1
-		pb._marks[1] = 2
-		pb._marks[2] = 2
-		pb._turn = 1
-		pb._place(0)
-		var adj_ok: bool = pb._neighbors(1).has(0) and (not pb._neighbors(2).has(0))
-		var wv_bad := 0
-		if pb._fade.has(1) and pb._fade.has(2):
-			if int(pb._fade[1].get("wave", -1)) != 0:
-				wv_bad += 1
-			if int(pb._fade[2].get("wave", -1)) != 1:
-				wv_bad += 1
-		else:
-			wv_bad = 2
-		# delay 必须**随层号真的递增**（顺序落到时间上，而不只是记了个数）
-		var ord_ok: bool = pb._fade.has(1) and pb._fade.has(2) \
-				and float(pb._fade[1]["delay"]) < float(pb._fade[2]["delay"]) \
-				and is_equal_approx(float(pb._fade[1]["delay"]), PreviewBoard.ANIM_TIME)
-		# 封顶：最深层结束 == ANIM_TIME(等落子) + CAPTURE_TOTAL_TIME，且**与层数无关**；地板也要兜住
-		var cap: float = PreviewBoard.ANIM_TIME + pb._capture_total_time()
-		var cap_ok: bool = is_equal_approx(pb._capture_end_time(1, 1), cap)
-		var len_free := true
-		for wm in [1, 2, 5]:
-			if not is_equal_approx(pb._capture_end_time(wm, wm), cap):
-				len_free = false
-		var mono := true
-		for wm in [3]:
-			for w in wm:
-				if not (pb._capture_wave_start(w, wm) < pb._capture_wave_start(w + 1, wm)):
-					mono = false
-		# 两端锚点：第 0 层起手偏移**恒为 0**（贴着落点的那层立刻开始，只等落子动画）；
-		# 最深层吃满剩余跨度（= 总时长 - 单颗时长）⇒ "摊开"确实落在 [0, 剩余] 区间里，不溢出。
-		#（★ 菜单侧封顶是 const、运行期不可改，所以这里只钉这两端；"旋钮拉到单颗时长就变齐提"
-		#  那一条只有对局盘能测（`--captest` 里真的把旋钮拨过去）—— 两侧各测能测的那一半。）
-		var ends_ok: bool = is_equal_approx(pb._capture_wave_start(0, 3), 0.0) \
-				and is_equal_approx(pb._capture_wave_start(3, 3),
-					pb._capture_total_time() - PreviewBoard.ANIM_TIME)
-		var wave_ok: bool = adj_ok and wv_bad == 0 and ord_ok and cap_ok and len_free and mono and ends_ok
-		if not wave_ok:
-			ok = false
-		print("[settest]   提子波前顺序+总时长封顶 %s（0 邻1=%s/0 不邻2=%s｜层号 %d/%d 期望 0/1（错 %d）｜delay 随层递增 %s｜最深结束 %.2fs == 封顶 %.2fs（与层数无关 %s）｜起手偏移随层递增 %s｜两端锚点 %s）" % [
-			"✓" if wave_ok else "✗", str(adj_ok), str(not pb._neighbors(2).has(0)),
-			int(pb._fade[1].get("wave", -1)) if pb._fade.has(1) else -1,
-			int(pb._fade[2].get("wave", -1)) if pb._fade.has(2) else -1, wv_bad,
-			"✓" if ord_ok else "✗", pb._capture_end_time(1, 1), cap,
-			"✓" if len_free else "✗", "✓" if mono else "✗", "✓" if ends_ok else "✗"])
-		# 悬浮预览 + 落子下落（2026-09-29 用户口令「落子就是那块预览向下落下」，菜单盘同步）：
-		# ① 准入门槛与「能不能下」同源：空点亮 / 已占不亮 / 自杀点不亮
-		# ② 预览起手状态必须**逐位等于**下落第一帧（需求的核心不变量，两处代码各写一份、由本断言钉住）
-		pb._marks.fill(0)
-		pb._fade.clear()
-		pb._turn = 1
-		pb._hover = 0
-		var vis_free: bool = pb._hover_visible()
-		pb._marks[0] = 1
-		var vis_occ: bool = pb._hover_visible()
-		pb._marks[0] = 0
-		pb._marks[1] = 2
-		pb._marks[3] = 2                       # 白1/白3 夹住 2 → 自杀手
-		pb._hover = 2
-		var vis_sui: bool = pb._hover_visible()
-		pb._marks.fill(0)
-		pb._hover = -1
-		var gate_ok: bool = vis_free and (not vis_occ) and (not vis_sui)
-		if not gate_ok:
-			ok = false
-		print("[settest]   预览准入门槛 %s（空点=%s 已占=%s 自杀点=%s）" % [
-			"✓" if gate_ok else "✗", "✓" if vis_free else "✗",
-			"✓" if vis_occ else "✗", "✓" if vis_sui else "✗"])
-		var hs: Dictionary = pb._hover_state()
-		var ds: Dictionary = pb._drop_state(0.0)
-		var dl: Dictionary = pb._drop_state(1.0)
-		var dmid: Dictionary = pb._drop_state(0.5)
-		var same: bool = Vector2(hs["off"]) == Vector2(ds["off"]) \
-			and is_equal_approx(float(hs["alpha"]), float(ds["alpha"]))
-		var land: bool = Vector2(dl["off"]) == Vector2.ZERO \
-			and is_equal_approx(float(dl["alpha"]), 1.0)
-		var midy: float = Vector2(dmid["off"]).y
-		var mid_pos: bool = midy < 0.0 and absf(midy) < pb._drop_h()
-		# ★★ 透明度爬升只在 `HOVER_ALPHA < 1` 时成立：2026-09-29 用户口令「预览棋子改成不透明」
-		#   把顶面定成 1.0，`lerpf(1.0, 1.0, t) ≡ 1.0` 是**自然退化**，不是"爬升坏了"。
-		#   两个分支都有牙齿：<1 时钉"起手=常量、半途严格居中、落定=1"；=1 时钉"确实没有爬升"
-		#   （菜单侧这两个是 const、运行期不可拧，"旋钮真被读到"由阴性对照仪改实现来证）。
-		var ramp_txt := ""
-		var ramp_ok := true
-		if PreviewBoard.HOVER_ALPHA < 0.999:
-			ramp_ok = is_equal_approx(float(ds["alpha"]), PreviewBoard.HOVER_ALPHA) \
-				and float(dmid["alpha"]) > float(ds["alpha"]) \
-				and float(dmid["alpha"]) < 1.0
-			ramp_txt = "常量 %.2f：起手 %.2f → 半途 %.2f → 落定 1.00（爬升 %s）" % [
-				PreviewBoard.HOVER_ALPHA, float(ds["alpha"]), float(dmid["alpha"]), "✓" if ramp_ok else "✗"]
-		else:
-			ramp_ok = is_equal_approx(float(ds["alpha"]), 1.0) \
-				and is_equal_approx(float(dmid["alpha"]), 1.0)
-			ramp_txt = "常量 1.00（不透明）：起手/半途/落定 α 全 = %.2f（无爬升 %s）" % [
-				float(dmid["alpha"]), "✓" if ramp_ok else "✗"]
-		var drop_ok: bool = same and land and mid_pos and ramp_ok
-		if not drop_ok:
-			ok = false
-		print("[settest]   预览=下落起手 %s（起手相同=%s 落定=%s 半途 y=%.1f α=%.2f｜%s｜抬高 %.1fpx）" % [
-			"✓" if drop_ok else "✗", "✓" if same else "✗", "✓" if land else "✗", midy,
-			float(dmid["alpha"]), ramp_txt, pb._drop_h()])
-		# 预览**侧壁**（厚度感；已取代原来的「对齐虚线」）：面数 == 格子边数、每个面的四点
-		# 恰好是「抬高后的边 a→b」+「落点的边 b→a」；对照：`_hover` 指向已占格时一个面都不该有
-		# （走真 `_hover_visible()`）；再加一条**厚度真的看得见**（侧壁必须可辨识地暗于顶面，
-		# 否则"厚度"只是名义上的 —— 黑白两方都判）。
-		pb._marks.fill(0)
-		pb._fade.clear()
-		pb._turn = 1
-		pb._hover = 0
-		var gwalls: Array = pb._hover_side_walls()
-		var gp: PackedVector2Array = pb._polys[0]
-		var gh: float = pb._drop_h()
-		var gbad := 0
-		for i in gwalls.size():
-			var q: Array = gwalls[i]
-			var ea: Vector2 = gp[i]
-			var eb: Vector2 = gp[(i + 1) % gp.size()]
-			var gexp := [ea + Vector2(0.0, -gh), eb + Vector2(0.0, -gh), eb, ea]
-			for k in 4:
-				if (q[k] as Vector2).distance_to(gexp[k]) > 0.01:
-					gbad += 1
-		pb._marks[0] = 1
-		var gwalls_blocked: int = pb._hover_side_walls().size()
-		pb._marks[0] = 0
-		# ★★ 读**实现本身**（`_hover_side_color()`），不是另抄公式 `hbase.darkened(SIDE_DARKEN)`：
-		#   自检另抄一份 = 没测那份公式。实测（阴性对照 N8）：抄公式那版把实现改成 `darkened(0.0)`
-		#   之后**照旧全绿** —— "厚度感消失"这种 bug 就永远抓不住。
-		var thick_bad := 0
-		var thick_txt: Array = []
-		for col in [1, 2]:
-			var hbase: Color = PreviewBoard.PIECE_BLACK if col == 1 else PreviewBoard.PIECE_WHITE
-			pb._turn = col
-			var wcol: Color = pb._hover_side_color()
-			var wl: float = wcol.get_luminance()
-			var bl: float = hbase.get_luminance()
-			thick_txt.append("%s %.3f<%.3f" % ["✓" if wl <= bl * 0.95 else "✗", wl, bl])
-			if not (wl <= bl * 0.95):
-				thick_bad += 1
-		pb._turn = 1
-		# 侧壁**不透明**（`SIDE_ALPHA`）＋ 顶面**不透明**（`HOVER_ALPHA`）。
-		# ★★ 这条判据的口径**翻过两次**（0.5 → 1.0），与对局盘 `--hovertest` ⑧ 同步：
-		#   第一轮「预览动画侧边改成半透明」；第二轮用户看到实物后「要改成完全不透明才好」。
-		#   每次翻面都按纪律补牙齿 —— 只断言"α 等于常量"是**同义反复**（常量写死也绿）。
-		#   ★ 判据只读**实现本身**（`_hover_side_color()`），不另抄 `darkened(SIDE_DARKEN)`；
-		#     菜单侧这两个是 const ⇒ 运行时**没法**拧旋钮（那是对局盘 ⑧ 才有的手段），
-		#     "常量真被读到"只能由**阴性对照仪改实现**来证（N9 / N8 / N14 一族）。
-		#     ⇒ 改这里的同时**必须**复核 negctl 里那几条还咬得住（本轮已复核）。
-		var walpha: float = pb._hover_side_color().a
-		var top_alpha: float = float(pb._hover_state()["alpha"])
-		var side_ok: bool = is_equal_approx(walpha, PreviewBoard.SIDE_ALPHA) and walpha >= 0.999
-		var top_ok: bool = top_alpha >= 0.999 and is_equal_approx(top_alpha, PreviewBoard.HOVER_ALPHA)
-		var wall_ok: bool = gwalls.size() == gp.size() and gbad == 0 \
-				and gwalls_blocked == 0 and thick_bad == 0 and side_ok and top_ok
-		if not wall_ok:
-			ok = false
-		print("[settest]   预览侧壁 %s（边 %d → 面 %d，几何错 %d 处｜已占格给 %d 面｜厚度可辨 %s｜侧壁 α=%.2f 不透明 %s｜顶面 α=%.2f 不透明 %s）" % [
-			"✓" if wall_ok else "✗", gp.size(), gwalls.size(), gbad, gwalls_blocked,
-			" ｜ ".join(thick_txt), walpha, "✓" if side_ok else "✗",
-			top_alpha, "✓" if top_ok else "✗"])
+	print("[settest]   导航跳转 %s（%d 项｜可滚 %.0fpx｜顺序单调 %s%s）" % [
+		"✓" if nav_ok else "✗", _settings_nav_btns.size(), max_scroll,
+		"✓" if mono_ok else "✗",
+		"" if nav_bad.is_empty() else "｜" + "；".join(nav_bad)])
+	_settings_nav_goto(0)   # 复原到第一节（后面几条判据要一个稳定起点）
 	# —— 鼠标指针：开关 + 大小滑条（2026-09-30 新增）——
 	# ⚠️ headless 下**没有窗口、光标根本不会被渲染**（`apply_custom_mouse_cursor()` 在 headless
 	#    分支直接 return），所以这里验的是「控件 ↔ GameConfig ↔ 素材 ↔ 落盘」这条链路；
@@ -5089,6 +5748,31 @@ func _settings_layout_test() -> void:
 			ok = false
 		print("[settest]   切无边框全屏 %s（window_mode=%d 高亮跟随=%s）" % [
 			"✓" if ok_click else "✗", GameConfig.window_mode, str(mb[GameConfig.MODE_BORDERLESS].button_pressed)])
+		# ★★★ 2026-11-10 用户口令「这个属于废话，删掉」后的**防回潮**判据：
+		#   点完屏幕模式后，页面**顶层不得多出任何 Label 浮层**（就是原来那条
+		#   「屏幕模式：无边框全屏」飘条）。⇒ 量的是**真实入口之后的子节点数**，
+		#   不是重建页面后的静态快照（§87：建项派生 ≠ 运行期派生）。
+		#   ★ 判据读的是「页面上多出来的 Label 文本」而不是「有没有某个函数」——
+		#     前者能抓住任何形状的回显浮层，后者只能抓住原样那一个。
+		var extra_labels: Array[String] = _top_extra_labels()
+		var ok_notip: bool = extra_labels.is_empty()
+		if not ok_notip:
+			ok = false
+		print("[settest]   点屏幕模式不飘提示行 %s（顶层多出 Label %d 个：%s）" % [
+			"✓" if ok_notip else "✗", extra_labels.size(), str(extra_labels)])
+		# ★ 阴性对照：这条判据必须有牙齿 —— 塞一条 Label 进去，同一个判据必须报红。
+		#   ★ 用**同一个**辅助函数量（不是另写一遍检查）：另写一遍的话，
+		#     阴性对照证明的是「我新写的那段代码能抓到」，不是「上面那条判据能抓到」
+		#     （§70：判据不许重实现被测逻辑）。
+		var fake := Label.new()
+		fake.text = "屏幕模式：无边框全屏"
+		add_child(fake)
+		var probe_caught: bool = not _top_extra_labels().is_empty()
+		fake.queue_free()
+		if not probe_caught:
+			ok = false
+		print("[settest]   阴性对照（塞一条 Label，本判据必须报红） %s" % [
+			"✓" if probe_caught else "✗"])
 		# ★ 阳性对照：这一下**必须**在自检盘上留下 `window_mode=MODE_BORDERLESS` ——
 		#   它同时证明两件事：① 真实交互路径确实走到了写盘（闸没把功能一起挡死）；
 		#   ② 那次写**改道**了（原来它是直接写用户真配置的，见 `save_appearance()` 的注释）。
@@ -5112,6 +5796,26 @@ func _settings_layout_test() -> void:
 	get_tree().quit()
 
 ## 自检辅助：取设置页里「屏幕模式」那三个按钮（按文字匹配，避免依赖节点层级）
+
+
+## 自检辅助：页面**顶层**多出来的 Label 文本（= 浮在页面上的临时提示）。
+## ★ 只看**顶层**：`add_child()` 建的飘条（原来的 `_tip()`）是顶层节点，
+##   而设置页自己的控件都在 `_settings_root` 底下 ⇒ 量顶层就不会把页面内容误判成飘条。
+## ★★ 必须**排除页面标题**（「设置」）：标题自己也是顶层 Label（`_title`），
+##   它是页面的正式内容，不是飘条 ⇒ 不排除的话判据恒红（第一版就栽在这）。
+##   ⇒ 判据要抓的是"**多出来的**"，不是"**有的**"（§127：判据量真实入口 + 可观测结果）。
+## ★ 判据与被测逻辑**共用这一个函数**（§70：判据不许重实现被测逻辑）——
+##   阴性对照塞一条 Label 后必须由**它**报红。
+func _top_extra_labels() -> Array[String]:
+	var out: Array[String] = []
+	for c in get_children():
+		if c is Label:
+			var t := (c as Label).text
+			# 页面标题是正式内容，不是飘条 ⇒ 排除
+			if c == _title:
+				continue
+			out.append(t)
+	return out
 
 
 ## 自检辅助：取设置页里「屏幕模式」那三个按钮（按文字匹配，避免依赖节点层级）
@@ -5143,32 +5847,6 @@ func _find_bottom_button(node: Node, text: String) -> Button:
 			return r
 	return null
 
-## 自检辅助：模拟点击预览第 i 格（取其多边形质心，必然落在格内）
-## 截图专用（`--screenshot --shotpage=settings --shotdrop`）：把设置页试摆盘定格成
-## 「第 3 格挂着半透明悬浮预览 + 第 0 格棋子正落到半途」。
-## 做法与对局盘 `--shotdrop` 一致：把 fade 剩余时长设成半途 + 停掉 `_process`（冻结推进）。
-## ★ 必须先等两帧：`PreviewBoard` 的多边形是按控件尺寸算的，`_set_page` 那一瞬间 size 还是 0。
-
-
-func _menu_shot_drop() -> void:
-	await get_tree().process_frame
-	await get_tree().process_frame
-	var pb := _appr_preview_board as PreviewBoard
-	if pb == null:
-		print("[shotdrop] 设置页试摆盘不存在，跳过")
-		return
-	pb._marks.fill(0)
-	pb._fade.clear()
-	pb._turn = 1
-	pb._rebuild_polys()
-	pb._marks[0] = 1
-	pb._fade[0] = {"t": PreviewBoard.ANIM_TIME * 0.5, "dur": PreviewBoard.ANIM_TIME,
-		"in": true, "col": 1}
-	pb._hover = 2
-	pb.set_process(false)         # 冻结动画推进（同对局盘 `_anim_freeze`）
-	pb.queue_redraw()
-	print("[shotdrop] 菜单试摆盘：第0格冻在 %.2fs/%.2fs，第2格挂悬浮预览，抬高 %.1fpx（臂长 %.1f）"
-		% [pb._fade[0]["t"], PreviewBoard.ANIM_TIME, pb._drop_h(), pb._arm])
 
 ## 目检夹具：把**当前页**前 `n` 个「勾选类」控件置为已勾选（供 `--shotcheck` 调）。
 ##
@@ -5209,103 +5887,79 @@ func _menu_shot_check(n: int) -> void:
 		hit, n, _page, "、".join(names)])
 
 
-func _click_preview_cell(pb: Control, i: int) -> void:
-	if pb == null or i >= pb._polys.size():
-		return
-	var poly: PackedVector2Array = pb._polys[i]
-	var s := Vector2.ZERO
-	for p in poly:
-		s += p
-	var ev := InputEventMouseButton.new()
-	ev.button_index = MOUSE_BUTTON_LEFT
-	ev.pressed = true
-	ev.position = s / float(maxi(poly.size(), 1))
-	pb._gui_input(ev)
-
-## 自检（--boardtest）：棋盘下拉 ⇄ 状态（`_sel_board` / `_sel_board_random`）同源，
-## 以及「换盘 ⇒ 大小/种类行的项重建」这条运行期派生链。
+## 自检（--boardtest）：棋盘**状态两半**（`_sel_board` / `_sel_board_random`）的夹取口径，
+## 以及「换盘 ⇒ 大小行的项重建 + 回显跟到当前档」这条运行期派生链。
 ##
-## ★★ 2026-11-06 口径整族重写（§127：口径变了就改判据、不许删）：
-##   棋盘行从"一排瓷砖 + 折叠二级菜单"改成**一个原生下拉**之后，原判据守的对象
-##   （`_board_t` / `_board_pending` / `_board_target` / `_commit_board_pending()` /
-##    `_eff_board()`，以及 `_process` 里那段缓动）**已经整族删除** ——
-##   再去断"先收回再展开"就是给不存在的东西做断言（恒真的闸 = 没闸）。
-##   换成同一件事的新形式，五条各有牙齿：
-##   ① **初始同源**：下拉选中项 == `MenuModel.board_option_index(盘型, 随机位)`；
-##   ② **负对照**：光 `select()` 不许改状态（`select()` 不发 `item_selected`）——
-##      守"下拉只是显示器，真源是 `_sel_*`"；没有这条，①③ 都可以靠"写死显示"骗过；
-##   ③ 走**真实控件信号**换盘：`item_selected.emit()` ⇒ 盘型**与随机位**都跟上
-##      （②③ 成对：一条说"不发信号就不许动"，一条说"发了就必须动"）；
-##   ④ 随机位夹取：筝形 / 爱因斯坦没有随机版 ⇒ 传 true 必须被夹掉，且下拉不许再出现「爱因斯坦随机」；
-##   ⑤ 爱因斯坦 ⇒ 大小行语义翻成"种类"：项数 = `MenuModel.hat_slots()`，切回普通盘
-##      必须换回尺寸三档，**且选中项跟着回去**（只验单向时"回程卡住"测不到）。
+## ★★ 2026-11-12 口径第四次重写（§127：口径变了就改判据、**不许删**）。
+##   用户口令「和人机对战的话就改成在选棋盘环节指定棋盘、黑白，这样练习菜单的棋盘选项
+##   就用不到了，删掉」⇒ `_board_opt` 下拉整族删除，原 ①②③ 守的"下拉 ⇄ 状态同源"
+##   **被测物不存在了**（给不存在的东西做断言 = 恒真）。原 ④⑤ 里读下拉那一半也一样。
+##   保留下来的、**仍然活着**的东西重新组成四条（每条都还有牙齿）：
+##   ① **随机位夹取（真源唯一）**：筝形传 true 必须被夹成 false；爱因斯坦传 false 必须
+##      落成 true —— 两条合起来才挡住"夹取规则散成两处"；
+##   ② **负对照（与 ① 成对）**：有随机版的普通盘**不许**被夹（立方体传 true 必须留成 true）
+##      —— 只有 ① 的话，一个"把所有盘都夹成不随机"的实现照样全绿；
+##   ③ **大小行恒为三档**（项数 + 项文本），换盘往返之后**回显跟到当前 `_sel_size`**
+##      —— 这是原 ⑤ 的另一半，只验单向时"回程卡住"测不到；
+##   ④ **随机位不许外溢**：爱因斯坦的"恒随机"只属于它自己，切回普通固定盘必须收掉
+##      （否则会得到"彭罗斯随机"这种菜单里并不存在的项）。
 func _board_fold_test() -> void:
 	_set_page(PAGE_MAIN)
 	_layout_setup()
 	# 固定起点：彭罗斯 + 非随机（自检不许依赖上一次运行留下的选择）
 	_select_board_pair(BOARD_PENROSE, false)
-	var idx0: int = MenuModel.board_option_index(_sel_board, _sel_board_random)
-	var has_board_opt: bool = _board_opt != null and is_instance_valid(_board_opt)
-	var ok_sync: bool = has_board_opt and _board_opt.selected == idx0
-	# ② 负对照：`select()` 只改显示，不许改状态
-	var idx_cube: int = MenuModel.board_option_index(BOARD_CUBE, true)
-	if has_board_opt:
-		_board_opt.select(idx_cube)
-	var ok_nosig: bool = _sel_board == BOARD_PENROSE and not _sel_board_random
-	# ③ 真选：走控件自己的信号（与用户点选同一条链）
-	if has_board_opt:
-		_board_opt.item_selected.emit(idx_cube)
-	var ok_cube: bool = _sel_board == BOARD_CUBE and _sel_board_random
-	# ④ 随机位夹取：筝形 / 爱因斯坦都没有随机版 ⇒ 传 true 必须被 `board_has_random()` 吃掉。
-	#   ★ 2026-11-07 追加爱因斯坦：菜单里那一项已删，但**旧配置 / 旧棋谱 / 手改文件**
-	#     仍可能把 `random=true` 送进来；不夹就会让下拉去选一个不存在的下标。
-	#   ★ 顺带直接量下拉项文本：谁把「爱因斯坦随机」加回清单，本条必须当场报红。
+	# ① 随机位夹取（正反两个方向都要有样本）
 	_select_board_pair(BOARD_KITE, true)
 	var ok_clamp_kite: bool = _sel_board == BOARD_KITE and not _sel_board_random
-	_select_board_pair(BOARD_HAT, true)
-	var ok_clamp_hat: bool = _sel_board == BOARD_HAT and not _sel_board_random \
-		and has_board_opt and _board_opt.selected == MenuModel.board_option_index(BOARD_HAT, false)
-	var hat_random_item: bool = false
-	if has_board_opt:
-		for i in _board_opt.item_count:
-			if _board_opt.get_item_text(i) == "爱因斯坦随机":
-				hat_random_item = true
-	var ok_clamp: bool = ok_clamp_kite and ok_clamp_hat and not hat_random_item
-	# ⑤ 语义翻 + 回程
-	#   ★ 先回彭罗斯再切爱因斯坦：④ 末尾已经停在 HAT，直接切会被"状态没变就早退"吃掉，
-	#     ⑤ 就退化成一条没有真实换盘动作的恒真断言（§106 有效分母）。
 	_select_board_pair(BOARD_PENROSE, false)
-	_select_board_pair(BOARD_HAT, false)
-	var hat_n: int = _size_opt.item_count if _size_opt != null and is_instance_valid(_size_opt) else -1
-	var ok_hat: bool = hat_n == MenuModel.hat_slots().size()
-	_select_board_pair(BOARD_PENROSE, false)
-	var pen_n: int = _size_opt.item_count if _size_opt != null and is_instance_valid(_size_opt) else -1
-	var pen_idx: int = MenuModel.size_slots().find(_sel_size)
-	var ok_back: bool = pen_n == MenuModel.size_slots().size() \
-			and _size_opt != null and is_instance_valid(_size_opt) and _size_opt.selected == pen_idx
-	var ok: bool = ok_sync and ok_nosig and ok_cube and ok_clamp and ok_hat and ok_back
-	print("[boardtest] 下拉⇄状态 初始同源=%s 负对照=%s 真信号换盘=%s 夹取筝=%s 夹取爱=%s 无爱随机项=%s 帽子项=%d 回程项=%d 回程选中=%d ｜ 结论 %s" % [
-		ok_sync, ok_nosig, ok_cube, ok_clamp_kite, ok_clamp_hat, not hat_random_item, hat_n, pen_n,
-		_size_opt.selected if _size_opt != null and is_instance_valid(_size_opt) else -99,
+	_select_board_pair(BOARD_HAT, false)          # 传 false 也必须落成随机盘
+	var ok_hat_random: bool = _sel_board == BOARD_HAT and _sel_board_random
+	# ② **负对照（与 ① 成对）**：有随机版的普通盘**不许被夹** —— 立方体传 true 必须留成 true。
+	#   只有"筝形被夹掉"这一半的话，一个"把所有盘都夹成不随机"的实现照样全绿。
+	_select_board_pair(BOARD_CUBE, true)
+	var ok_clamp_keep: bool = _sel_board == BOARD_CUBE and _sel_board_random
+	# ③ 大小行恒三档 + 回显跟到当前 `_sel_size`（换盘往返之后也成立）
+	var want_s: Array[String] = ["9×9", "13×13", "19×19"]
+	_sel_size = GameConfig.STANDARD             # 固定起点：档位也钉住（不依赖上一次运行）
+	_select_board_pair(BOARD_PENROSE, false)     # 从爱因斯坦切回普通盘（**不重建页面**）
+	var row_n: int = _size_opt.item_count if _size_opt != null and is_instance_valid(_size_opt) else -1
+	var row_t: Array[String] = _size_opt_texts()
+	var sel_i: int = _size_opt.selected if _size_opt != null and is_instance_valid(_size_opt) else -99
+	var ok_row: bool = row_n == MenuModel.size_slots().size() and row_t == want_s \
+		and sel_i == MenuModel.size_slots().find(_sel_size)
+	# ④ 随机位不许外溢：爱因斯坦的"恒随机"只属于它自己
+	var ok_back: bool = not _sel_board_random and not MenuModel.board_random_effective(
+		_sel_board, _sel_board_random)
+	var ok: bool = ok_clamp_kite and ok_hat_random and ok_clamp_keep and ok_row and ok_back
+	print("[boardtest] 夹取筝=%s 爱恒随机=%s 普通盘保留随机位=%s 大小行项数=%d 行=%s 回显=%d/%d 随机位外溢=%s ｜ 结论 %s" % [
+		ok_clamp_kite, ok_hat_random, ok_clamp_keep, row_n, str(row_t), sel_i,
+		MenuModel.size_slots().find(_sel_size), "无" if ok_back else "有", 
 		"通过 ✓" if ok else "失败 ✗"])
 	get_tree().quit()
 
-## 二级行（group "boardsize"）三瓣当前的标签，按槽位顺序（自检用）。
-## 注意这一行有**两种含义**（普通棋盘=大小三档 / 爱因斯坦=种类三档），所以自检不能按字面断言，
-## 只能「先读标签、再按棋盘类型判期望」。
-func _boardsize_labels() -> Array[String]:
+## 「大小」那一行（原生下拉 `_size_opt`）当前的**项文本**，按显示顺序（自检用）。
+## ★★ 2026-11-09：这两个函数是 `_boardsize_labels()` / `_selected_boardsize_label()` 的替代品。
+##   旧版的读法是「遍历 `_items` 取 group=='boardsize' 的瓷砖」，而那一行 2026-11-07 起是
+##   **原生下拉** ⇒ `_items` 里一块这种瓷砖都没有 ⇒ 旧函数**恒返回空数组/空串**。
+##   它们的判据于是变成「拿空跟期望比」：写着 `== ["9×9","13×13","19×19"]` 的会恒红，
+##   写着 `== []` 的会恒绿 —— 两种都是"判据瞎了"，所以整族改名 + 换数据源（§113）。
+## ⚠️ 别为了"两边都读"而保留旧名：名字一旦还叫 `_boardsize_labels`，下一个人会继续按瓷砖去理解它。
+func _size_opt_texts() -> Array[String]:
 	var out: Array[String] = []
-	for it in _items:
-		if it["group"] == "boardsize":
-			out.append(String(it["label"]))
+	if _size_opt == null or not is_instance_valid(_size_opt):
+		return out
+	for i in _size_opt.item_count:
+		out.append(_size_opt.get_item_text(i))
 	return out
 
-## 二级行里带凹陷态那一瓣的标签（没有则空串）——自检验证「选中态跟着走」用
-func _selected_boardsize_label() -> String:
-	for it in _items:
-		if it["group"] == "boardsize" and bool(it["selected"]):
-			return String(it["label"])
-	return ""
+
+## 下拉**当前回显**的项文本（控件不在 / 选中越界 ⇒ 空串，绝不返回 -1 那种半坏状态）。
+func _size_opt_text() -> String:
+	if _size_opt == null or not is_instance_valid(_size_opt):
+		return ""
+	if _size_opt.selected < 0 or _size_opt.selected >= _size_opt.item_count:
+		return ""
+	return _size_opt.get_item_text(_size_opt.selected)
 
 ## 深度优先找第一个指定类型的控件（自检用）
 func _find_first(node: Node, cls: StringName) -> Node:
@@ -5318,8 +5972,11 @@ func _find_first(node: Node, cls: StringName) -> Node:
 	return null
 
 ## 构建「外观」分组：主题选择 + 恢复默认（配色细项已删繁就简，一切以主题为准）
-func _build_appearance_group(root: VBoxContainer) -> void:
-	root.add_child(_ui_group_label("外观"))
+func _build_appearance_group(root: VBoxContainer) -> Control:
+	# ★ 2026-11-09：改成**返回小节标题**（原来是 void）—— 左栏导航要点到「外观」这一节的
+	#   位置，锚只能由建页这一处给出（别处再找一遍就是第二份坐标来源）。
+	var lb := _ui_group_label("外观")
+	root.add_child(lb)
 	# 预览在左栏（_build_settings_ui 里构建），此处只放主题选择
 
 	# 主题（预设配色方案）：★ 2026-10-08 起**单档**（不再分浅/深两版），12 个主题一行排布、
@@ -5351,9 +6008,12 @@ func _build_appearance_group(root: VBoxContainer) -> void:
 	_refresh_preset_swatches()   # 初始高亮：按当前配色决定（自定义配色则全部无高亮）
 
 	# 恢复默认主题
+	# ★ 也进网格（标签为空）：按钮左沿与上面的主题色块行、下面的「指针」两行同一条基线。
+	var r_reset := _ui_setting_row("")
 	var reset := Button.new()
 	reset.text = "恢复默认主题"
-	reset.custom_minimum_size = Vector2(200.0, 38.0)
+	reset.custom_minimum_size = Vector2(200.0, SET_ROW_H)
+	reset.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_style_page_button(reset)
 	reset.pressed.connect(func() -> void:
 		GameConfig.mark_appearance_dirty()      # 用户操作 ⇒ 置脏（第 0 步）
@@ -5362,35 +6022,37 @@ func _build_appearance_group(root: VBoxContainer) -> void:
 		GameConfig.save_appearance()
 		_apply_appearance()
 		_refresh_preset_swatches())   # 不弹提示：此前的浮层提示会压到标题上
-	root.add_child(reset)
+	(r_reset[2] as HBoxContainer).add_child(reset)
+	root.add_child(r_reset[0])
 
 	# —— 鼠标指针（2026-09-30 用户要求：设置里加「光标开关」+「光标大小调节」）——
 	# 放在外观组末尾：它和配色同属"屏幕上看得见的观感项"，但它自成一个语义块，
 	# 所以直接排在「恢复默认主题」**之后** —— 挨着放会让人以为按钮也把指针一并恢复掉。
 	root.add_child(_ui_label("鼠标指针", 18))
-	var c_row := HBoxContainer.new()
+	var r_cur := _ui_setting_row("自定义指针")
 	_cursor_cb = CheckButton.new()
+	_style_setting_toggle(_cursor_cb)
 	# ★ 用 `toggled`（**带 bool 参数**）而不是 `pressed`：后者要靠"控件自己已经翻转过
 	#   button_pressed"才能读到新值 —— 那是隐式状态依赖（本工程踩过一整类，
 	#   见 2026-09-29 `--whitepreview` 靠 `place_stone()` 副作用抵消那次）。
 	_cursor_cb.toggled.connect(_on_cursor_toggled)
-	c_row.add_child(_ui_label("自定义指针")); c_row.add_child(_cursor_cb)
-	root.add_child(c_row)
+	(r_cur[2] as HBoxContainer).add_child(_cursor_cb)
+	root.add_child(r_cur[0])
 
-	var sz_row := HBoxContainer.new()
+	var r_csz := _ui_setting_row("指针大小")
 	_cursor_sl = HSlider.new()
-	_cursor_sl.min_value = 0.0
+	_style_setting_slider(_cursor_sl)
 	_cursor_sl.max_value = float(GameConfig.CURSOR_SIZES.size() - 1)
-	_cursor_sl.step = 1.0
-	_cursor_sl.custom_minimum_size = Vector2(200.0, 28.0)
 	_cursor_sl.value_changed.connect(_on_cursor_size_changed)
-	_cursor_val = _ui_label(_cursor_size_text(), 18)
-	sz_row.add_child(_ui_label("指针大小")); sz_row.add_child(_cursor_sl); sz_row.add_child(_cursor_val)
-	root.add_child(sz_row)
+	_cursor_val = _ui_value_label(_cursor_size_text())
+	(r_csz[2] as HBoxContainer).add_child(_cursor_sl)
+	(r_csz[3] as HBoxContainer).add_child(_cursor_val)
+	root.add_child(r_csz[0])
 	# ★ 三样东西（开关状态 / 滑条档位 / 数值文案）的初值，加上「关掉就不能拖」这条联动，
 	#   全部由 `_sync_cursor_controls()` **同一套判据**派生 —— 分开写三处迟早漏一处，
 	#   症状是"关了还能拖、拖了却没反应"（不报错的静默失效）。
 	_sync_cursor_controls()
+	return lb
 
 ## 「自定义指针」开关（typed signal：`toggled(on: bool)`）：立即生效 + 落盘，
 ## 并让「指针大小」跟着可用/不可用。
@@ -5510,35 +6172,6 @@ func _make_preset_button(pname: String) -> Button:
 			_refresh_preset_swatches())
 	return pb
 
-## 外观预览：背景色块内嵌迷你棋盘（用主题棋盘色填充、轮廓色描边，切主题即时刷新）
-## 挂在设置页左栏，垂直撑满可用高度 —— 星形大小由栏宽决定，比原先 84px 高的小条大得多。
-func _build_appearance_preview(parent: Node, box_h: float) -> void:
-	var top_sp := Control.new()          # 弹性空白：让预览+说明整体垂直居中
-	top_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	parent.add_child(top_sp)
-	var box := ColorRect.new()
-	# ★★ 2026-10-04 v4 修正：宽高**都**取 `box_h` —— 原先写 `Vector2(0.0, box_h)`（宽 0 =
-	#   水平撑满左栏），靠"左栏宽恰好 == box_h"这个**假设**凑正方形。扁视口下 box_h 由
-	#   **面板高度**推出（比左栏窄）⇒ 假设不成立 ⇒ 实测 346×338，判据「预览近似正方形」✗。
-	#   ⇒ 改成**按构造**正方形 + 水平居中（不再随左栏拉伸）。
-	box.custom_minimum_size = Vector2(box_h, box_h)   # 正方形（**构造**保证，不靠外部宽度）
-	box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var board := PreviewBoard.new()
-	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	board.clip_contents = true   # 图形超出预览框的部分裁掉
-	board.mouse_filter = Control.MOUSE_FILTER_STOP   # 可点击试摆（黑白交替）
-	box.add_child(board)
-	parent.add_child(box)
-	_appr_preview_bg = box
-	_appr_preview_board = board
-	_update_appearance_preview()
-	var cap := _ui_label("主题预览 · 点格子试摆", 14)
-	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	parent.add_child(cap)
-	var bot_sp := Control.new()
-	bot_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	parent.add_child(bot_sp)
 
 # ===== 按选择算「真实盘形」（首页背景密铺的唯一几何来源）=====
 ## ★★ 2026-10-02 沿革：这套东西原本是给主菜单右下角「棋盘预览卡」用的。
@@ -5572,10 +6205,16 @@ func _shape_gen_get() -> Node:
 ##   —— 随卡片一起删了（背景要的就是真几何，不问随机与否，见 `_shape_gen_get()` 的说明）。
 func _shape_polys(ch: Dictionary, w: float, h: float) -> Array:
 	var g := _shape_gen_get()
-	var save: Array = [GameConfig.board_type, GameConfig.board_size, GameConfig.hat_kind]
+	var save: Array = [GameConfig.board_type, GameConfig.board_size, GameConfig.hat_kind,
+		GameConfig.board_random_shape]
 	GameConfig.board_type = int(ch["board"])
 	GameConfig.board_size = int(ch["size"])
 	GameConfig.hat_kind = int(ch["hat_kind"])
+	# ★★ 2026-11-09：随机位也要**显式摆好再还回去**。
+	#   之前这里不碰它 ⇒ 读的是"上一次点开始推过去的"那份值：玩家选了「彭罗斯随机」再去选
+	#   「彭罗斯」，背景仍会每重建一次就长出一张新盘（`_is_random_board()` 被历史状态污染）。
+	#   现在：按本次选择摆好（爱因斯坦恒真，见 `MenuModel.effective_choice()`），画完原样还回。
+	GameConfig.board_random_shape = bool(ch["random"])
 	g.call("_apply_board_size", int(ch["size"]))
 	g.call("generate_board")
 	var verts: Array = g.get("vertices")
@@ -5583,6 +6222,7 @@ func _shape_polys(ch: Dictionary, w: float, h: float) -> Array:
 	GameConfig.board_type = save[0]
 	GameConfig.board_size = save[1]
 	GameConfig.hat_kind = save[2]
+	GameConfig.board_random_shape = bool(save[3])
 	# ① 盘面外接盒（所有瓷砖顶点）
 	var bb := Rect2()
 	var first := true
@@ -6175,11 +6815,21 @@ func _menu_layout_self_test() -> void:
 	var row_labels: Array[String] = []
 	for it_r in row_items:
 		row_labels.append(str(it_r["label"]))
-	var want1: Array[String] = ["练习", "棋谱", "对弈", "设置"]
+	# ★★ 2026-11-14：「棋谱」从底栏移到对弈页内部 ⇒ 期望清单从 5 词收成 4 词。
+	#   ⚠️ 这不是"放宽判据"：入口总数少了，但**判据仍在**（顺序、齐备、逐个命中、互不重叠
+	#   四条一条不少）—— 少的是那个已经不在底栏上的词。
+	# ★★ 2026-11-15：**「残局」进底栏第二档** ⇒ 期望清单从 4 词长回 **5 词**。
+	#   ⚠️ 与 11-14 那次"从 5 词收成 4 词"是**同一份判据的两次分母变化**，不是放不放宽的问题：
+	#     入口数变了，这条判据的期望值必须跟着变（否则它红得毫无信息）。
+	#   ⚠️ 顺序也钉：`练习 / 残局 / 对弈 / 设置 / 退出` —— 两个"下棋"的入口在前，
+	#     联机与系统在后，「退出」（动作砖）恒在末尾。
+	var want1: Array[String] = ["练习", "死活题", "对弈", "设置", "退出"]
 	# ★ 精简版没有棋谱/联机两个面板 ⇒ 期望值跟着 `GameConfig.lite` 走。
 	#   这是**同一份判据**的两种工况，不是另写一条：`row_labels` 仍由 `_footer_row_items()` 派生。
+	# ★ 2026-11-09：「退出」（动作砖）**两档都有**，且**恒在末尾** —— 它是"从最靠近开局
+	#   排到最远离对局"那句话的终点（用户口令「和底下四按钮并列」）。
 	if GameConfig.lite:
-		want1 = ["练习", "设置"]
+		want1 = ["练习", "死活题", "设置", "退出"]
 	var c1a: bool = row_labels == want1
 	checks.append(["①a 底部一行入口齐备且次序固定", c1a,
 		"实际 %s 期望 %s" % [str(row_labels), str(want1)]])
@@ -6204,6 +6854,37 @@ func _menu_layout_self_test() -> void:
 	#   "哪一条红了"，名字里带括号会把 `✗` 一起切掉 ⇒ 报红理由退化成"（无编号判据红）"。
 	#   并列项一律用 `｜`。明细（第 3 个字段）里可以照常写括号。
 	checks.append(["①b 入口互不重叠｜点谁中谁", c1b, str(hit_mismatch)])
+
+	# ---- ①c ★ 底栏「退出」是**动作砖**：点它必须真的弹出退出确认（不是死块）----
+	#   ★★ 为什么必须单列（2026-11-09 用户口令加的第五块砖）：`cb` 是**全新的接线**，而它接错
+	#     时的症状是"看得见、点下去什么都没有"—— ①a/①b 全绿（标签对、点得到自己）、
+	#     ⑤b 也不会红（它**就该**永远不亮）。这与「开始」那类动作砖是同一个盲区：
+	#     ⑥e 只问"点别的块换不换面板"，而动作砖**本来就不换面板** ⇒ 它整个落在 ⑥e 的期望之外。
+	#   ★ 反向也量（正负成对，§127）：面板开着时**再走同一入口必须关得掉**。
+	#     只量"弹出来"的话，把 `cb` 写成 `_show_quit_confirm`（不是 toggle）也能过，
+	#     而那样一来 ESC 就再也关不掉面板了（`_toggle_quit_confirm()` 是唯一开关）。
+	#   ⚠️ 必须**当场关掉**：`_input()` 在 `_quit_layer != null` 时 `return`（吃掉一切点击）
+	#     ⇒ 留着它，后面所有走真实点击路径的判据都会静默变成"点了没反应"、
+	#     而报出来的红会是"⑥b 点错"那种**症状级**误导。
+	var quit_idx: int = -1
+	for i_q in _items.size():
+		if str(_items[i_q]["group"]) == "nav" and str(_items[i_q]["label"]) == "退出":
+			quit_idx = i_q
+			break
+	var c1c: bool = false
+	var c1c_msg: String = "底栏没有「退出」块 ⇒ 本判据没有样本"
+	if quit_idx >= 0:
+		var qcb: Callable = _items[quit_idx]["cb"]
+		qcb.call()                       # ① 真实回调：底栏那块砖的 `cb` 本身
+		var opened: bool = _quit_layer != null and _quit_panel != null
+		qcb.call()                       # ② 同一入口再走一次 = toggle ⇒ 必须关掉
+		var closed: bool = _quit_layer == null
+		if not closed:
+			_clear_quit_confirm()        # 兜底：绝不把面板漏给后面的判据
+			closed = _quit_layer == null
+		c1c = opened and closed
+		c1c_msg = "弹出=%s 再按同一入口关掉=%s idx=%d" % [str(opened), str(closed), quit_idx]
+	checks.append(["①c 底栏「退出」点下去真弹出确认面板｜再按同一入口关得掉", c1c, c1c_msg])
 
 	# ---- ② 「练习」是**面板入口**（v4 起不再是展开/收起开关）----
 	# ★★ 口径变化的原因：用户口令「主菜单底栏四按钮固定在主菜单不动，上面的空间用来切换
@@ -6236,16 +6917,10 @@ func _menu_layout_self_test() -> void:
 			if g2 == "nav":
 				# 底栏四块由 ⑥b 逐页量（它们不属于"设置区"），这里排除
 				continue
-			# ★★ 2026-10-16：棋盘行**不再排除** —— 原先排除它的理由是"它的重影坐标在
-			#   `_board_slots` 里，由 ③/⑤ 单独量"。棋盘行改静态平铺后每块只出现一次，
-			#   `_items[i2]["center"]` 就是屏上那个点 ⇒ 排除它就等于"棋盘 5 块不验可点"，
-			#   而 ③ 只抽验**一块**（挑第一个未选中的）⇒ 剩下 4 块的可点性无人看。
-			# ⚠️ 但棋盘行的**禁用占位**（「敬请期待①②」）必须**跳过**：它按设计不参与布局
-			#   （见 `_layout_setup()` 收集段），既没有 poly 也不在屏上 ——
-			#   拿它去验"可点"只会报两条 `未布局` 的**假红**。
-			#   只对 `board` 组豁免：别的组的禁用项（如线上模式下的「开始」）**是要布局的**。
-			if g2 == "board" and bool(_items[i2].get("disabled", false)):
-				continue
+			# ⚰️ 2026-11-12：这里原有 `if g2 == "board" and disabled: continue`（棋盘行的
+			#   「敬请期待①②」禁用占位不参与布局）—— 棋盘行整行删除，那个豁免没有对象了。
+			#   ⚠️ 别的组的禁用项（如线上模式下的「开始」）**是要布局的** ⇒ 不要顺手加一条
+			#     "任何组都跳过 disabled"。
 			want_rows += 1
 			if (_items[i2]["poly"] as PackedVector2Array).size() < 3:
 				setup_bad.append("%s·未布局" % str(_items[i2]["label"]))
@@ -6289,8 +6964,20 @@ func _menu_layout_self_test() -> void:
 		#     （只剩「开始」）。同一条逻辑第三次兑现：改结构 ⇒ 这里必须跟着改数字，
 		#     红了不是"放宽阈值"，而是"分母变了，把这段一起更新"。
 		#     ⚠️ 现在这条判据守的是「**开始块在位且点得到**」+「回调切得回来」两件事；
-		#       三行下拉的落位全在 `_board_static_test()`（三个下拉 + 多视口）。
-		#     ⇒ 将来再加行：**先看这里红不红**，红了就把数字与这一段一起更新（别放宽）。
+		#       下拉的落位全在 `_board_static_test()`（两个下拉 + 多视口）。
+		#   ★★ 2026-11-12：棋盘下拉随用户口令删除 ⇒ 练习页**只剩两个下拉 + 一块「开始」**。
+		#     本条**数字不变**（仍是 1 块瓷砖：棋盘行从来没有瓷砖进过 `_items`）——
+		#     这不是"忘了改"，而是"删掉的那一行本来就只贡献 0 块" ⇒ 分母不受影响。
+		#     这正是精确计数守的另一半：删掉不计数元素时它**不该**惊动。
+		#   ★★ 2026-11-14：练习页**左右分块** ⇒ 内容瓷砖从 1 块变 **2 块**（「开始」+「开始残局」）。
+		#     分母变了、当场变红，按设计更新（不是放宽阈值）。⚠️ 右栏那个下拉与说明文字
+		#     不进 `_items`（原生控件 / 纯文字）⇒ 它们不贡献块数，各自的可点性由
+		#     `--menutest` ⑱（**两个**下拉都是立体盒）与布局判据守。
+		#   ★★ 2026-11-15：**退回 2 → 1 块**（用户口令「按A，改回去，但是还叫棋谱页，
+		#     现在把残局作为棋谱的一个重要功能」）：练习页回到单列，「开始残局」搬进
+		#     棋谱页的残局页签 ⇒ 练习面板上又只剩「开始」一块瓷砖。
+		#     ⚠️ 残局那一侧不是"没人守了"：它现在由 `--rectest` ⑬a~⑬d 守
+		#     （页签两枚 / 行数 == 题库真源 / 点行换题 / 回程仍在）。
 		var c2b: bool = came_back and setup_bad.is_empty() and want_rows == 1
 		checks.append(["②b 练习面板｜回调切得回来且设置区在位可点", c2b,
 			"回到主菜单=%s · 设置区 %d 块 · 异常 %s" % [str(came_back), want_rows,
@@ -6312,59 +6999,42 @@ func _menu_layout_self_test() -> void:
 		"入口页=%d 期望=%d · 点亮=%s 期望=%s" % [page_on_entry, PAGE_MAIN,
 			str(lit_on_entry), str(want_lit)]])
 
-	# ---- ③ 展开后棋盘行可点，且**点了真的换棋盘**（接线，非状态机）----
-	# ★★ 2026-10-16：点的是 `_items[tgt_item]["center"]`（**屏上那一块的中心**）。
-	#   ⚰️ 原先进来时先要求"走**槽位重影坐标**"：棋盘行是**循环行**，同一块砖在屏幕上
-	#      有多个重影（`_board_slots`），而 `_items[t]["center"]` 只是"离焦点最近的那次出现"
-	#      的**记账锚点**，点它会打到别的块（实测命中 #0）⇒ 症状是"点了没反应"、且**静默**。
-	#      用户口令「棋盘选项不需要滚动了，删掉」之后棋盘行是**静态平铺**：每块在屏上
-	#      **只出现一次**，`_items[t]["center"]` **就是**绘制/命中用的那个点
-	#      ⇒ "锚点 vs 重影"这个差别整个消失，判据必须回到最直接的那条路。
-	#   ⚠️ 别把这一改当成"判据放宽"：上面那句 `var base: Vector2 = _items[tgt_item]["center"]`
-	#      当年是**故意**写成"锚点 + (槽心 − 锚点)"的（等价于直接用槽心）。现在直接用锚点，
-	#      量的仍然是"用户看到并点下去的那一块"——不变的是那条纪律，不是那个中间变量。
-	var board_before: int = _sel_board
-	# ★ 「用户切换之前看到的那张盘」—— ③ 与 ④ 共用同一个快照点（④ 比"变了没有"）。
+	# ---- ③ 换盘真源入口 ⇒ 状态两半一起落 ----
+	# ★★★ 2026-11-12 口径换新（§127：口径变了就改判据、不许删）：
+	#   用户口令「练习菜单的棋盘选项用不到了，删掉」⇒ 菜单里**没有**换盘 UI 了，
+	#   原判据（"下拉 `item_selected` 信号接线"）的被测物不存在。
+	#   ★ 但"换盘"这件事本身还在（**恢复上一局**那条链：`_apply_last_match()` →
+	#     `_select_board_pair()`，背景密铺与落盘都跟着它）⇒ 换成量**这条链的真源入口**：
+	#     调 `_select_board_pair()` 之后，盘型**与随机位**必须一起落到指定那一对。
+	#   ⚠️ 不许把这一条写成"菜单里没有棋盘下拉" —— 那种断言守的是"删掉了"，
+	#     而删掉的东西不需要守卫（本文件在 `--idtest` 墓碑里写过这条道理）。
 	var eff_before: int = _sel_board
-	# ★★ 2026-11-06 口径换新：棋盘行已经不是瓷砖了（改原生下拉）⇒ "点瓷砖命中 + 回调"
-	#   这条路不存在；换成**下拉自己的 `item_selected` 信号**（同样是真实入口 ——
-	#   直呼 `_select_board()` 测不到"信号有没有接上"，而"下拉没接线"正是"选了没反应"）。
-	#   ⚠️ 期望值仍不另写映射表：独立于实现的期望是 ——「换一项之后 `_sel_board` 必须变」。
+	# 挑一个**盘型与当前不同**的项：选同一张盘时 `_sel_board` 不变 ⇒ 样本平凡。
+	# ★ 刻意挑"不同盘型"而不是"同类盘的随机版"：④ 要量"背景跟着换盘"，
+	#   而随机版与固定版是**同一张盘**（背景本来就是同一张密铺，不该变）。
+	var other_i: int = -1
+	for oi in MenuModel.board_options().size():
+		if int(MenuModel.board_option_at(oi)["board"]) != _sel_board:
+			other_i = oi
+			break
 	var c3: bool = false
-	var c3msg: String = "下拉不存在"
-	if _board_opt != null and is_instance_valid(_board_opt):
-		if _board_opt.item_count < 2:
-			c3msg = "下拉只有 %d 项（样本平凡）" % _board_opt.item_count
-		else:
-			# 挑一个**盘型与当前不同**的选项（选同一张盘时 `_sel_board` 不变 ⇒ 样本平凡）
-			# ★ 刻意挑"不同盘型"而不是"同类盘的随机版"：④ 要量"背景跟着换盘"，
-			#   而随机版与固定版是**同一张盘**（背景本来就是同一张密铺，不该变）。
-			var other_i: int = -1
-			for oi in _board_opt.item_count:
-				if int(MenuModel.board_option_at(oi)["board"]) != _sel_board:
-					other_i = oi
-					break
-			if other_i < 0:
-				c3msg = "下拉里没有「另一张盘」的选项（样本平凡）"
-			else:
-				var board_bak: int = _sel_board
-				var rand_bak: bool = _sel_board_random
-				_board_opt.select(other_i)
-				_board_opt.item_selected.emit(other_i)
-				var want: Dictionary = MenuModel.board_option_at(other_i)
-				var match_want: bool = _sel_board == int(want["board"]) \
-					and _sel_board_random == bool(want["random"])
-				var changed: bool = _sel_board != board_bak or _sel_board_random != rand_bak
-				c3 = match_want and changed
-				c3msg = "下拉切到 #%d「%s」后 board=%d random=%s（期望 %d/%s）" % [
-					other_i, MenuModel.board_option_label(int(want["board"]), bool(want["random"])),
-					_sel_board, str(_sel_board_random), int(want["board"]), str(want["random"])]
-	checks.append(["③ 棋盘下拉换盘走真实信号｜状态与随机位一起落", c3, c3msg])
+	var c3msg: String = "清单里没有「另一张盘」的选项（样本平凡）"
+	if other_i >= 0:
+		var want: Dictionary = MenuModel.board_option_at(other_i)
+		_select_board_pair(int(want["board"]), bool(want["random"]))
+		c3 = _sel_board == int(want["board"]) and _sel_board_random == bool(want["random"])
+		c3msg = "切到 #%d「%s」后 board=%d random=%s（期望 %d/%s）" % [
+			other_i, MenuModel.board_option_label(int(want["board"]), bool(want["random"])),
+			_sel_board, str(_sel_board_random), int(want["board"]), str(want["random"])]
+	checks.append(["③ 换盘真源入口｜`_select_board_pair` 把盘型与随机位一起落", c3, c3msg])
 
 	# ---- ④ 背景棋盘随选择联动（换棋盘后背景盘形要重画）----
 	#   判据读**背景真源**（`_menu_bg_board`），不读"有没有重画"
 	#   ——后者在"总是 queue_redraw"时恒真。
-	# ★ 比的是 `_sel_board`：与 ③ 同一个口径（"用户看到的那个"）。
+	# ★ 比的是 `_sel_board`：与 ③ 同一个口径（紧跟着 ③ 那次换盘）。
+	#   ★ 2026-11-12：菜单里没有换盘 UI 之后，"换盘"只剩恢复上一局这一条真源入口，
+	#     而背景密铺正是它唯一的**可见**后果（首页那张盘形）⇒ 这条比以前更要紧，
+	#     因为它是"换了盘但背景没跟上"的唯一可见判据。
 	var bg_after: int = int(_menu_bg_board)
 	var eff_after: int = _sel_board
 	var c4: bool = bg_after == eff_after and bg_after != eff_before
@@ -6456,17 +7126,22 @@ func _menu_layout_self_test() -> void:
 	#     用户口令「棋盘选项不需要滚动了，删掉」之后棋盘行是**静态平铺**：每块只出现一次，
 	#     `_items[i]["poly"]` **就是**屏上真几何 ⇒ 记账值这个概念不存在了，
 	#     "按槽位平移"那一整段也随之消失。
-	#   ⚠️⚠️ 必须把 `"board"` **补回白名单**，不能只是删掉槽位那段：只删的话棋盘行
-	#      **一条都不进本判据** ⇒ "5 块平铺出屏"没有任何判据看得见（**静默丢覆盖**，
-	#      而判据照样打印 ✓）。这正是当年把 board 排除出去时留下的对偶陷阱。
+	#   ★★ 2026-11-24（**第二轮**，隔了 12 天的第二次改向）：11-24 口令「主菜单还是能选定棋盘
+	#     最好…恢复主菜单的选棋盘按钮」⇒ 棋盘行装回来了，同时新增「执色」行。
+	#     ⚠️ 但**白名单一个字都没跟着加** —— 因为这份白名单的语义是"**要量哪些组**"
+	#     （`not in [...] : continue`），而下拉行（棋盘/大小/对战方式/执色）**都是 0 块瓷砖**
+	#     ⇒ 它们在 `_items` 里一条条目都没有，加进来只会挂四个永不命中的组名。
+	#   ★ 顺便把它改成"**只留真有瓷砖的组**"：`nav`（底栏四入口）＋ `action`（「开始」那块）。
+	#     原来的 `boardsize` / `mode` 早就变成 0 块瓷砖的下拉行（名存实亡），
+	#     而 `action` 那块**一直没被任何判据量过横向越沿** —— 这一增一减同时发生。
+	#     守卫 S54 钉的就是本行原文（命中≠1 即报红，不会静默）。
 	var vw: float = size.x
 	var over: Array[String] = []
 	for it in _items:
 		# ⚠️ 2026-10-09：白名单里的 `"diff"` 已去（难度三档并入 `mode` 组）—— 留一个
 		#   永不命中的组名，读的人会以为那一行还独立存在。
-		#   ★ 守卫 S54 的标记钉着本行**原文**（逐字含 `["board", …]`），已同步改
-		#     （命中≠1 即报红，不会静默）。
-		if str(it["group"]) not in ["board", "nav", "boardsize", "mode"]:
+		#   ★ 守卫 S54 的标记钉着本行**原文**（命中≠1 即报红，不会静默）。
+		if str(it["group"]) not in ["nav", "action"]:
 			continue
 		var poly: PackedVector2Array = it["poly"]
 		for pp in poly:
@@ -6588,11 +7263,23 @@ func _menu_layout_self_test() -> void:
 	# ★ 精简版底栏只有「练习 / 设置」两瓣（棋谱 / 对弈整块不产出）⇒ ⑤b / ⑥d / ⑥e 的
 	#   遍历范围与样本数**都读这两行**，别在每条判据里各写一遍 `if GameConfig.lite`
 	#   （改一处漏三处；漏掉的那条只会表现为"代码没动过的判据突然红了"）。
-	var nav_pages: Array[int] = [PAGE_MAIN, PAGE_RECORDS, PAGE_SETTINGS]
-	var nav_count: int = 4
+	# ★★ 2026-11-14：「棋谱」从底栏移进对弈页 ⇒ 底栏只剩 4 块（练习 / 对弈 / 设置 / 退出），
+	#   而 `PAGE_RECORDS` **不再是底栏面板**（它是对弈页的子页，回程是自己那颗「返回大厅」）
+	#   ⇒ 遍历范围里必须去掉它：留着的话本条会报"第2面板亮 0 块"，
+	#   而那**不是坏**，是"这页本来就不在底栏上"（判据的分母错了，不是被测物错了）。
+	# ★★ 2026-11-15：「残局」进底栏第二档 ⇒ 再变回 **5 块**（练习 / 残局 / 对弈 / 设置 / 退出），
+	#   且 `PAGE_ENDGAME` **是**底栏面板 ⇒ 加回遍历范围（它和练习/设置一样，本页那块必须亮）。
+	var nav_pages: Array[int] = [PAGE_MAIN, PAGE_SETTINGS, PAGE_ENDGAME]
+	var nav_count: int = 5
 	if GameConfig.lite:
-		nav_pages = [PAGE_MAIN, PAGE_SETTINGS]
-		nav_count = 2
+		nav_pages = [PAGE_MAIN, PAGE_SETTINGS, PAGE_ENDGAME]
+		nav_count = 4
+	# ★ 2026-11-09：4/2 → **5/3**（底栏新增动作砖「退出」，用户口令「和底下四按钮并列」）。
+	#   ⚠️ 这个数**刻意数的是"底栏这一行有几块"**，不是"有几个面板入口" —— 它进的是
+	#     ⑥d 的 `fit.size() != nav_count` 与 `foot_samples == 面板数 × nav_count`
+	#     （"底栏固定不动"的分母）⇒ 分母必须与 `_footer_row_items()` 的口径一致。
+	#     若哪天想单数"面板入口"，请读 `page_id >= 0` 现筛，别把这里改成 4 ——
+	#     那样 ⑥d 会立刻红，而红的原因是"分母写错了"，不是"底栏少了块"。
 	var sel_bad: Array[String] = []
 	var sel_samples: int = 0
 	for pgs in nav_pages:
@@ -6676,7 +7363,11 @@ func _menu_layout_self_test() -> void:
 	#     `_input` 里原有的 `if _page != PAGE_MAIN: return` 会把这两页的瓷砖点击一并挡掉
 	#     ⇒ 那块**看得见、点不动**。直呼 `_tile_at_point` 的判据对此**全绿**（盲区）。
 	#     铁律：判据必须跑真实交互路径；闸口在哪，判据就必须经过哪。
-	var pages_all: Array[int] = [PAGE_MAIN, PAGE_SETTINGS, PAGE_RECORDS, PAGE_LOBBY]
+	# ★★ 2026-11-15：清单加 **`PAGE_ENDGAME`**（残局独立页）—— 这条判据的射程是
+	#   "**每一个**面板的底栏都摆好且点得到"，少一个页面就等于那个页面可能是死胡同
+	#   （⑥b 的整条价值就在"逐页"上，漏一页不是少测一点，而是那页**没有任何覆盖**）。
+	var pages_all: Array[int] = [PAGE_MAIN, PAGE_SETTINGS, PAGE_RECORDS, PAGE_LOBBY,
+		PAGE_ENDGAME]
 	var pages_ok: Array[String] = []
 	var not_laid: Array[String] = []
 	var not_hit: Array[String] = []
@@ -6755,7 +7446,7 @@ func _menu_layout_self_test() -> void:
 				foot_bad.append("「%s」在第%d面板位置变了（心 %s vs %s）" % [
 					lbl, pf, str(itf["center"]), str(ref["c"])])
 	var c6d: bool = foot_bad.is_empty() and foot_samples == pages_all.size() * nav_count
-	checks.append(["⑥d 底栏四块在四个面板上同位置同标签", c6d,
+	checks.append(["⑥d 底栏各块在每个面板上同位置同标签", c6d,
 		"样本 %d 块 · 异常 %s" % [foot_samples, str(foot_bad.slice(0, 3))]])
 
 	# ---- ⑥e ★ 点底栏真的切到对应面板（接线，非几何）----
@@ -6787,6 +7478,13 @@ func _menu_layout_self_test() -> void:
 		var moved: bool = false
 		for i_s3 in _items.size():
 			if str(_items[i_s3]["group"]) != "nav" or i_s3 == lit_i:
+				continue
+			# ★ 2026-11-09：底栏新增的「退出」是**动作砖**（没有 `page_id`）⇒ 点它**本来就不换面板**
+			#   ⇒ 它不在本判据的样本里（期望是"点另一个**面板入口**必须真的离开"）。
+			#   ⚠️ 不排除会**真的弹出退出确认**（CanvasLayer，headless 下也建得出来）⇒
+			#     后面所有判据都跑在"面板开着"的状态上，而 `_input()` 从此吃掉一切点击
+			#     ⇒ 报出来的红会是"⑥b 点错"那种**症状级**误导。
+			if int(_items[i_s3].get("page_id", -1)) < 0:
 				continue
 			var cb_s: Callable = _items[i_s3]["cb"]
 			cb_s.call()
@@ -7003,9 +7701,10 @@ func _menu_layout_self_test() -> void:
 	#        一块纯色，凹凸两态分不出来）。
 	#   ★ 射程说清楚：只量**严格在下方**且**水平真的重叠**的净空 ——
 	#     同行相邻块不在射程内（那一对由 ⑤c「块与块不叠」与 ⑩g 守）。
-	#   ⚠️ 候选块**排除 `board` 组**：它的 `poly` 是循环行的"离焦点最近那一次"的**记账值**，
-	#     可以落在可见窗口之外（⑩g 那条注里记过这笔账）⇒ 拿它量净空会报出一个屏幕上
-	#     不存在的坐标。棋盘行的静态重叠由 ⑩g 按 `_board_slots` 展开来守。
+	#   ⚰️ 2026-11-12：这里原有一条「候选块**排除 `board` 组**」（它的 `poly` 曾是循环行的
+	#     "离焦点最近那一次"的**记账值**，可以落在可见窗口之外）—— 棋盘行**整行删除**后
+	#     该组一条条目都不剩，排除动作随之退役。★ 那条注里记的账别丢：将来若再出现
+	#     "`_items` 里存记账值而绘制用另一套几何"的结构，⑩d 会**用记账值量净空**且照样绿。
 	#   ⚠️ 样本必须来自**真砖**（`_items`）：假砖的尺度是判据自己给的 ⇒ 量不到"真砖够不够大"。
 	var d_bad: Array[String] = []
 	var depths: Array[float] = []
@@ -7035,12 +7734,13 @@ func _menu_layout_self_test() -> void:
 		boxes_d.append([Rect2(lp_g - Vector2(tw_g, th_g) * 0.5, Vector2(tw_g, th_g)),
 			"标签[%s]" % str(itb["label"])])
 	# (2) 逐块真砖量三条
+	#   ★ 2026-11-12：这里原有一条 `if gd == "board": continue`（排除循环行时代的记账值），
+	#     随棋盘行整行删除一起退役 —— 但 `gd` 这个**局部名**留着：它被下面三条报错文案
+	#     逐字引用（"board[筝形] 厚边 …"那种格式）。删掉声明会让整个 menu.gd Parse Error。
 	for itd in _items:
+		var gd: String = str(itd["group"])
 		var pd: PackedVector2Array = itd["poly"]
 		if pd.size() < 3:
-			continue
-		var gd: String = str(itd["group"])
-		if gd == "board":
 			continue
 		var half_d: float = _tile_half_h(pd)
 		var dep_d: float = _tile_relief_depth(pd)
@@ -7554,6 +8254,17 @@ func _menu_layout_self_test() -> void:
 	var page_bak13: int = _page
 	var du_bad: Array[String] = []
 	var du_seen: int = 0
+	# ★★ 2026-11-09 补牙：原来只量"页根下沿 ≤ 底栏上沿"——**页根是 anchors 定尺寸的**
+	#   （FULL_RECT + offsets），内容再多它也不长 ⇒ 孩子们溢出到门外、页根矩形纹丝不动
+	#   ⇒ 这条判据当时是**瞎的**：目检明明看见「加入」那行压在底栏按钮上，这里 0 异常。
+	#   现在并排量第二条：**页根的内容最小高 ≤ 页根实际高**（VBox 的 combined min 就是
+	#   "孩子 + 间距"的总账，隐藏的大厅块不计入）。⚠️ 判据抓的是"内容装不下"，
+	#   不是"谁跟谁重叠"—— 后者交给目检与 `--labeltest`（射程分工）。
+	var du_over13: Array[String] = []
+	# ★ 余量也要报出来：只说"过/不过"时，下一次微调（多加一行说明）会**忽然**变红，
+	#   而"最紧那一档还剩几像素"才是能提前看见的量。记最小余量 + 它出现在哪档视口。
+	var tight13: float = 1e9
+	var tight13_at: String = ""
 	for vp13 in [Vector2(1152.0, 648.0), Vector2(1024.0, 640.0), Vector2(1280.0, 800.0),
 			Vector2(1920.0, 1080.0)]:
 		size = vp13
@@ -7570,13 +8281,24 @@ func _menu_layout_self_test() -> void:
 				str(vp13), rb13, fb13.position.y, rb13 - fb13.position.y])
 		if rb13 > vp13.y:
 			du_bad.append("%s 页根出屏底 %.1f > %.1f" % [str(vp13), rb13, vp13.y])
+		# ★ 内容装不下（见上面那段注释）：两条都量，缺一条就留一个盲区。
+		var need13: float = _duel_root.get_combined_minimum_size().y
+		var avail13: float = _duel_root.size.y
+		if need13 > avail13 + 0.5:
+			du_over13.append("%s 内容需 %.1f / 可用 %.1f（超 %.1f）" % [
+				str(vp13), need13, avail13, need13 - avail13])
+		if avail13 - need13 < tight13:
+			tight13 = avail13 - need13
+			tight13_at = str(vp13)
 	size = size_bak13
 	_set_page(page_bak13)
 	_layout_setup()
 	# ⚠️ 样本数必须是 4（视口）：恒空的样本集会让这条判据**恒真**（铁律 13⑨）。
-	var c13: bool = du_bad.is_empty() and du_seen == 4
-	checks.append(["⑬ 对弈页内容不压底部行带｜四档视口", c13,
-		"样本 %d 处 · 异常 %d 处 %s" % [du_seen, du_bad.size(), str(du_bad.slice(0, 3))]])
+	var c13: bool = du_bad.is_empty() and du_over13.is_empty() and du_seen == 4
+	checks.append(["⑬ 对弈页内容不压底部行带｜四档视口｜且内容最小高装得进页根", c13,
+		"样本 %d 处 · 越界 %d 处 %s · 装不下 %d 处 %s · 最紧余量 %.1f（%s）" % [du_seen,
+			du_bad.size(), str(du_bad.slice(0, 3)), du_over13.size(),
+			str(du_over13.slice(0, 3)), tight13, tight13_at]])
 
 	# ---- ⑭ 对战方式行：点一块 ⇒ **恰好那一块**高亮（走真实回调）----
 	#   ★★ 为什么必须留这条（2026-10-09 读代码发现、随后实测证实；2026-10-12 又踩过一次同族）：
@@ -7950,6 +8672,35 @@ func _menu_layout_self_test() -> void:
 			ft_report, str(ft_ready), ft_total, ft_body, ft_display, ft_offsrc,
 			str(neg_ft_caught), ft_bad.size(), str(ft_bad.slice(0, 4))]])
 
+	# ---- ⑱ 下拉的两档外观（2026-11-09 用户口令「对弈里面也用普通的，只有练习的下拉菜单用动效」）----
+	# ★ 守的是"**动效只留在练习页**"这个切分本身，所以这里量练习页这一侧的**阳性**面：
+	#   立体盒（底边比其余三边厚 + 有投影）**并且**在 `_opt_breath` 里。
+	#   ★ "在呼吸表里"不能省：盒在、表里没有 = 静态立体盒 ⇒ 正是"动效被悄悄关掉"的形态，
+	#     只量盒子形状对这种情况完全无感（设置页上一版就是静态立体盒）。
+	#   对弈页座位下拉的**反面**口径在 `--steamuitest` ⑭（必须扁平）—— 两档各有判据，
+	#   改一边漏另一边不会静默过去（§143 两档并存只验新档 = 没验）。
+	# ★ 2026-11-12：清单从三个下拉收成两个（棋盘那个随用户口令删除）；
+	#   **2026-11-24 棋盘复活 + 执色新增** ⇒ 回到**四个**。四个都走同一个 `_style_menu_opt()`，
+	#   哪个漏了风格就会不一样（这正是 2026-11-07 那轮要治的病根）。
+	var opt_bad: Array[String] = []
+	for g18 in ["board", "boardsize", "mode", "side"]:
+		var o18: OptionButton = _menu_opt_of(g18)
+		if o18 == null or not is_instance_valid(o18):
+			opt_bad.append("%s 下拉没建" % g18)
+			continue
+		var sb18: StyleBox = o18.get_theme_stylebox("normal")
+		if not (sb18 is StyleBoxFlat):
+			opt_bad.append("%s 的 normal 盒不是 StyleBoxFlat" % g18)
+			continue
+		var sf18: StyleBoxFlat = sb18 as StyleBoxFlat
+		if sf18.border_width_bottom <= sf18.border_width_top or sf18.shadow_size <= 0:
+			opt_bad.append("%s 不是立体盒（底%d/上%d 投影%d）" % [g18,
+				sf18.border_width_bottom, sf18.border_width_top, sf18.shadow_size])
+		if not _opt_breath.has(o18):
+			opt_bad.append("%s 不在呼吸表（动效没接上）" % g18)
+	checks.append(["⑱ 练习页两个下拉仍是立体盒 且 在呼吸表里 · 动效只留在这里", opt_bad.is_empty(),
+		"异常 %d 处 %s" % [opt_bad.size(), str(opt_bad.slice(0, 3))]])
+
 	# ---- ⑦ 退出复原：判据跑完必须回到干净状态（切页/切盘都复原）----
 	#   ⚰️ 2026-10-16：这里原有"再量一次槽位下标"那一半（⑥c 是逐页量的，这里量
 	#      "本轮所有切页折腾完"之后回到首页的那一份）—— `_board_slots` 整族删除后
@@ -7972,579 +8723,19 @@ func _menu_layout_self_test() -> void:
 	print("[menutest] 结论：%s" % ("通过 ✓" if bad == 0 else "失败 ✗ 主菜单布局不对"))
 	get_tree().quit()
 
-## 设置页主题预览的迷你棋盘：五块菱形（顶角 72°）绕中心每 72° 一块，拼成五角星
-## ——正是彭罗斯「五菱日星」图案。填充=主题棋盘色、描边=主题轮廓色，
-## _draw 时直接读 GameConfig，切主题后 queue_redraw 即刷新（背景由外层 bg 色块提供）。
-class PreviewBoard extends Control:
-	const PIECE_BLACK := Color(0.06, 0.06, 0.08)   # 与 game.gd piece_color_black 默认一致
-	const PIECE_WHITE := Color(0.90, 0.90, 0.95)   # 与 game.gd piece_color_white 默认一致
-	const CELLS: int = 5
-	const ANIM_TIME: float = 0.3     # 与对局盘「悬浮预览 / 落子」那一套的时长口径一致
-	## 悬浮预览 + 落子下落 —— ★ 与对局盘**同一套口径**（game.gd：`hover_preview_alpha` /
-	## `drop_height_ratio` / `_place_drop_state()`），两个盘的观感才是同一门语言。
-	## 关键：悬浮抬高量与下落起点高度是**同一个数**（`_drop_h()`），于是「预览那一格」与
-	## 「落下来的那一格」起手逐位相同 —— 由 `--settest` 断言钉死（改一边就红）。
-	## ★★ 2026-09-29 用户口令「预览动画侧边改成半透明，预览棋子改成不透明」：
-	##   顶面不透明度默认 **1.0**（不透明），厚度感改由 `SIDE_ALPHA` 独立承担。
-	const HOVER_ALPHA: float = 1.0   # 悬浮预览顶面的不透明度（= 对局盘 hover_preview_alpha）
-	const DROP_RATIO: float = 0.6     # 抬高/下落高度 = 菱形内切半径 × 本值（= 对局盘 drop_height_ratio）
-	## 预览块的**侧壁**（厚度感；已取代原来的「对齐虚线」const HOVER_GUIDE_ALPHA）。
-	## ★★ 2026-09-29 用户口令「落子预览虚线不好看，改成整个侧边，体现出厚度感」——
-	##   口径与对局盘 `hover_side_darken` / `hover_side_alpha` / `hover_foot_line` 同源，
-	##   两边观感才是同一门语言。
-	## 侧壁色 = **顶面色** darkened(本值)，再按 `SIDE_ALPHA` 半透明。
-	const SIDE_DARKEN: float = 0.35      # 侧壁压暗幅度（= 对局盘 hover_side_darken）
-	## 侧壁不透明度（= 对局盘 `hover_side_alpha`）。★ 口径变过两次，两次都保留常量：
-	##   · 更早被钉成"不透明"，理由是"相邻边侧壁在窄角会重叠、半透明叠两次出深斑"；
-	##     实测对凸格子不成立（两侧面只共一条竖棱、面积重叠 0）⇒ 放开成常量。
-	##   · 2026-09-29 第一轮「预览动画侧边改成半透明」⇒ 0.5。
-	##   · 2026-09-29 第二轮「棋子…要改成**完全不透明**才好」⇒ 回到 **1.0**：
-	##     半透明的代价是**真的看得见背后的盘面**（侧壁那圈是混合色）。
-	## 取 0 = 侧壁全透明（只剩顶面）；取 1 = 不透明侧壁（当前默认）。
-	const SIDE_ALPHA: float = 1.0
-	const FOOT_LINE: float = 1.0         # 落点轮廓线宽倍数（= 对局盘 hover_foot_line）
-	## 一手提多子时**整段提子过程的总时长上限**（秒）。★ 口径与对局盘 `capture_total_time` 同源：
-	##   分层只摊开**起手时刻**，而摊开的总跨度恒为 `本值 - ANIM_TIME`（按层号/最大层号归一化）
-	##   ⇒ 串再长，整段也只用这么久。取 `ANIM_TIME` 时跨度为 0 = 所有子同时升空（旧观感）。
-	const CAPTURE_TOTAL_TIME: float = 0.75
-	## 星形菱形「内切半径 / 臂长」。菱形对角线 2a / 2b（b = a·tan36°）→ r = ab/√(a²+b²)
-	## = a·tan36°/√(1+tan²36°) = 0.5878a。对局盘那侧用的是 `_min_tile_r`（同为内切半径），
-	## 换成同一量纲两边的高度口径才可比。
-	const ARM_R_RATIO: float = 0.5878
-	## 图模式圆棋子**占"相邻落子点间距"的比例**（子径 = 间距 × 本值）。
-	## ★ 见 `_round_r` 的注释：对局盘间距不匀、按最小值取就够；星形五间距全相等，
-	##   取 1.0 会相切成圆团 ⇒ 收一档，落在围棋子径/格距的惯常比例（0.85~0.95）里。
-	const ROUND_FILL: float = 0.86
-	## 预览盘**外扩比例**（pad = 臂长 a × 本值）。
-	## ★ 2026-10-20 用户口令「棋盘大小有点超出窗口了，边界改成现在的一半大就行」之后，
-	##   对局盘的 `board_panel_pad` 26 → 13（pad / 棋盘宽 ≈ 0.022）；本条跟着减半对齐，
-	##   否则预览的盘边会比真实对局**宽一倍**，设置页看到的是个"不一样的盘"
-	##   （用户随即报「设置页预览棋盘忘了改」）。
-	## ★ 顺带修掉一个裁切：以前 pad = 0.16a ≈ 12px 而四周只留 `m = 6` ⇒ 盘的上下左右
-	##   各被 Control 裁掉约 6px；现在 pad = 0.08a ≈ 6px 且 `_rebuild_polys()` 的分母
-	##   把 2×pad 算进去了 ⇒ **盘恒在 Control 内**，与对局盘"pad 计入缩放边距"同一条思路。
-	const PANEL_PAD_RATIO: float = 0.08
-	var _marks: Array[int] = []      # 每格：0=空 1=黑 2=白
-	var _turn: int = 1               # 下一手颜色（1 黑 / 2 白）
-	var _fade: Dictionary = {}       # 动画：id -> {"t":剩余, "dur":总长, "in":是否落子渐显, "col":1/2}
-	var _polys: Array[PackedVector2Array] = []   # 每格多边形（命中测试用，_rebuild_polys 重算）
-	var _line_w: float = 1.6
-	var _arm: float = 0.0            # 星形臂长 a（_rebuild_polys 里算；下落高度由它换算）
-	## 每格**中心**（= 落子点）。图模式的三样东西都靠它：网格顶点、圆棋子圆心、领地/悬浮定位。
-	var _centers: Array[Vector2] = []
-	## 图模式**圆棋子半径** = 相邻落子点间距的一半 × `ROUND_FILL`。
-	## ★ 量纲与对局盘「直径 = 全盘最近落子点间距」**同一个口径**：星形里五个菱形首尾共边，
-	##   两中心分居共享边两侧 ⇒ 中心距 = 2×内切半径 = `2a·sin36°`，所以"间距的一半"就是
-	##   `a * ARM_R_RATIO`（实测坐标核对：菱形 k 与 k+1 的共享边端点逐位相同）。
-	## ★★ 但要再乘 `ROUND_FILL` 缩小一档，理由**不是**照抄对局盘就能对：
-	##   对局盘的落子点间距**不匀**（实测 54.6~88.4px），按最小值取直径时只有最密那几对相切、
-	##   其余方向留缝，网格照样看得见；而星形的 5 个间距**完全相等**（正五边形环），
-	##   照搬 1.0 会让五颗子**两两相切成一个圆团**、网格线被彻底盖住
-	##   —— 实测第一版就是 1.0，三颗子叠成一坨，认不出是棋盘。
-	##   取 0.86 落在围棋"子径 ≈ 格距 0.85~0.95"的惯常比例里，缝隙刚好露出网格。
-	var _round_r: float = 0.0
-	var _hover: int = -1             # 鼠标悬浮的格子（-1 = 不在任何格上）
-
-	## 五块菱形（顶角 72°）绕中心每 72° 一块 → 五角星。几何单独抽出来：
-	## 绘制与点击命中测试共用同一份多边形，自检（--settest）也能直接调用。
-	func _rebuild_polys() -> void:
-		# 尖朝上的五角星外接范围：纵向 = 上尖 2a + 下两尖 1.618a = 3.618a；横向 = ±1.902a = 3.804a。
-		# 据此定 a 并把星形垂直居中（按直径 2a 定尺寸会上下裁切）。
-		# ★ 分母里的 `2.0 * PANEL_PAD_RATIO`：盘的左右/上下各要外扩 pad = a*本值，
-		#   而盘是以**星形包围盒**为基准算的 ⇒ a 必须按"星形 + 两侧盘边"来定，
-		#   否则盘会被 Control 裁掉一条边（见 PANEL_PAD_RATIO 的注释）。
-		var m := 6.0
-		var a := minf((size.x - 2.0 * m) / (3.804 + 2.0 * PANEL_PAD_RATIO),
-			(size.y - 2.0 * m) / (3.618 + 2.0 * PANEL_PAD_RATIO))
-		var b := a * tan(PI / 5.0)                          # 半短对角线 = a·tan36°（顶角 72°）
-		var top := (size.y - 3.618 * a) * 0.5               # 星形整体垂直居中（左栏很高，贴顶会留大片空）
-		var c := Vector2(size.x * 0.5, top + 2.0 * a)       # 中心距上尖 2a
-		_line_w = maxf(1.6, a * 0.028)                      # 轮廓线随星形放大，大图下才不显细
-		_arm = a                                            # 下落/悬浮高度按臂长换算（见 ARM_R_RATIO）
-		_round_r = a * ARM_R_RATIO * ROUND_FILL          # 图模式圆棋子半径（见成员注释）
-		_polys.clear()
-		_centers.clear()
-		for k in CELLS:
-			var dir := Vector2(cos(-PI / 2.0 + k * TAU / 5.0), sin(-PI / 2.0 + k * TAU / 5.0))
-			var perp := dir.orthogonal()
-			# 中心 = 顶点平均 = c + a*dir（四个顶点两两对称，平均恰好落在臂中点）
-			_centers.append(c + a * dir)
-			_polys.append(PackedVector2Array([
-				c,
-				c + a * dir + b * perp,
-				c + 2.0 * a * dir,
-				c + a * dir - b * perp,
-			]))
-
-	func _draw() -> void:
-		_rebuild_polys()
-		if _marks.size() != CELLS:
-			_marks.resize(CELLS)
-		var base := GameConfig.board_color
-		# ⓪ 棋盘「盘」：与对局盘**同一套画法**（`board_panel.gd::BoardPanel`）。
-		#   为什么要同步：设置页预览的存在意义就是"**所见即对局所得**" ——
-		#   对局盘加了托盘而预览还是光板，用户在设置页看到的就不是他真正会得到的东西
-		#   （2026-10-20 用户口令「别忘了同步设置页预览效果」）。
-		#   ★ 参数**不共用**：星形只有几百像素宽，直接套对局盘的 26px pad 会把格子吃掉一半
-		#     ⇒ pad / 厚度都按臂长 `_arm` 换比例（两边 pad/盘宽 都 ≈ 0.04，观感一致）。
-		#   ★ 盘面色照抄底板色（`base` = 主题棋盘色）⇒ 盘与格子连成一片，与对局盘同构。
-		var star_pts := PackedVector2Array()
-		for k in CELLS:
-			for p in _polys[k]:
-				star_pts.push_back(p)
-		var pv_edge: Color = GameConfig.line_color
-		pv_edge.a = minf(pv_edge.a + 0.25, 1.0)
-		BoardPanel.draw(self, BoardPanel.shape(star_pts, maxf(_arm * PANEL_PAD_RATIO, 4.0)),
-			base, maxf(_arm * 0.05, 2.0), pv_edge, _line_w * 1.4)
-		if GameConfig.graph_mode:
-			# ①' **图模式：网格** = 五个落子点连成环。星形五块菱形绕中心**首尾共边**
-			#     （菱形 k 与 k+1 的共享边端点逐位相同，a=1/b=tan36° 代入即得）
-			#     ⇒ 邻接就是一个五元环、每点度数 2，与对局盘"落子点两两连线"是同一条规则
-			#     在 5 格上的退化形态。
-			#     ★ 图模式**没有底板这一步**：棋子是圆不是整块面，抬离时露出来的就是 ⓪ 铺好的盘，
-			#       不存在"漏出一块空档"的问题（那条坑是面模式整块染色专属的）。
-			var gl: Color = GameConfig.line_color
-			for k in CELLS:
-				draw_line(_centers[k], _centers[(k + 1) % CELLS], gl, maxf(_line_w * 1.2, 1.6))
-		else:
-			# ① 底板：**每一格先按棋盘色铺一遍**（与对局盘同构 —— 那边瓷砖底色也是先全画，
-			#    棋子再叠上去）。⚠️ 这一步不能省（**面模式**）：棋子落下时是被**抬离**格子的
-			#    （偏移 + 半透明），若每格只画一次，它腾出来的那块位置就什么也没画
-			#    → 直接从背后面板漏出一块空档，看着就是「落下过程中棋盘缺了一块 / 消失了」
-			#    （2026-09-29 用户报的正是这个）。
-			for k in CELLS:
-				_draw_cell(_polys[k], base, Vector2.ZERO)
-		# ② 棋子 / 提子升空 / 落子下落：叠在底板之上（空格只靠底板，跳过）。
-		#    ★★ 同样**分两遍**，判据是「**离不离位**」：离位的棋子（下落的那一手、
-		#    向上升空散尽的提子）必须**压在所有棋子之上** —— 按格子序号一遍画完时，
-		#    落点序号小于某块旧棋子就会被它盖住（= 落子被已有棋子遮挡，2026-09-29 用户报的
-		#    同一个毛病）；提子自 2026-09-29 起会**向上升出本格**，必然压到上方邻格，同理。
-		#    列在原格的棋子与邻格不重叠（格子互不重叠），所以挪到最后画逐像素等价 ——
-		#    唯一有重叠的只有"停在空中"那一段。
-		# ②a 落定在原格的棋子（位置不动，按序号画即可）
-		for k in CELLS:
-			if _fade.has(k) or _marks[k] == 0:
-				continue
-			var fill := PIECE_BLACK if _marks[k] == 1 else PIECE_WHITE
-			_paint_stone(k, fill, Vector2.ZERO)
-		# ②b **离位**的棋子：正在下落的那一格 + 正在升空淡出的提子那一格，最后画。
-		#    ★★ 2026-09-29 用户口令「**落子时保留侧边厚度**」：它与悬浮预览**共用**
-		#    `_block_side_walls()` / `_side_color_for()` —— 于是"预览（有厚度的板）→
-		#    落下（一路有厚度，落到地面时侧面高度自然归零）"是连续的，而不是
-		#    "预览一块板、落下来一张纸"。侧壁色从**顶面色**派生 ⇒ 提子淡出时墙裙跟着淡，
-		#    不会剩下一圈没有顶面的空壳。
-		for k in CELLS:
-			if not _fade.has(k):
-				continue
-			var f2: Dictionary = _fade[k]
-			var p2 := 1.0 - clampf(f2["t"] / f2["dur"], 0.0, 1.0)
-			# 落子走下落曲线（起手状态 = `_hover_state()`，逐位相同的不变量由 --settest 断言）；
-			# 提子走 `_fade_state()`（与对局盘 `_capture_fade_state()` 同源）。
-			var st: Dictionary = _drop_state(p2) if bool(f2["in"]) else _fade_state(p2)
-			var fill2: Color = PIECE_BLACK if f2["col"] == 1 else PIECE_WHITE
-			fill2.a *= st["alpha"]
-			var o2: Vector2 = st["off"]
-			# 侧壁是**面模式专属**：圆棋子没有"板"的厚度（对局盘图模式的落子也是纯圆 + 位移）。
-			if o2 != Vector2.ZERO and not GameConfig.graph_mode:
-				var w2: Color = _side_color_for(fill2)
-				for q in _block_side_walls(k, o2):
-					draw_colored_polygon(PackedVector2Array([q[0], q[1], q[2], q[3]]), w2)
-			_paint_stone(k, fill2, o2)
-		# ③ 悬浮预览（压在网格线上，模拟「浮在盘面上方的一块有厚度的板」）：
-		#    **侧壁 → 落点轮廓 → 顶面**。已取代原来的「鬼影 + 对齐虚线」——
-		#    2026-09-29 用户口令「落子预览虚线不好看，改成整个侧边，体现出厚度感」。
-		#    星形里格子紧邻、预览块一抬高就压到邻格上方，而**侧壁的底边就是落点轮廓**，
-		#    "它到底会落到哪一格"由厚度本身回答（比虚线更硬），不再需要额外画线。
-		#    ⚠️ 顺序不能反：侧壁先画、**轮廓在顶面之前**、顶面最后压上去。
-		#    ★★ 轮廓不能画在顶面**之后**（2026-09-29 第二轮用户报「**白子**预览时仍能看到
-		#       其后的棋盘边界」）：预览块是**抬离**的，"落点那一圈"的**上边**正好落进抬起来的
-		#       顶面内部 ⇒ 白棋子面上多一道横线。实测取样（对局盘同款几何，work/preview_leak.py）：
-		#         白鬼影：轮廓压在白顶面上 (171,171,180) vs 顶面 (230,230,242) ⇒ 差 **59**（可见）
-		#         黑鬼影：同一条       ( 11, 11, 15) vs 顶面 ( 15, 15, 20) ⇒ 差 **4**（看不见）
-		#       —— 差 15 倍，正是"白子尤为明显"的原因。改成"轮廓先画"，顶面把它盖住即可，
-		#          "会落到哪一格"的外沿信息一字不少。见结构守卫 **S14**（对局盘是 S13）。
-		if _hover_visible():
-			var hs: Dictionary = _hover_state()
-			var hbase: Color = PIECE_BLACK if _turn == 1 else PIECE_WHITE
-			# ③a/③b 侧壁 + 落点轮廓：**面模式专属** —— 它们表达的是"一块有厚度的板悬在上面"。
-			#   图模式抬起头来的是一颗**圆棋子**（与对局盘 `_draw_graph_hover()` 同貌），
-			#   既没有板、也没有"落点轮廓"可言：圆落在哪个落子点上，由圆心自己回答。
-			if not GameConfig.graph_mode:
-				# ③a 侧壁：棋子色暗面（厚度感来源）。必须先画：顶面压上去，
-				#     只露出"墙裙"那一圈 —— 正是一块板看过去的样子。
-				var hwall: Color = _hover_side_color()
-				for q in _hover_side_walls():
-					draw_colored_polygon(PackedVector2Array([q[0], q[1], q[2], q[3]]), hwall)
-				# ③b 落点轮廓：侧壁底边那一圈加一道硬边，"会落到哪一格"不用眼力猜。
-				#     **画在顶面之前** ⇒ 落进顶面内部的那段被不透明顶面盖住（见上面的实测）。
-				if FOOT_LINE > 0.0:
-					var foot: Color = hwall.darkened(0.25)
-					var fp: PackedVector2Array = _polys[_hover]
-					for k in fp.size():
-						draw_line(fp[k], fp[(k + 1) % fp.size()], foot,
-							maxf(1.0, _line_w * FOOT_LINE))
-			# ③c 顶面：棋子色（`HOVER_ALPHA`，默认不透明），与下落起手逐位相同 —— **必须最后画**。
-			var hc: Color = hbase
-			hc.a = hs["alpha"]
-			_paint_stone(_hover, hc, hs["off"])
-
-	## **任意一格**的侧壁几何：把「格子的每条边」竖直拉到 `off` 之前的那个位置。
-	## 返回 `[[抬高后的边的起点, 抬高后的边的终点, 落点边的终点, 落点边的起点], ...]`（与顶点同序）。
-	## ★★ 抽成"带下标 / off 参数"的通用函数是 2026-09-29 用户口令「**落子时保留侧边厚度**」
-	##   带来的：厚度此前只有悬浮预览有，真正落下来的那一手与升空散尽的提子都只是平铺的一块面
-	##   —— 观感上是"预览是有厚度的板，落下来却变成一张纸"。现在三处共用本函数。
-	## ★ `off` 归零 ⇒ 侧面高度为 0、面积 0，自动消失（不需要额外判"落地了就不画"）。
-	func _block_side_walls(i: int, off: Vector2) -> Array:
-		var out: Array = []
-		if i < 0 or i >= _polys.size():
-			return out
-		var pts: PackedVector2Array = _polys[i]
-		var n := pts.size()
-		for k in n:
-			var a: Vector2 = pts[k]
-			var b: Vector2 = pts[(k + 1) % n]
-			out.append([a + off, b + off, b, a])
-		return out
-
-	## 预览块的侧壁几何（= 该格的侧壁、抬高量取预览位移）。
-	## ★ `_draw()` 与 `--settest` 共用本函数 —— 自检断言的就是这套几何（改这里必红）。
-	## ★ 口径与对局盘 `_hover_side_walls()` 同源，两边观感是同一门语言。
-	func _hover_side_walls() -> Array:
-		if not _hover_visible():
-			return []
-		return _block_side_walls(_hover, _hover_state()["off"])
-
-	## **一块格子的侧壁色**：从它自己的**顶面色**派生 —— 压暗 + 按 `SIDE_ALPHA` 半透明，
-	## 且透明度**跟着顶面的透明度走**（`top.a` 是乘数）。
-	## ★ 为什么"跟着顶面走"这条关系必须成立：提子升空时顶面一路淡出，若侧壁恒不透明，
-	##   最后一帧会剩下一圈**没有顶面的墙裙**（看着像块空壳）；顶面淡、侧壁一起淡才干净。
-	## ★★ 顶面色是**唯一入口**：`_hover_side_color()` 与 `_draw()` ②b（下落 / 提子）都走这里。
-	func _side_color_for(top: Color) -> Color:
-		var w: Color = top.darkened(SIDE_DARKEN)
-		w.a = clampf(SIDE_ALPHA * top.a, 0.0, 1.0)
-		return w
-
-	## 悬浮预览的侧壁颜色 —— `_draw()` 与 `--settest`「厚度可辨 / 半透明」**共用本函数**。
-	## ★★ 为什么必须抽出来：这条判据原先在自检里**自己另算了一遍** `hbase.darkened(SIDE_DARKEN)`，
-	##   于是把实现改成 `darkened(0.0)`（厚度感消失）时，判据手里的"参考答案"还是常量 0.35
-	##   ⇒ **照旧全绿**（2026-09-29 阴性对照 N8 实测：唯一一条没牙齿的）。判据必须读**实现本身**
-	##   —— 这正是 §"单一真源"那条纪律：自检另抄一份公式 = 没测那条公式。
-	## ★ 顶面色要先按预览透明度常量打折再交给 `_side_color_for()` —— 于是
-	##   「顶面调淡 ⇒ 侧壁跟着淡」这条关系在预览上也成立，而不是写死一个 alpha 常量。
-	func _hover_side_color() -> Color:
-		var base: Color = PIECE_BLACK if _turn == 1 else PIECE_WHITE
-		base.a = _hover_state()["alpha"]
-		return _side_color_for(base)
-
-	## 画一颗棋子的**形象** —— 两套画法在这里**唯一分叉**。
-	##   · 面模式：整块菱形染色 + 轮廓（`_draw_cell`）；
-	##   · 图模式：**圆**，圆心 `_centers[k]`、半径 `_round_r`，走 `BoardPanel.round_stone()` ——
-	##     与对局盘**同一个实现**，描边宽度/同色压暗/alpha 跟随这些细节不会再各漂一份。
-	## ★ `off` 对两边都是"整颗抬离"，语义一致（下落 / 提子升空 / 悬浮）。
-	## ★ 调用点只有三处，与对局盘的两遍画序一一对应（落定 / 离位 / 悬浮）。
-	func _paint_stone(k: int, fill: Color, off: Vector2) -> void:
-		if k < 0 or k >= _centers.size():
-			return
-		if GameConfig.graph_mode:
-			BoardPanel.round_stone(self, _centers[k] + off, fill, _round_r)
-		else:
-			_draw_cell(_polys[k], fill, off)
-
-	## 画一格（多边形填充 + 轮廓）。`off` = 抬高位移（悬浮/下落用），零位移时直接原地画。
-	func _draw_cell(pts: PackedVector2Array, fill: Color, off: Vector2) -> void:
-		var moved := pts
-		if off != Vector2.ZERO:
-			moved = PackedVector2Array()
-			for p in pts:
-				moved.push_back(p + off)
-		draw_colored_polygon(moved, fill)
-		var closed := PackedVector2Array(moved)
-		closed.append(moved[0])
-		draw_polyline(closed, GameConfig.line_color, _line_w, true)
-
-	## 悬浮预览的抬高量 = 落子下落的起点高度（**同一个数**，别各写一份）。
-	func _drop_h() -> float:
-		return maxf(4.0, _arm * ARM_R_RATIO * DROP_RATIO)
-
-	## 落子下落的瞬时状态：`k` = **已过**比例 0→1（0 = 刚点下、还在空中；1 = 已落定）。
-	## 公式与对局盘 `_place_drop_state()` 逐字同源（`1-tt²` 加速下落、透明度**线性**涨到实心）。
-	func _drop_state(k: float) -> Dictionary:
-		var tt := clampf(k, 0.0, 1.0)
-		return {
-			"off": Vector2(0.0, -_drop_h() * (1.0 - tt * tt)),
-			"alpha": lerpf(HOVER_ALPHA, 1.0, tt),
-		}
-
-	## 提子消散的瞬时状态：`k` = **已过**比例 0→1（0 = 刚被提、棋子还在原格；1 = 已升空散尽）。
-	## 公式与对局盘 `_capture_fade_state()` 逐字同源 —— 2026-09-29 用户口令
-	## 「把提子也改成向上平移淡出」：与落子成**镜像**（落子从上方落下 + 由淡转实，
-	## 提子**向上升走** + 由实转无），高度复用**同一个** `_drop_h()`（提子终点 == 落子起点）。
-	## ★ 缓动取先快后慢 `1-(1-t)²`，**不是**下落曲线的时间反演：反演会把位移全挤进最后 30%，
-	##   而那时 alpha 已经 ≈0.2 ⇒ 肉眼只剩"原地淡出"，等于没平移（`--settest` 钉死
-	##   「半途至少走完 40% 行程」）。
-	func _fade_state(k: float) -> Dictionary:
-		var tt := clampf(k, 0.0, 1.0)
-		var back := 1.0 - tt
-		return {
-			"off": Vector2(0.0, -_drop_h() * (1.0 - back * back)),
-			"alpha": 1.0 - tt,
-		}
-
-	## 悬浮预览的位移与不透明度。★ 必须**逐位等于** `_drop_state(0.0)` —— 这是
-	## 「落子就是这块预览往下落」的全部内容，由 `--settest` 交叉断言。
-	## 故意**不**写成 `_drop_state(0.0)` 的转发：那样「两边一致」就成了废话（同一个函数），
-	## 谁改了下落曲线都不会被发现。两条表达式各写一份、由自检钉在一起，才叫不变量。
-	func _hover_state() -> Dictionary:
-		return {"off": Vector2(0.0, -_drop_h()), "alpha": HOVER_ALPHA}
-
-	## 此刻是否该显示悬浮预览（`_draw()` 与 `--settest` 共用 ⇒ 自检测的是真门槛）。
-	func _hover_visible() -> bool:
-		return _hover >= 0 and _hover < CELLS and _can_place(_hover)
-
-	## 试摆：点空格落子（黑先、黑白交替），点已有子则提回（轮次退回该色）；
-	## 鼠标移动则更新悬浮预览格（与对局盘同一套交互语言）。
-	func _gui_input(event: InputEvent) -> void:
-		if event is InputEventMouseMotion:
-			var mm := event as InputEventMouseMotion
-			if _polys.size() != CELLS:
-				_rebuild_polys()      # 尚未绘制过（headless 下可能没走 _draw）也能命中
-			var h := -1
-			for i in _polys.size():
-				if Geometry2D.is_point_in_polygon(mm.position, _polys[i]):
-					h = i
-					break
-			if h != _hover:           # 变了才重绘：每帧都重绘白烧 GPU
-				_hover = h
-				queue_redraw()
-			return
-		var mb := event as InputEventMouseButton
-		if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
-			return
-		if _polys.size() != CELLS:
-			_rebuild_polys()          # 尚未绘制过（headless 下可能没走 _draw）也能命中
-		if _marks.size() != CELLS:
-			_marks.resize(CELLS)
-		for i in _polys.size():
-			if Geometry2D.is_point_in_polygon(mb.position, _polys[i]):
-				if _marks[i] == 0:
-					_place(i)          # 落子（含提掉对方无气块、自杀手判定）
-				else:
-					_lift(i)           # 手动提回（试摆撤销）
-				queue_redraw()
-				accept_event()
-				return
-
-	## 鼠标移出预览盘 → 收掉悬浮鬼影（没有 motion 事件来纠正它了）
-	func _notification(what: int) -> void:
-		if what == NOTIFICATION_MOUSE_EXIT and _hover != -1:
-			_hover = -1
-			queue_redraw()
-
-	## 邻接：五菱星里相邻两块共享一条从中心出发的辐条 → 5 个格子首尾相接成一个环。
-	func _neighbors(i: int) -> Array[int]:
-		return [(i + 1) % CELLS, (i + CELLS - 1) % CELLS]
-
-	## 同色连通块的气 = 相邻空点的个数（去重）
-	func _group_libs(start: int, color: int) -> int:
-		if _marks[start] != color:
-			return 0
-		var seen := {}
-		var stack: Array[int] = [start]
-		var libs := {}
-		while not stack.is_empty():
-			var i: int = stack.pop_back()
-			if seen.has(i):
-				continue
-			seen[i] = true
-			for j in _neighbors(i):
-				if _marks[j] == 0:
-					libs[j] = true
-				elif _marks[j] == color and not seen.has(j):
-					stack.append(j)
-		return libs.size()
-
-	## 这一手是否成立（空点 + 落子后本方串有气，或能提掉对方无气块）。
-	## ★ `_place()` 与悬浮预览**共用同一个判据** —— 否则会出现「预览亮着、点下去没反应」
-	## （与对局盘 `_place_block_reason()` / `can_place_at()` 同一条纪律）。只读、无副作用。
-	func _can_place(i: int) -> bool:
-		if i < 0 or i >= CELLS or _marks.size() != CELLS or _marks[i] != 0:
-			return false
-		var me := _turn
-		var opp := 3 - me
-		var save: int = _marks[i]
-		_marks[i] = me
-		var ok := false
-		for j in _neighbors(i):
-			if _marks[j] == opp and _group_libs(j, opp) == 0:
-				ok = true        # 能提到子 → 提掉的点就是我的气
-				break
-		if not ok:
-			ok = _group_libs(i, me) > 0
-		_marks[i] = save
-		return ok
-
-	## 落子：先判成立（判据与悬浮预览同源），再提掉对方无气的块。
-	## ★ 两遍：**先收集**被提的格子（`_collect_group`，只清 marks），再**统一记录动画**
-	##   （`_record_captures`，按波前层摊开起手时刻）—— 因为"从哪颗开始提"要先知道**全量**
-	##   被提集合才能算层号（同对局盘 `_capture_depths()` 的口径）。
-	func _place(i: int) -> void:
-		if not _can_place(i):
-			return               # 自杀手：预览里不提示，直接不成立
-		var me := _turn
-		var opp := 3 - me
-		_marks[i] = me
-		var taken: Array[int] = []
-		for j in _neighbors(i):
-			if _marks[j] == opp and _group_libs(j, opp) == 0:
-				_collect_group(j, opp, taken)
-		_record_captures(i, taken, opp)
-		_fade[i] = {"t": ANIM_TIME, "dur": ANIM_TIME, "in": true, "col": me}
-		_turn = opp
-
-	## 收集一整块被提的格子（连同色连通块），并立刻清空 marks。**不写动画**（见 `_place()`）。
-	func _collect_group(start: int, color: int, out: Array[int]) -> void:
-		var stack: Array[int] = [start]
-		var seen := {}
-		while not stack.is_empty():
-			var i: int = stack.pop_back()
-			if seen.has(i) or _marks[i] != color:
-				continue
-			seen[i] = true
-			_marks[i] = 0
-			out.append(i)
-			for j in _neighbors(i):
-				if _marks[j] == color:
-					stack.append(j)
-
-	## 把被提的格子记成"向上平移淡出"的动画：起手 = 落子动画时长 + **本颗所在波前层**的偏移。
-	## ★★ 2026-09-29 用户口令「一次提走多个棋子时，从对方所下棋子旁边的子开始被提走，接着它旁边的子
-	##   被提走，依次提完；整个提子过程限制在一定时间内」——口径与对局盘
-	##   `place_stone()` 的提子记录**逐字同源**（`_capture_depths()` / `_capture_wave_start()`）。
-	func _record_captures(placed: int, ids: Array[int], color: int) -> void:
-		if ids.is_empty():
-			return
-		var depths: Dictionary = _capture_depths(placed, ids)
-		var wave_max: int = _capture_wave_max(depths)
-		for i in ids:
-			var wave: int = int(depths.get(i, 0))
-			_fade[i] = {"t": ANIM_TIME, "dur": ANIM_TIME, "in": false, "col": color,
-				"delay": ANIM_TIME + _capture_wave_start(wave, wave_max),
-				"wave": wave, "wave_max": wave_max}
-
-	## 整段提子过程的**总时长**（含地板：小于单颗时长连一颗都放不完）。
-	## ★ 与对局盘 `_capture_total_time()` 同口径；`_capture_wave_start()` 与自检都只能问它。
-	func _capture_total_time() -> float:
-		return maxf(ANIM_TIME, CAPTURE_TOTAL_TIME)
-
-	## 第 `wave` 层（`wave_max` = 最深层层号）的**起手偏移**（秒，不含"等落子动画"那一段）。
-	## ★★ 归一化 `wave / wave_max` = "总时长封顶"的全部关键：第 0 层偏移 0、最深层偏移
-	##   `总时长 - 单颗时长` ⇒ 最深层刚好在总时长处散尽，且**与层数无关**。
-	##   写成 `spread * wave` 时长就随串长线性爆炸（阴性对照守这一条）。与对局盘逐字同源。
-	func _capture_wave_start(wave: int, wave_max: int) -> float:
-		if wave_max <= 0:
-			return 0.0
-		return maxf(0.0, _capture_total_time() - ANIM_TIME) * float(wave) / float(wave_max)
-
-	## 被提的每颗格子离**刚落那一手**有几层（BFS，只在被提集合里搜）。
-	## ★ 口径与对局盘 `_capture_depths()` 同源：第 0 层 = 与落点相邻的被提格。
-	## ⚠️ 不能靠 `_marks` 判连通 —— `_collect_group()` 已经把子清空了（同那族"复算 board
-	##   导致分支不可达"的坑），只能靠 `_neighbors()` + "在不在被提集合里"。
-	func _capture_depths(placed: int, ids: Array[int]) -> Dictionary:
-		var depth: Dictionary = {}
-		if ids.is_empty():
-			return depth
-		var want: Dictionary = {}
-		for i in ids:
-			want[i] = true
-		var frontier: Array[int] = []
-		for i in ids:
-			if _neighbors(i).has(placed):
-				depth[i] = 0
-				frontier.append(i)
-		if frontier.is_empty():      # 兜底：宁可"同时提"，也绝不丢下一颗不提（漏动画是静默的）
-			for i in ids:
-				depth[i] = 0
-			return depth
-		var d := 0
-		while not frontier.is_empty() and depth.size() < ids.size():
-			d += 1
-			var next: Array[int] = []
-			for f in frontier:
-				for nb in _neighbors(f):
-					if want.has(nb) and not depth.has(nb):
-						depth[nb] = d
-						next.append(nb)
-			frontier = next
-		for i in ids:
-			if not depth.has(i):
-				depth[i] = d
-		return depth
-
-	## 本手提子的最深层层号（只提一层时为 0）。
-	func _capture_wave_max(depths: Dictionary) -> int:
-		var mx := 0
-		for v in depths.values():
-			mx = maxi(mx, int(v))
-		return mx
-
-	## 某颗被提格子**整段动画结束的时刻**（相对"落子动画起手"的时间轴，秒）—— 自检据此断言封顶。
-	func _capture_end_time(wave: int, wave_max: int) -> float:
-		return ANIM_TIME + _capture_wave_start(wave, wave_max) + ANIM_TIME
-
-	## 手动提回（点已落子的格子）：同样走向上平移淡出，轮次退回被提的那一色。
-	## ⚠️ 这里**不加 delay**：它没有"伴随的落子动画"要等（delay 的语义是"等落子动画走完"，
-	##    对局盘侧没有这条路径，菜单侧这个交互是独一份）⇒ 点下去立刻开始升空。
-	func _lift(i: int) -> void:
-		var c: int = _marks[i]
-		_marks[i] = 0
-		_fade[i] = {"t": ANIM_TIME, "dur": ANIM_TIME, "in": false, "col": c}
-		_turn = c
-
-	## 显式开帧处理：内部类也要，否则 _process 不跑 → 落子颜色卡在渐显起点（等于看不见落子）
-	func _ready() -> void:
-		set_process(true)
-
-	## 逐帧推进落子/提子动画（有动画才重绘，空闲时不额外开销）
-	func _process(delta: float) -> void:
-		if _fade.is_empty():
-			return
-		for k in _fade.keys():
-			var f: Dictionary = _fade[k]
-			# ★ 提子动画**排在落子动画之后**：`delay` 没走完就只推 delay、不动 `t` ——
-			#   于是 `t` 一直是满的 ⇒ `_fade_state()` 算出来必然是"原格 + 不透明"
-			#   （被提的子先原样停着），delay 归零才开始升空淡出。两段天然串行。
-			# ★★ 时间必须**结转**（与对局盘 `_process` 同口径）：一帧的 delta 比剩余 delay 长时，
-			#    多出来的那段要落到 `t` 上。写成"直接 continue"会把多余时间整段吞掉 ——
-			#    平时一帧 1/60s 看不出来，一次推一大段就会变成"提子永远不动"（对局盘实测踩过）。
-			var dt := delta
-			var dl := float(f.get("delay", 0.0))
-			if dl > 0.0:
-				var used: float = minf(dl, dt)
-				dl -= used
-				dt -= used
-				f["delay"] = dl
-			f["t"] = f["t"] - dt
-			if f["t"] <= 0.0:
-				_fade.erase(k)
-		queue_redraw()
-
-## 预设切换后刷新预览（避免显示旧值）
-func _sync_appearance_controls() -> void:
-	_update_appearance_preview()
-
-func _update_appearance_preview() -> void:
-	if is_instance_valid(_appr_preview_bg):
-		_appr_preview_bg.color = GameConfig.bg_color * GameConfig.bg_brightness
-	if is_instance_valid(_appr_preview_board):
-		_appr_preview_board.queue_redraw()   # 迷你棋盘自绘时直接读 GameConfig
 
 ## 设置页文字颜色随背景明度反转（浅背景→深字，深背景→浅字）
+## ★★ 2026-11-11：**只有这里**传 `SET_NATIVE_ICON_SCALE`（放大开关胶囊 / 滑条手柄）。
+##   换主题时 `_apply_appearance()` → `_refresh_page_ink()` → 本函数 ⇒ 图标会从
+##   `ThemeDB` 默认主题重新取源、重新上色、重新放大，**不会**叠乘（见 game_config 那边的注）。
+##   ⚠️ 棋谱页 / 对弈页**故意不传**（走默认 1.0）：那里的控件尺寸是各自布局算过的，
+##     跟着放大要么挤掉一行、要么把面板顶宽 —— 而用户这条口令说的只是**设置页**。
 func _refresh_settings_ink() -> void:
 	if not is_instance_valid(_settings_root):
 		return
 	var ink := GameConfig.ink_color()
 	var accent := GameConfig.accent_color()
-	_apply_ink_recursive(_settings_root, ink, accent)
+	_apply_ink_recursive(_settings_root, ink, accent, SET_NATIVE_ICON_SCALE)
 
 ## 棋谱面板同理。★ 为什么单独一条而不是把两棵树塞进一个循环：
 ##   两个面板**永远只有一个存在**（切页时另一个已销毁），写成一个循环反而要多处理
@@ -8878,11 +9069,8 @@ func _records_ui_self_test() -> void:
 		if not human_ids.has(str(h0)):
 			sample_split = false
 	# 交互面：**真按按钮**绕一圈（不是直改 `_rec_kind`），逐档量条数并核对按钮字
-	var btn_present: bool = _rec_kind_btn != null and is_instance_valid(_rec_kind_btn)
-	_rec_kind = REC_KIND_ALL
-	if btn_present:
-		(_rec_kind_btn as Button).text = REC_KIND_LABELS[_rec_kind]
-	_rec_rebuild_rows()
+	var btn_present: bool = _rec_kind_opt != null and is_instance_valid(_rec_kind_opt)
+	_set_rec_kind(REC_KIND_ALL)
 	var got_all: int = _rec_filtered().size()
 	var got_human: int = -1
 	var got_machine: int = -1
@@ -8890,8 +9078,13 @@ func _records_ui_self_test() -> void:
 	var cycled_back: bool = false
 	if btn_present:
 		for _i in REC_KIND_COUNT:
-			(_rec_kind_btn as Button).pressed.emit()
-			if (_rec_kind_btn as Button).text != REC_KIND_LABELS[_rec_kind]:
+			# ★ 走**与玩家点击同一条**信号（`item_selected`）：直改 `_rec_kind` 只证明"状态能改"，
+			#   证明不了"下拉接了活"。逐档还要核**选中态**跟着走 —— 下拉显示的文字由引擎按
+			#   选中项渲染，我们自己不再写它（旧口径那条 `text` 断言已无对象，改成 `.selected`）。
+			var next_idx: int = (_i + 1) % REC_KIND_COUNT
+			_rec_kind_opt.select(next_idx)
+			_rec_kind_opt.item_selected.emit(next_idx)
+			if _rec_kind_opt.selected != _rec_kind:
 				label_ok = false
 			if _rec_kind == REC_KIND_HUMAN:
 				got_human = _rec_filtered().size()
@@ -8903,20 +9096,13 @@ func _records_ui_self_test() -> void:
 	#   阳性 = 在「机器对局」与「全部」档下**各命中 1 条**。
 	#   ★ 没有阳性那两半，"搜索功能本身坏了"也会让阴性通过 —— 那是恒真式。
 	_rec_kind = REC_KIND_HUMAN
-	if btn_present:
-		(_rec_kind_btn as Button).text = REC_KIND_LABELS[_rec_kind]
+	_sync_rec_kind_opt()
 	_rec_search.text = "种子%d" % machine_seed
 	_rec_rebuild_rows()
 	var neg_human: int = _rec_filtered().size()
-	_rec_kind = REC_KIND_MACHINE
-	if btn_present:
-		(_rec_kind_btn as Button).text = REC_KIND_LABELS[_rec_kind]
-	_rec_rebuild_rows()
+	_set_rec_kind(REC_KIND_MACHINE)
 	var pos_machine: int = _rec_filtered().size()
-	_rec_kind = REC_KIND_ALL
-	if btn_present:
-		(_rec_kind_btn as Button).text = REC_KIND_LABELS[_rec_kind]
-	_rec_rebuild_rows()
+	_set_rec_kind(REC_KIND_ALL)
 	var pos_all: int = _rec_filtered().size()
 	_rec_search.text = ""
 	_rec_rebuild_rows()
@@ -9089,7 +9275,7 @@ func _records_ui_self_test() -> void:
 	#   **是判据的期望值错了，不是面板错了**。这类"红在判据自己"的账本工程记得很多
 	#   （`rules.md` §71 同族）：**看到红先问"我的期望值是不是绑了一个会变的东西"**。
 	var want_pfx: Array[String] = ["导出 SGF", "导出 JSON", "导入 JSON", "删除所选",
-		REC_SORT_LABELS[_rec_sort], REC_KIND_LABELS[_rec_kind], "复盘", "全选"]
+		REC_SORT_LABELS[_rec_sort], "复盘", "全选"]
 	var miss_txt: Array[String] = []
 	var nowire_txt: Array[String] = []
 	for wt in want_pfx:
@@ -9129,15 +9315,18 @@ func _records_ui_self_test() -> void:
 		_rec_cycle_sort()
 	# 真按「分类」：档位必须真的往前走（与「排序」同款）。★ 与 ⑥b 分工：
 	#   ⑥b 量的是"三档筛出来的**内容**对不对"（计数 + 样本归属 + 阴性/阳性）；
-	#   这里量的是"这块**按钮**接上了没有"（存在性那条只看信号有没有连接，连接了但回调
+	#   这里量的是"这块**控件**接上了没有"（存在性那条只看信号有没有连接，连接了但回调
 	#   什么都没干照样绿）。两条各管一半，合成才等于"用户点得到且点得对"。
+	# ★ 2026-11-09：分类已是**下拉**，不是"按文本找按钮"能覆盖的对象（下拉项不是按钮）
+	#   ⇒ 它从 `want_pfx` 那张表里退出，改由下面这一段单独量。
 	var kind_before: int = _rec_kind
 	var kind_live: bool = false
-	if btns.has(REC_KIND_LABELS[_rec_kind]):
-		(btns[REC_KIND_LABELS[_rec_kind]] as Button).pressed.emit()
-		kind_live = _rec_kind != kind_before and _rec_kind == (kind_before + 1) % REC_KIND_COUNT
-	while _rec_kind != kind_before:
-		_rec_cycle_kind()
+	if _rec_kind_opt != null and is_instance_valid(_rec_kind_opt):
+		var want_kind: int = (kind_before + 1) % REC_KIND_COUNT
+		_rec_kind_opt.select(want_kind)
+		_rec_kind_opt.item_selected.emit(want_kind)
+		kind_live = _rec_kind == want_kind and _rec_kind_opt.selected == want_kind
+	_set_rec_kind(kind_before)
 	# 真按「全选」：`button_pressed` 的 **setter 会发 `toggled`**（Godot 正为此留了
 	#   `set_pressed_no_signal()`）⇒ 这条真的走了一遍"用户点全选"的路，
 	#   比只查"信号有没有连接"更有牙齿（连接了但回调里什么都没干，也照样会被这条抓住）。
@@ -9163,6 +9352,13 @@ func _records_ui_self_test() -> void:
 		ok = false
 		print("[rectest]   ✗ 细节：缺按钮=%s｜未接线=%s"
 			% [str(miss_txt), str(nowire_txt)])
+
+	# ⚰️ 2026-11-15：这里原有 **⑬a~⑬e「棋谱页的残局页签」五条判据** —— 用户口令
+	#   「这样不是很容易找到，还是按照之前的在底栏放5个按钮吧」⇒ 残局拆成**独立页**，
+	#   页签机制整族删除 ⇒ 这五条没有对象。
+	#   ★ 它们守的四件事**没有消失**，只是搬了家：题目行数 == 题库真源 / 选中唯一 /
+	#     点行真换题 / 底栏第五档在位且落地到残局页 —— 现在是 `--eguitest` ①②③ 与
+	#     `--menutest` ①a（五词期望清单）。删判据的前提是"有别人接着守"，不是"不测了"。
 
 	# ---- 清理：把本次造的 + 导入的一起删掉（判据不许往自检盘里堆垃圾）----
 	for id in made:
@@ -9190,6 +9386,100 @@ func _records_ui_self_test() -> void:
 		ok = false
 	print("[rectest] 结论：%s" % ("通过 ✓" if ok else "失败 ✗ 棋谱库面板不对"))
 	get_tree().quit()
+
+
+# ====== 自检（--eguitest）：残局页（底栏第二档） ======
+##
+## 用户口令「这样不是很容易找到，还是按照之前的在底栏放5个按钮吧」⇒ 残局从"棋谱页的页签"
+## 改成**底栏第二档的独立页**。本自检守"入口 → 页面 → 列表 → 开局"这条链上的四件事：
+##   ① 底栏那瓣真的在、且**真按它**能走到残局页（从底栏回调出发，不直呼 `_set_page`）；
+##   ② 入口名 == 落地页标题（叫两个名字时用户会以为点进去的是别的地方）；
+##   ③ 题目行数 == `EndGame.list_all()` 条数（读题库真源、不写死 5）+ 点行真换题、选中唯一；
+##   ④ 空题库 ⇒「开始残局」置灰，且残局页**不画**棋谱空态那行浮字
+##      （那行字走 `_draw()`，控件树上看不见 —— 11-15 上一版就是这么漏掉一道碎字的）。
+## ★ 与 `--rectest` 的分工：那边管棋谱库，这边管残局页。**别把这条塞进 `--rectest`**：
+##   残局已经不是棋谱页的一部分了，塞过去就是"判据范围 ≠ 被测量物范围"（绿着错）。
+## ⚠️ 全在自检盘上跑（`endgames_selftest/`），不碰玩家题库。
+func _endgame_page_self_test() -> void:
+	var ok := true
+	print("[eguitest] ===== 死活题页（底栏第二档）=====")
+	# —— ① 底栏那瓣：存在 + 真按它走到残局页 ——
+	_set_page(PAGE_MAIN)
+	var nav_eg: Dictionary = {}
+	for it in _footer_row_items():
+		if str(it["label"]) == "死活题":
+			nav_eg = it
+			break
+	var hit1: bool = not nav_eg.is_empty() and int(nav_eg.get("page_id", -1)) == PAGE_ENDGAME
+	var went1: bool = false
+	if hit1:
+		(nav_eg["cb"] as Callable).call()      # 走**真实回调** —— 底栏砖按下去走的就是它
+		went1 = _page == PAGE_ENDGAME
+	var c1: bool = hit1 and went1
+	print("[eguitest] ① 底栏「死活题」砖在位（page_id=%s）且按下真到死活题页：在=%s 到了=%s → %s"
+		% [str(nav_eg.get("page_id", "无")), str(hit1), str(went1), "✓" if c1 else "✗"])
+	if not c1:
+		ok = false
+	# —— ② 入口名 == 落地页标题 ——
+	var c2: bool = _title.text == "死活题"
+	print("[eguitest] ② 入口叫「死活题」，落地页标题也是「死活题」：实际「%s」→ %s"
+		% [_title.text, "✓" if c2 else "✗"])
+	if not c2:
+		ok = false
+	# —— ③a 行数 == 题库真源 ——
+	var all3: Array = EndGame.list_all()
+	var rows3: int = _eg_rows_box.get_child_count() \
+		if _eg_rows_box != null and is_instance_valid(_eg_rows_box) else -1
+	var c3a: bool = rows3 == all3.size() and not all3.is_empty()
+	print("[eguitest] ③a 题目行数 == `EndGame.list_all()`（自检盘题库须非空）：行=%d 题库=%d → %s"
+		% [rows3, all3.size(), "✓" if c3a else "✗"])
+	if not c3a:
+		ok = false
+	# —— ③b 点第二行真换题 + 选中行恰好一条 ——
+	var btns3: Array = []
+	if _eg_rows_box != null and is_instance_valid(_eg_rows_box):
+		for c3 in _eg_rows_box.get_children():
+			if c3 is Button:
+				btns3.append(c3)
+	var pick3: bool = false
+	if btns3.size() >= 2 and _eg_list.size() >= 2:
+		var want3: String = str((_eg_list[1] as Dictionary).get("id", ""))
+		(btns3[1] as Button).pressed.emit()
+		# 行重建是 `call_deferred`（不在信号源上删自己）⇒ 判据自己补一次同步重建；
+		# `_eg_rebuild_rows()` 幂等（先清后填），补这一下不会造出第二份状态。
+		_eg_rebuild_rows()
+		pick3 = _eg_sel_id == want3 and not _eg_current().is_empty()
+	var sel3: int = 0
+	if _eg_rows_box != null and is_instance_valid(_eg_rows_box):
+		for c3 in _eg_rows_box.get_children():
+			if c3 is Button and String((c3 as Button).get_meta(
+					GameConfig.BTN_META_STATE, "")) == GameConfig.BTN_STATE_SELECTED:
+				sel3 += 1
+	var c3b: bool = pick3 and sel3 == 1
+	print("[eguitest] ③b 按某一行真的换题 · 选中行恰好一行：换题=%s 选中行=%d（题库 %d 道）→ %s"
+		% [str(pick3), sel3, _eg_list.size(), "✓" if c3b else "✗"])
+	if not c3b:
+		ok = false
+	# —— ④ 空题库：按钮置灰 + 不画棋谱空态浮字（量完立刻还原）——
+	var bak_list: Array = _eg_list.duplicate()
+	var bak_id: String = _eg_sel_id
+	_eg_list = []
+	_eg_sel_id = ""
+	_sync_eg_state()          # 唯一派生点：状态行与按钮可用性同源
+	var grey4: bool = _eg_go_btn != null and is_instance_valid(_eg_go_btn) and _eg_go_btn.disabled
+	var hint4: Dictionary = _empty_hint()
+	_eg_list = bak_list
+	_eg_sel_id = bak_id
+	_eg_rebuild_rows()        # 还原（行 + 状态行 + 按钮可用性）
+	var c4: bool = grey4 and hint4.is_empty()
+	print("[eguitest] ④ 空题库 ⇒「开始做题」置灰 · 且不画棋谱空态浮字：置灰=%s 浮字=%s → %s"
+		% [str(grey4), ("空" if hint4.is_empty() else "有「%s」" % str(hint4.get("text", ""))),
+			"✓" if c4 else "✗"])
+	if not c4:
+		ok = false
+	_set_page(PAGE_MAIN)
+	print("[eguitest] 结论：%s" % ("通过 ✓" if ok else "失败 ✗ 死活题页不对"))
+	get_tree().quit(0 if ok else 1)
 
 
 ## 在**列表**里找 `ids` 各自的下标（找不到记 -1）。给排序判据量"样本三者的相对次序"用。
@@ -9260,16 +9550,21 @@ func _rec_strictly(pos: Array, up: bool) -> bool:
 ##    两者是不同的真源 —— 把 Button 加进来会把按钮字色刷成"对着页面底算的颜色"，
 ##    压在按钮底上可能不达标（浅色主题下按钮底是浅褐、页面墨色是近黑 ⇒ 碰巧还行，
 ##    深色主题下按钮底是荧光色、页面墨色是近白 ⇒ 就可能翻车）。这一条由 `--menutest` ⑮ 守。
-func _apply_ink_recursive(node: Node, ink: Color, accent: Color) -> void:
-	_ink_apply_control(node, ink, accent)
+## ★★ `icon_scale`（2026-11-11）：把开关胶囊 / 滑条手柄的**图标**放大（设置页用，
+##   用户口令「把开关、滑条尺寸调大一点」）。见 `GameConfig.style_theme_native_body()` 的注。
+##   ⚠️ 必须是**参数**而不是"在这个函数里判当前是哪一页"：
+##     本函数同时服务设置页 / 棋谱页 / 对弈页，判页号会让"谁该大"变成藏在深处的隐式条件；
+##     而调大只是**设置页**的排版决定 ⇒ 由调用方（`_refresh_settings_ink()`）显式给。
+func _apply_ink_recursive(node: Node, ink: Color, accent: Color, icon_scale: float = 1.0) -> void:
+	_ink_apply_control(node, ink, accent, icon_scale)
 	for child in node.get_children():
-		_apply_ink_recursive(child, ink, accent)
+		_apply_ink_recursive(child, ink, accent, icon_scale)
 
 ## 给**单个**控件套当前主题的墨色。从 `_apply_ink_recursive()` 里提出来，是因为
 ## **运行期新建**的控件（棋谱页每次筛选/排序都会重建一整批行）也要就地套一次 ——
 ## 那种"建完才刷"的写法在增量建控件的地方必然漏（本轮实测：棋谱页的「全选」是灰字）。
 ## ★ 返回 true 表示这个控件被本函数管（含"故意不管"的 Button 之外的类型）。
-func _ink_apply_control(node: Node, ink: Color, accent: Color) -> bool:
+func _ink_apply_control(node: Node, ink: Color, accent: Color, icon_scale: float = 1.0) -> bool:
 	if node is Label:
 		var lbl := node as Label
 		lbl.add_theme_color_override("font_color", accent if bool(lbl.get_meta("group", false)) else ink)
@@ -9280,12 +9575,12 @@ func _ink_apply_control(node: Node, ink: Color, accent: Color) -> bool:
 		for k in ["font_color", "font_hover_color", "font_pressed_color",
 				"font_hover_pressed_color", "font_focus_color"]:
 			(node as Button).add_theme_color_override(k, ink)
-		GameConfig.style_theme_native_body(node as Control, _page_surface())
+		GameConfig.style_theme_native_body(node as Control, _page_surface(), icon_scale)
 		return true
 	if node is Slider or node is ScrollBar:
 		# 滑杆 / 滚动条：本体**全部**在引擎的样式盒与图标里（轨道、手柄、槽、滑块）⇒ 整支重上色。
 		# ★ 这两族没有"文字"这一层，所以只有这一个入口（与勾选框不同）—— 一句话说得清的分工。
-		GameConfig.style_theme_native_body(node as Control, _page_surface())
+		GameConfig.style_theme_native_body(node as Control, _page_surface(), icon_scale)
 		return true
 	if node is ScrollContainer:
 		# ★★ 为什么必须在这里单独取（2026-10-15 踩到）：`ScrollContainer` 的两条滚动条是**内部
@@ -9365,32 +9660,88 @@ func _ui_label(text: String, size: int = 22) -> Label:
 	l.add_theme_color_override("font_color", GameConfig.ink_color())
 	return l
 
-# 分组标题（强调色，颜色随背景明度自适应；文字居中）
+# 分组标题（强调色，颜色随背景明度自适应）
+## ★★ 2026-11-11 改**左对齐**（用户口令「设置选项排版整齐一点」）。原来是居中：
+##   居中的标题和下面左对齐的行标签**不共一条基线**，那一处的参差在截图里最显眼
+##   （`_shot_settings` 前后对比：一个"声音"浮在列中央，下面全是左对齐的行）。
+##   ★ 只剩**设置页**在用本函数（`/grep` 过：声音 / 语音 / 显示 / 外观 四处），
+##     所以对齐口径改在这里是"一处写、一处读"，不是悄悄影响了别的页。
 func _ui_group_label(text: String) -> Label:
-	var l := _ui_label(text, 26)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var l := _ui_label(text, 24)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	l.set_meta("group", true)
 	l.add_theme_color_override("font_color", GameConfig.accent_color())
 	return l
 
-# 轻量临时提示（秒后自动消失），用于设置页操作反馈
-func _tip(msg: String) -> void:
-	var t := Label.new()
-	t.text = msg
-	t.add_theme_font_size_override("font_size", 18)
-	t.add_theme_color_override("font_color", _accent)
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	# 标题是 60px 大字、垂直居中于 26~132（实际文字约占 43~115）→ 提示贴最顶才不会压到标题
-	t.position.y = 8.0
-	add_child(t)
-	var tw := Timer.new()
-	tw.wait_time = 2.5
-	tw.one_shot = true
-	tw.timeout.connect(func() -> void:
-		t.queue_free(); tw.queue_free())
-	add_child(tw)
-	tw.start()
+## 设置页的**一行**：`标签列(定宽) | 控件列(伸展) | 尾列(定宽)`。
+## 返回 `[row, mid, tail]`：主控件塞 `mid`（会伸展），数值 / 操作塞 `tail`。
+## ★★ 为什么三列定宽（2026-11-11「设置选项排版整齐一点」）：
+##   改造前每行是现搭的 `HBoxContainer`，控件起点**跟着标签长短漂** —— 实测
+##   「音乐」滑条 x=263、「音效音量」滑条 x=303、「自动播放音乐」开关 x=348，
+##   三条基线三个位置；右侧百分比宽度还各不相同（"关" vs "45%"）⇒ 滑条**右端**也不齐。
+##   定宽标签列 + 定宽尾列把"左端"和"右端"各钉成一条线，多加一行也不会重新漂。
+## ★ `tip` 挂在**标签**上而不是整行（鼠标自然会停在名字上）—— 2026-11-11「删掉设置页里的
+##   冗余说明」之后，说明从屏幕上消失、改由 tooltip 承载（与 2026-11-10「不出现在屏幕上即可」同一条纪律）。
+func _ui_setting_row(text: String, tip: String = "") -> Array:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", int(SET_ROW_GAP))
+	row.custom_minimum_size = Vector2(0.0, SET_ROW_H)
+	var lb := _ui_label(text, SET_LABEL_FS)
+	lb.custom_minimum_size = Vector2(SET_LABEL_W, 0.0)
+	lb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if tip != "":
+		lb.tooltip_text = tip
+		# ★ Label 默认 `MOUSE_FILTER_IGNORE` ⇒ **收不到鼠标** ⇒ tooltip 永远不弹（静默）。
+		lb.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.add_child(lb)
+	var mid := HBoxContainer.new()
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid.add_theme_constant_override("separation", 8)
+	row.add_child(mid)
+	var tail := HBoxContainer.new()
+	tail.custom_minimum_size = Vector2(SET_TAIL_W, 0.0)
+	tail.add_theme_constant_override("separation", 6)
+	row.add_child(tail)
+	return [row, lb, mid, tail]
+
+## 尾列里的数值 Label（定宽、竖直居中）。★ 定宽的意义是让**左侧的滑条右端**对齐 ——
+## 值有宽有窄（"关" / "45%" / "96 px"）时，不定宽就会把滑条挤成不同长度。
+func _ui_value_label(text: String) -> Label:
+	var l := _ui_label(text, SET_LABEL_FS)
+	l.custom_minimum_size = Vector2(SET_VALUE_W, 0.0)
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return l
+
+## 设置页滑条的统一外观。★ 只设**布局**，尺寸放大在 `_ink_apply_control()` 那条路上
+## （图标尺寸来自主题，必须跟着换主题一起重套，见 `SET_NATIVE_ICON_SCALE`）。
+func _style_setting_slider(sl: HSlider) -> void:
+	sl.min_value = 0.0
+	sl.max_value = 100.0
+	sl.step = 1.0
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sl.custom_minimum_size = Vector2(0.0, SET_ROW_H)
+
+## 设置页开关的统一外观（同理：布局在这里，图标放大的重套在 `_ink_apply_control()`）。
+func _style_setting_toggle(cb: CheckButton) -> void:
+	cb.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	cb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	cb.custom_minimum_size = Vector2(0.0, SET_ROW_H)
+
+## ★★ 2026-11-10 用户口令：「屏幕模式：无边框全屏」这行顶部提示属于废话，删掉；
+##   「然后你再筛查一下其他地方还有没有这样的弹窗提示，都删掉。不出现在屏幕上即可。」
+##   ⇒ `_tip()` **整族删除**（不是只删某几个调用点）：它的全部 5 个调用点都是
+##   「操作回显」——把**屏幕上已经有的信息**（按钮选中态 / 下拉框当前项 / 常驻状态行）
+##   在顶部又说一遍，零信息增量。
+##   ★ 删的是**浮层**，不是信息：
+##     · 屏幕模式 → 三个按钮的选中态（`_refresh_display_buttons()`）就是真源；
+##     · 图模式   → CheckButton 开关态；（2026-11-11 起"开是什么意思"那句也下了屏幕，
+##                  改挂「图模式」标签的 tooltip —— 见 `_build_display_group()`）
+##     · 输入/输出设备 → 下拉框当前项 + tooltip；
+##     · 麦克风不可用 → **常驻状态行**（`start_capture()` 失败时已 `_set_mic(false, reason)`，
+##       下一帧 `_mic_status_line()` 走 `mic_available()==false` 那支显示「麦克风用不了：<原因>」）。
+##   ⇒ 留一个 `_tip()` 这样的"通用浮层出口"，早晚会被下一个人拿来贴废话。
+##   （`_show_error_toast()` 是另一族：红色**错误**条，带的是页面上没有的失败原因，留着。）
 
 # 销毁设置页原生控件
 func _clear_settings_ui() -> void:
@@ -9416,6 +9767,16 @@ func _clear_settings_ui() -> void:
 	_mic_dev_names.clear()
 	_mic_out_names.clear()
 	_mic_status_text = ""
+	# 左栏导航（2026-11-09）：引用同样属于**旧树** ⇒ 一并清空。
+	# ★ `_refresh_settings_nav()` 在 `_process` 里每帧跑，靠的就是这里把 `_settings_scroll`
+	#   置空来短路（它那两行守卫的顺序：先看按钮表空不空、再看 scroll 有效性）。
+	#   少清这一步不会报错（`is_instance_valid` 兜住），但"设置页建过没有"这类判断就再也
+	#   分不清"没建"和"建过又销毁了"—— 与上面 `_mic_*` 那段同一条纪律。
+	_settings_nav = null
+	_settings_scroll = null
+	_settings_nav_btns.clear()
+	_settings_nav_anchors.clear()
+	_settings_nav_cur = -1
 
 # ====== 棋谱库面板（原生控件，非瓷砖）======
 # ★★ 与设置面板**同一套纪律**（照 `_build_settings_ui()` 抄的，逐条理由见那边）：
@@ -9433,6 +9794,13 @@ func _clear_settings_ui() -> void:
 #   那两道闸（格式版本 + 自动化运行改道自检盘）都在那条路上；另写一份就是又一条
 #   "两处都记得"的路（本工程老坑）。
 var _records_root: Control = null
+## ====== 残局页（底栏第二档，2026-11-15）======
+## ★ 控件指针都归这一页；`_set_page()` 开头 `_clear_endgame_ui()` 整棵销毁。
+##   它们**不进 `_items`**（那是瓷砖阵），所以也不进 `_main_row_roster()`。
+var _eg_root: Control = null
+var _eg_rows_box: VBoxContainer = null      # 题目行挂这里（重建列表 = 清掉它再填）
+var _eg_status: Label = null                # 动作条右侧那行「共 N 道 ｜ 已选：…」
+var _eg_go_btn: Button = null               # 「开始做题」（空题库时置灰）
 var _rec_rows_box: VBoxContainer = null      # 每行挂这里（重建列表 = 清掉它再填）
 var _rec_search: LineEdit = null
 var _rec_all_box: CheckBox = null            # 全选（只作用于**当前列出的**那些）
@@ -9461,7 +9829,10 @@ const REC_KIND_MACHINE: int = 2
 const REC_KIND_COUNT: int = 3
 const REC_KIND_LABELS: Array[String] = ["全部对局", "我的对局", "机器对局"]
 var _rec_kind: int = REC_KIND_ALL
-var _rec_kind_btn: Button = null
+## 棋谱**分类**下拉（2026-11-09 用户口令「棋谱菜单里棋谱分类改成普通下拉菜单」）。
+## ★ 原先是"点一下循环下一档"的 `Button` —— 三档循环在小屏上要点两下才回到"全部对局"，
+##   而下拉是一眼看到三档、一次点中。外观走 `flat=true`（与设置页/对弈页同款普通按钮）。
+var _rec_kind_opt: OptionButton = null
 ## 一次最多铺多少行。★★ 这不是"优化"，是**必要的**：
 ##   一行 = 复选框 + 标签 + 两个按钮 = 4 个控件，而每次筛选/排序都要整批重建。
 ##   实测（2026-10-08 首跑 `--rectest`）：自检盘里积了 1065 条 ⇒ 一轮自检要建/销毁
@@ -9485,8 +9856,11 @@ func _clear_records_ui() -> void:
 	_rec_all_box = null
 	_rec_status = null
 	_rec_sort_btn = null
-	_rec_kind_btn = null
+	_rec_kind_opt = null
 	_rec_ui_lock = false
+	# ⚰️ 2026-11-15：这里原有残局页签的四个指针清理（`_eg_rows_box` / `_eg_status` /
+	#   `_eg_go_btn` / `_rec_tab_btns`）与"清题库快照"那句 —— 残局拆成独立页之后，
+	#   它们归 `_clear_endgame_ui()`（本页不再有残局控件）。
 
 
 func _build_records_ui() -> void:
@@ -9513,6 +9887,13 @@ func _build_records_ui() -> void:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 12)
 	root.add_child(bar)
+	# ★★ 2026-11-14：**本页的回程**。棋谱从底栏搬进对弈页之后，这颗按钮是唯一的出口 ——
+	#   没有它，玩家点进棋谱就只能 ESC 退游戏（工程史上"面板变死胡同"踩过一次，
+	#   那次是靠"四个面板都注册同一份底栏"结构性解决的；搬走入口就必须补回程）。
+	#   ★ 放在工具条**最左**：与对弈页那颗「棋谱」进门按钮左右呼应（进→回同一行位置感）。
+	# ⚰️ 2026-11-15：它曾在"棋谱页加残局页签"那一版被搬到页头（残局态没有工具条 ⇒ 回程
+	#   会不会没出口的问题）。页签拆掉、残局独立成页之后，这个理由消失 ⇒ 搬回工具条最左。
+	bar.add_child(_rec_make_action("返回大厅", func() -> void: _set_page(PAGE_LOBBY)))
 	_rec_search = LineEdit.new()
 	_rec_search.placeholder_text = "搜索（双方 / 盘型 / 模式 / 结果 / 手数 / 日期）"
 	_rec_search.custom_minimum_size = Vector2(clampf(vw * 0.30, 240.0, 420.0), 34.0)
@@ -9525,12 +9906,22 @@ func _build_records_ui() -> void:
 	_style_page_button(_rec_sort_btn)
 	_rec_sort_btn.pressed.connect(func() -> void: _rec_cycle_sort())
 	bar.add_child(_rec_sort_btn)
-	# 分类（全部 / 我的对局 / 机器对局）：同样是"点一下循环下一档"，与排序按钮同构
-	_rec_kind_btn = Button.new()
-	_rec_kind_btn.text = REC_KIND_LABELS[_rec_kind]
-	_style_page_button(_rec_kind_btn)
-	_rec_kind_btn.pressed.connect(func() -> void: _rec_cycle_kind())
-	bar.add_child(_rec_kind_btn)
+	# 分类（全部 / 我的对局 / 机器对局）：**普通下拉**（2026-11-09 用户口令）。
+	# ★ 与排序按钮不再是同构（排序仍是循环按钮：它只有"最新/最早"两档，循环一下最省事）；
+	#   分类三档用下拉才有意义 —— 循环按钮要点两下才从「我的」回到「全部」。
+	# ★ 字号取**排序按钮的真实字号**（而不是写 16/18）：工具条上两个控件挨着站，
+	#   差一号就看得出来，而主题的字号不在我们这边定（`_style_page_button` 让它跟随主题）。
+	_rec_kind_opt = OptionButton.new()
+	_rec_kind_opt.name = "RecKindOpt"
+	# `fit_to_longest_item = false` + 固定宽：三个标签长短不一，让它按最长项撑宽会让工具条
+	# 随档位跳动（`_style_menu_opt()` 里已经关掉，这里只给宽度下限）。
+	_rec_kind_opt.custom_minimum_size = Vector2(140.0, 34.0)
+	for _i in REC_KIND_COUNT:
+		_rec_kind_opt.add_item(REC_KIND_LABELS[_i], _i)
+	_style_menu_opt(_rec_kind_opt, int(_rec_sort_btn.get_theme_font_size("font_size")), false, true)
+	_rec_kind_opt.item_selected.connect(_on_rec_kind_selected)
+	bar.add_child(_rec_kind_opt)
+	_sync_rec_kind_opt()
 	_rec_all_box = CheckBox.new()
 	_rec_all_box.text = "全选"
 	_rec_all_box.toggled.connect(func(on: bool) -> void: _rec_select_all(on))
@@ -9567,6 +9958,108 @@ func _rec_make_action(text: String, cb: Callable) -> Button:
 	_style_page_button(b)          # 棋谱页四个动作按钮：走工厂 ⇒ 接线只在这一处，漏不了
 	b.pressed.connect(cb)
 	return b
+
+
+# ---------------- 残局页（底栏第二档，2026-11-15） ----------------
+
+## 建残局页。★ 与棋谱页**同一个纪律**：整棵树落在底栏行带之上、切页销毁
+##   （`_set_page()` 开头 `_clear_endgame_ui()`），所以本页**不需要**「返回」按钮 ——
+##   底栏五档一直露在下面，按「练习」即回。
+## ★ 本页只有三件东西：一行玩法说明 / 题目列表 / 一颗「开始做题」+ 状态行。
+##   刻意**没有**搜索与排序：题量是"玩家自己攒的几十道"，不是几千条棋谱
+##   （棋谱页那边才需要搜索/排序/分类那一套）。
+func _build_endgame_ui() -> void:
+	_clear_endgame_ui()
+	# 下沿 = 底栏行带上沿 − 净空（读真源，不写常数；与设置页 / 棋谱页同一口径）
+	var eg_bottom: float = _footer_band().position.y - FOOT_GAP
+	var root := VBoxContainer.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.offset_top = TOP_MARGIN + 12.0
+	root.offset_bottom = -(size.y - eg_bottom)
+	root.offset_left = 40.0
+	root.offset_right = -40.0
+	root.add_theme_constant_override("separation", 10)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	_eg_root = root
+
+	# 玩法说明：残局不是"另一种棋"，而是"从某个局面续下 + 一个目标"。
+	var hint := _ui_label("黑先杀白：限手数内把目标白棋提净。杀的判定只看那一块棋的死活，不算目。", 17)
+	root.add_child(hint)
+
+	# —— 题目列表（可滚动：题量是玩家自己攒的，不滚会把动作条挤出屏幕）——
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(sc)
+	_eg_rows_box = VBoxContainer.new()
+	_eg_rows_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_eg_rows_box.add_theme_constant_override("separation", 6)
+	sc.add_child(_eg_rows_box)
+
+	# —— 动作条：开始做题 + 状态行 ——
+	var act := HBoxContainer.new()
+	act.add_theme_constant_override("separation", 14)
+	root.add_child(act)
+	_eg_go_btn = _rec_make_action("开始做题", func() -> void: _start_endgame())
+	# ★ 下限宽是**观感**（不是几何判据）：按文字自适应会缩成一小块，读起来像残留控件。
+	_eg_go_btn.custom_minimum_size = Vector2(160.0, 40.0)
+	act.add_child(_eg_go_btn)
+	_eg_status = _ui_label("", 17)
+	_eg_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_eg_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	act.add_child(_eg_status)
+
+	_eg_reload()            # 唯一快照写点（进页一次）
+	_eg_rebuild_rows()      # 行 + 两处派生显示（状态行 / 按钮可用性）
+
+
+## 销毁残局页的原生控件树（`_set_page()` 开头无条件调）。
+func _clear_endgame_ui() -> void:
+	if _eg_root != null and is_instance_valid(_eg_root):
+		_eg_root.queue_free()
+	_eg_root = null
+	_eg_rows_box = null
+	_eg_status = null
+	_eg_go_btn = null
+	# ★ 题库**快照**随页面清空（它只是"这一页看到的题库"），而 `_eg_sel_id` **不清**：
+	#   玩家选的题不该因为回一趟练习页就忘掉。两者生命周期故意不同，见成员处的说明。
+	_eg_list.clear()
+
+
+## 重建题目行。**唯一建行点**（进页 / 换选题都走它）。
+## ★ 行数 == `_eg_list.size()` 是判据 `--eguitest` ② 断言的硬事实（题库空时是 0 行，
+##   而空态由状态行那句"题库是空的…"讲清楚 —— 不是靠一行假控件撑场面）。
+func _eg_rebuild_rows() -> void:
+	if _eg_rows_box == null or not is_instance_valid(_eg_rows_box):
+		return
+	for c in _eg_rows_box.get_children():
+		_eg_rows_box.remove_child(c)
+		c.queue_free()
+	for i in _eg_list.size():
+		var p: Dictionary = _eg_list[i]
+		var pid: String = str(p.get("id", ""))
+		var b := Button.new()
+		b.text = _eg_row_text(p, i)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(0.0, 36.0)
+		if pid == _eg_sel_id:
+			_style_page_button_selected(b)
+		else:
+			_style_page_button(b)
+		b.pressed.connect(func() -> void: _eg_select(pid))
+		_eg_rows_box.add_child(b)
+	_sync_eg_state()
+
+
+## 残局页上"由 `_eg_current()` 派生的两处显示"——**唯一派生点**。
+## ★ 状态行与「开始残局」的可用性同源：空题库 / 没选中 ⇒ 按钮置灰，两侧（视觉与命中）一致。
+func _sync_eg_state() -> void:
+	if _eg_status != null and is_instance_valid(_eg_status):
+		_eg_status.text = _eg_info_text()
+	if _eg_go_btn != null and is_instance_valid(_eg_go_btn):
+		_eg_go_btn.disabled = _eg_current().is_empty()
 
 
 # ---------------- 数据：读 / 筛 / 排 ----------------
@@ -9754,7 +10247,9 @@ func _rec_row(e: Dictionary) -> Control:
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(lbl)
 	row.add_child(_rec_make_action("复盘", func() -> void: _rec_open(id)))
-	row.add_child(_rec_make_action("删除", func() -> void: _rec_do_delete([id])))
+	# ★ 行内删除也走二次确认（`_rec_ask_delete_ids`）—— 详见该函数注释：不可逆操作不许有
+	#   "点一下就没了"的入口。
+	row.add_child(_rec_make_action("删除", func() -> void: _rec_ask_delete_ids([id])))
 	return row
 
 
@@ -9827,12 +10322,27 @@ func _rec_request_open(id: String) -> bool:
 func _rec_open(id: String) -> void:
 	if not _rec_request_open(id):
 		return
+	# ★★ 复盘**不是对局**：先把联机位清掉。
+	#   为什么必须在这里清（2026-11-13 查出的第二条）：`GameConfig.online` 是上一次联机局
+	#   留下的，而 `game.gd::_ready()` 一进门就是
+	#   `if GameConfig.online and not _start_network(): return` —— 从棋谱页点「复盘」时它会
+	#   先去启 Steam 联机（拿不到房间就退回菜单），表现是"点了复盘什么都没发生"，且**不报错**。
+	#   ★ 只清 `online`、不动 `mode`：模式名在复盘界面上不显示任何地方，改它只会多一个副作用。
+	GameConfig.online = false      # ← 复盘不是对局（S119：必须在 change_scene 之前）
 	_rec_status_set("正在打开棋谱…")
 	Transition.change_scene("res://game.tscn")
 
 
 func _rec_ask_delete() -> void:
-	var ids: Array = _rec_checked_ids()
+	_rec_ask_delete_ids(_rec_checked_ids())
+
+
+## 真删之前的**唯一确认入口**（集合删除与行内单条删除共用）。
+## ★ 行内那颗「删除」原先**直连** `_rec_do_delete()`：一行点错就永久少一份谱，而删除
+##   没有回收站（`GameRecord.delete_by_id()` 直接 `remove_absolute`）。同一个面板里
+##   「删除所选」有二次确认、行内没有 —— 这种"两个入口两种安全级"的差异用户看不出来，
+##   只会记住"这游戏删棋谱是点一下就没了"。
+func _rec_ask_delete_ids(ids: Array) -> void:
 	if ids.is_empty():
 		_rec_status_set("先勾选要删的棋谱（或用「全选」）")
 		return
@@ -9976,11 +10486,27 @@ func _rec_cycle_sort() -> void:
 	_rec_rebuild_rows()
 
 
-## 分类循环：全部 → 我的对局 → 机器对局 → 全部。与 `_rec_cycle_sort()` 逐字同构。
-func _rec_cycle_kind() -> void:
-	_rec_kind = (_rec_kind + 1) % REC_KIND_COUNT
-	if _rec_kind_btn != null and is_instance_valid(_rec_kind_btn):
-		_rec_kind_btn.text = REC_KIND_LABELS[_rec_kind]
+## 分类下拉的**选中态唯一派生点**（建页、改档、自检还原都走它）。
+## ★ 不再有 `_rec_cycle_kind()`：分类换成下拉之后"循环下一档"没有入口了，
+##   留着它就是一段**只能被自检调用**的死代码（而且它会让"下拉被删了也能全绿"）。
+func _sync_rec_kind_opt() -> void:
+	if _rec_kind_opt == null or not is_instance_valid(_rec_kind_opt):
+		return
+	_rec_kind_opt.select(clampi(_rec_kind, 0, REC_KIND_COUNT - 1))
+
+## 玩家在分类下拉里选了一项 —— **唯一**的分类写入口（与 `_rec_cycle_sort()` 同一纪律）。
+func _on_rec_kind_selected(idx: int) -> void:
+	var v: int = clampi(idx, 0, REC_KIND_COUNT - 1)
+	if v == _rec_kind:
+		return
+	_rec_kind = v
+	_sync_rec_kind_opt()
+	_rec_rebuild_rows()
+
+## 自检/还原用：把分类设成某一档（走**与下拉同一条**派生点，不另开一条写路径）。
+func _set_rec_kind(v: int) -> void:
+	_rec_kind = clampi(v, 0, REC_KIND_COUNT - 1)
+	_sync_rec_kind_opt()
 	_rec_rebuild_rows()
 
 
@@ -10009,65 +10535,15 @@ func _tile_base_r(band_h: float, shrink: float = 1.0) -> float:
 	var by_h: float = maxf(0.0, avail) / menu_btn_h_ratio
 	var by_w: float = size.x * ROW_WIDTH_RATIO / ROW_SPAN
 	# ★★ 2026-10-09：把「块本体下沿别贴行带底」（`ROW_HEAD_PAD`）**收编进来**。
-	#   原先这一道闸散在各 `_layout_*_row` 里、`_portrait_band_cap()` 看不见它 ⇒ 竖屏收敛
-	#   按 `by_w` 解出 bandH，布局却再被 below_clr 压一小截，`--portraittest` ③ 的
-	#   「顶满宽度」就永远差一口气（4 行后实测 49.58 vs 上限 52.68，而它还报"通过"）。
+	#   原先这一道闸散在各 `_layout_*_row` 里、收敛逻辑看不见它 ⇒ 收敛
+	#   按 `by_w` 解出 bandH，布局却再被 below_clr 压一小截，「顶满宽度」就永远差一口气
+	#   （4 行后实测 49.58 vs 上限 52.68，而它还报"通过"）。
 	#   below_clr 与 by_h 只差常数 `ROW_HEAD_PAD/半高比`，是 band_h 的纯函数 ⇒ 收进来
 	#   既不改横向排布、又让"收敛到哪一档"只有一个真源。
 	var below_clr: float = band_h - ROW_HEAD_PAD - (need * 0.5 + band_h * 0.5)
 	var by_b: float = maxf(0.0, below_clr) / menu_btn_h_ratio
 	return minf(minf(by_h, by_b), by_w) * shrink
 
-
-## 竖屏行带高度的上限：把行带高度收敛到「行内瓷砖刚好被**宽度**顶满」的那一档。
-## 之后再高的行带只会把空隙变大，瓷砖一点也不会变大（`_tile_base_r` 取 min，宽度已是瓶颈）。
-##
-## ★ 为什么用**搜索**而不是解析求导：`_tile_base_r` 里的 `need` 含 `_font_h(字号)`（字体实高），
-##   而字号又由 `_row_head_font_size(bandH)` 按行带高度分档。自己再推一遍公式等于把
-##   「行标题让位」这件事写两处 —— 字体/字号档位一改就分叉（而分叉的表现是静默重叠，
-##   本项目在这一处返工最多）。直接问它自己最稳。
-## ★ 但**不能直接二分**：`_row_head_font_size()` 在 145/190 有跳变，字号一跳
-##   `need` 就跳、`R` 会**掉一格** → `_tile_base_r` 不是单调函数，二分的"不变量"不成立。
-##   （⚠️ 这两个跳变点原为 `130/145/165/190`，2026-10-15 五档收三档时同步改；
-##    第③步保险的实测数值 `155×1.1=170` 是按**旧**跳变点 165 举的例子 ——
-##    新跳变点是 145/190，170 已不再落在任何跳变点附近，但保险本身照样要留：**档位一改就可能用上**。）
-##   所以改成三步：①先探到一个「R 确实顶满」的高度 ②往下二分收敛 ③乘余量后**再校验一次**，
-##   不满足就一格格往上抬。第③步是给跳变留的保险（本机实测 155×1.1=170 恰好没跨过 165 的
-##   跳变点，所以这次保险没用上 —— 但档位一改就可能用上，别删）。
-## ★ 踩过的两个错（都写在这里，别再走一遍）：
-##   ① 二分下界写过 `b * 0.5`。真边界（≈155）在区间 `[390, 780]` 之外 → 二分只能收敛到
-##      区间下界 390，"看着收敛了"其实一步没动（实测 hi=390 恒等于 lo）。下界必须是低锚点。
-##   ② 一度以为"cap 处 R 掉到 52.7 = 顶不满" —— 那是把 `by_w` 手算错了
-##      （`ROW_SPAN = 6 + 2*TILE_GAP_RATIO = 8.2`，不是 7.8）。52.68 恰好**就是** by_w。
-##      → 手算常数去核对机器输出，等于用一个错的东西去判另一个东西，只会绕远路。
-func _portrait_band_cap() -> float:
-	var by_w: float = size.x * ROW_WIDTH_RATIO / ROW_SPAN
-	# ① 先找一个 R 已经顶到宽度的高度（从半高往上走，最多几步）
-	var b: float = size.y * 0.5
-	while b < size.y and _tile_base_r(b) < by_w - 0.01:
-		b *= 1.15
-	b = minf(b, maxf(size.y, 41.0))
-	# ② 二分收敛到下降沿边界
-	# ⚠️ 下界必须是「明显不够高」的值（R(下界)=0），**不能**取 `b * 0.5`：
-	#    第一版写成 [b/2, b]，而真边界（≈168）在区间之外 → 二分只能收敛到区间下界 390，
-	#    看着"收敛了"其实一步没动（实测 hi=390 = lo）。判据写得再漂亮，区间错了也是白跑。
-	var lo: float = 40.0                   # R(40) = maxf(0, ...) = 0 < by_w，是安全的低锚点
-	var hi: float = b
-	for _i in 40:                          # 40 次 → 亚像素，纯算术可忽略
-		var mid: float = (lo + hi) * 0.5
-		if _tile_base_r(mid) >= by_w - 0.01:
-			hi = mid                        # 高度还够 → 还能更矮
-		else:
-			lo = mid
-	# ③ 余量之后必须**仍然顶满**（否则瓷砖白小一圈，正是第一版的毛病）
-	var cap: float = hi * PORTRAIT_BAND_SLACK
-	while cap < size.y and _tile_base_r(cap) < by_w - 0.01:
-		cap += 2.0
-	if "--layoutdbg" in _argv():
-		print("[bandcap] by_w=%.2f hi=%.1f cap=%.1f R(cap)=%.2f（顶满=%s）" % [
-			by_w, hi, cap, _tile_base_r(cap),
-			str(_tile_base_r(cap) >= by_w - 0.01)])
-	return minf(cap, size.y)
 
 ## 行带顶到「块中心」之间必须容纳的总高度（不含块自身的半高 = 半高比·R）。
 ## 自上而下依次是：行标题上留白 → 行标题文字 → 净空。
@@ -10229,25 +10705,32 @@ func _tile_hw_row(r_base: float, labels: Array, fs: int) -> float:
 func _main_row_roster() -> Dictionary:
 	var cnts: Array = []
 	var labels: Array = []
-	# ① 棋盘行：**0 块瓷砖** —— 2026-11-06 起它是一个原生下拉（`_board_opt`），
-	#   不进 `_items`。这里记 0 是为了让 `_tile_uniform_box()` 把它当"该行没有瓷砖"
-	#   （它内部 `if cnt < 2: continue`，0 不会参与间距预算），
-	#   也让 `--labeltest` 的 [花名册] 与真实 `_items` 分组计数对得上。
-	#   ⚠️ 别删这一条：`cnts`/`labels` 是**按行下标**对齐的两个数组，少一条会让后面
-	#     所有行的花名册整体错位一格（症状是"底栏四块宽度悄悄变了"）。
-	cnts.append(0)
-	# ②③ 大小行 / 对战方式行：**都是 0 块瓷砖** —— 2026-11-07 起两者也改成原生下拉
-	#   （`_size_opt` / `_mode_opt`）。三行（棋盘 / 大小 / 对战方式）在这里各记一条 0，
+	# ①②③④ 棋盘行 / 大小行 / 对战方式行 / 执色行：**都是 0 块瓷砖** —— 四行全是原生下拉
+	#   （`_board_opt` / `_size_opt` / `_mode_opt` / `_side_opt`）。四行在这里各记一条 0，
 	#   **不能省**：`cnts`/`labels` 是**按行下标**对齐的两个数组，少一条后面全部错位一格
 	#   （症状是"底栏四块宽度悄悄变了"，而每个面板内部自洽 ⇒ 几何判据照样绿）。
-	#   ★ 大小行的**语义**（尺寸三档 ↔ 帽子种类）现在由 `_rebuild_size_opt_items()` 在
-	#     换盘时重建；对战方式的档位表由 `_mode_opt_values()` 给出 —— 两边都不再经过花名册。
-	cnts.append(0)
-	cnts.append(0)
-	# ④ 开始行（无行标题，单块）
+	#   ★ 大小行的**语义**（尺寸三档）由 `_rebuild_size_opt_items()` 在换盘时重建；
+	#     对战方式的档位表由 `_mode_opt_values()`、执色由 `_side_opt_values()` 给出 ——
+	#     都不再经过花名册。
+	# ↩️ 2026-11-24：棋盘那条占位**删了又装回**（11-12 删、11-24 按口令恢复菜单选盘）——
+	#   沿革见 `_board_opt` 声明处那条 ↩️ 注。现在内容行数是 **4**（棋盘/大小/对战方式/执色）。
+	cnts.append(0)      # board
+	cnts.append(0)      # boardsize
+	cnts.append(0)      # mode
+	cnts.append(0)      # side
+	# ⑤ 开始行（无行标题，单块）
 	labels.append("开始")
 	cnts.append(1)
-	# ⑤ 底栏入口行：四个面板共用同一份真源 ⇒ 这里正是"页无关"的落点
+	# ⚰️ 2026-11-15：这里原有三条（`eg_pick` 残局题目下拉 / `eg_info` 目标说明 / `eg_act`
+	#   开始残局）—— 随练习页两栏机制一起删除。用户口令「按A，改回去，但是还叫棋谱页，
+	#   现在把残局作为棋谱的一个重要功能」⇒ 残局题目与「开始残局」都搬进**棋谱页的
+	#   残局页签**，它们**不是瓷砖行**，也不该进这份花名册（棋谱页用的是原生控件树
+	#   `_records_root`，不进 `_items`，`_uni_box` 与它无关）。
+	#   ⚠️ 2026-11-24 那句"所以练习页现在的行数是 3"已经**作废**：棋盘行装回来了、还多一行
+	#   「执色」⇒ 内容行 **4**（棋盘/大小/对战方式/执色）+ 开始行 = **5 行**，
+	#   与 `MAIN_ROW_COUNT = 5` 一致。**行数以那个常量为准**，这段注释里的数字只是沿革记账，
+	#   别拿它当第二真源 —— `_row_count_test()` 量的才是真的（它跑在 `--menutest` 里）。
+	# ④ 底栏入口行：四个面板共用同一份真源 ⇒ 这里正是"页无关"的落点
 	var f_n := 0
 	for d_n in _footer_entry_descriptors():
 		f_n += 1
@@ -10257,7 +10740,10 @@ func _main_row_roster() -> Dictionary:
 
 func _tile_uniform_box(band_h: float, row_cnts: Array, labels_all: Array) -> Dictionary:
 	var r_base: float = _tile_base_r(band_h)
-	var fs: int = _label_font_size_for("board")
+	# 字号：走"通用瓷砖"那一档（`_label_font_size_for()` 的默认分支 = 22）。
+	# ★ 2026-11-12：原来传的是 `"board"`（棋盘行），而那个组名在表里**本来也走默认分支**
+	#   ⇒ 删掉棋盘行之后改传空串，取到的值与改前**逐字节相同**（§111 换口径要退化）。
+	var fs: int = _label_font_size_for("")
 	var hw: float = _tile_hw_row(r_base, labels_all, fs)
 	var hh: float = _tile_hh_for(r_base)
 	# 可用横向宽度：与底部入口行同一支口径（左右各留 ROW_EDGE_MARGIN）
@@ -10274,10 +10760,13 @@ func _tile_uniform_box(band_h: float, row_cnts: Array, labels_all: Array) -> Dic
 	return {"r": r_base, "hw": hw, "hh": hh, "fs": fs, "gap": gap}
 
 ## 行标题字号：行带越矮字号越小，为「标题 + 标签 + 菱形」腾出纵向空间。
-## 为什么需要：真机逻辑视口是 1152×720，4 行时 bandH 只有 125px，
+## 为什么需要：真机逻辑视口是 1152×720，**4 行时代** bandH 只有 125px，
 ## 而「行标题(≈36) + 间隙 + 标签(≈31) + 菱形全高」的固定占用会超出行带（实测超 7px），
 ## 表现为「棋盘/对战方式」小标题压到瓷砖标签上。把标题字号随行高收缩即可化解，
 ## 且矮行本来也不需要大字号标题，观感更协调。
+## ★ 2026-11-12（棋盘行整行删除 ⇒ 内容行 4→3）：bandH 变高，本函数绝大多数场景落在
+##   最高那一档（`--labeltest` 实测 26）。三档表**没有删也没有改** —— 它是"行带矮了就缩字"
+##   这条**结构**的载体，不是"现在正好用到哪一档"的快照；将来行数再变它照样管用。
 ##
 ## ★★ 2026-10-15：**五档收成三档**（用户拍板）。原五档 `26/24/22/20/18`，
 ##   跳变点 `190/165/145/130`。收档不是审美偏好，是**实测**出来的。
@@ -10295,7 +10784,6 @@ func _tile_uniform_box(band_h: float, row_cnts: Array, labels_all: Array) -> Dic
 ##   | 836–916 | 145–165 | 22 | 22 |
 ##   | 916–1016 | 165–190 | 24 | **22** ← 变 |
 ##   | ≥1016 | ≥190 | 26 | 26 |
-##   | 竖屏（`_portrait_band_cap()` 收敛后） | cap | 26 | 26 |
 ##
 ##   ⇒ 两条事实：
 ##     ① 设计基准（648）、本机默认窗（681）、真机（720）**三者本来就都落在 18 档**
@@ -10350,7 +10838,12 @@ func _layout_setup() -> void:
 	#   · 难度三档按同一句口令**取消折叠**、平铺进「对战方式」行（与 本地/人机 并列），
 	#     且它们建项时直接归 `mode` 组 ⇒ 本行与其它普通行**没有任何区别**，专用排布函数
 	#     `_layout_mode_row()` 整族删除（同一件事写两处 = 改一处漏一处）。
-	var groups: Array[String] = ["board", "boardsize", "mode"]
+	# ★★ 2026-11-12：**三行**（大小 / 对战方式 / 开始）—— 用户口令「练习菜单的棋盘选项
+	#   用不到了，删掉」⇒ 「棋盘」整行删除（连同它的下拉）。行数直接进 `_tile_base_r` 的
+	#   纵向预算 ⇒ 少一行意味着**每条行带变高、块变大**，这是删行的必然观感变化，
+	#   不是"顺手调了尺寸"。`MAIN_ROW_COUNT` / `_row_count_test()` / `_section_label_test()`
+	#   三处同步改过（它们与这里必须恒等，否则纵向预算会静默分叉）。
+	var groups: Array[String] = ["board", "boardsize", "mode", "side"]
 	groups.append("action")
 	# 行带起点：标题区(TOP_MARGIN)之下。
 	# ⚠️ 这里**不再**给首行行标题预留固定像素（原先写死 +26，与 fs=24 的实高 34 不符，
@@ -10372,27 +10865,7 @@ func _layout_setup() -> void:
 	# 每行内部的纵向预算由 `_row_above_need()` + 两个半菱形共同约束，见 `_tile_base_r`。
 	var bandH := (bottom0 - top0 - ROW_ROW_GAP * float(groups.size() - 1)) \
 		/ float(groups.size())
-	# ★ 竖屏：**不能**等分整个高度（2026-09-23）。等分在横屏成立是因为高度本来就紧
-	#   （⚠️ 这句原先举的例子是"1152×720 时 bandH≈185" —— 那是 **3 行时代**的数，
-	#    2026-10-09「大小」独立成行后行数变 4，`bandH = (720−256)/4 = 116`。
-	#    结论（"横屏高度紧、竖屏高度富余"）不变，但**别再引用那个 185**）；
-	#   竖屏高度富余 → bandH≈465，但瓷砖半径被**宽度**卡死在 `size.x*0.60/7.8`≈55
-	#   → 每行分到 465px 只放 55px 的块，行间空出几百像素（截图里"内容挤在上半屏、
-	#   下方一片空"就是这个，不是绘制错）。
-	#   改法：先把行带高度收敛到「瓷砖刚好被宽度顶满」的那一档（`_portrait_band_cap()`），
-	#   剩下的高度按「份」均匀分掉 —— 顶部 1 份 + 行间 (n-1) 份 + 底部 1 份，
-	#   于是内容在竖屏上自然铺开而不是堆在顶上。
 	var bandGap := ROW_ROW_GAP
-	if GameConfig.use_portrait_canvas():
-		var cap := _portrait_band_cap()
-		if cap < bandH:
-			# ★ 2026-10-16：竖屏的"剩余高度"要把**行距**也先扣掉（横屏已经在 bandH 里扣过）
-			var leftover: float = (bottom0 - top0) - cap * float(groups.size()) \
-				- ROW_ROW_GAP * float(groups.size() - 1)
-			var u: float = leftover / float(groups.size() + 1)
-			top0 += u
-			bandGap = ROW_ROW_GAP + u
-			bandH = cap
 	# ⚠️ 这两个**必须存成员变量**：`_row_fit_test()` 原来按「等分整个高度」自己重算一遍 bandH，
 	# 只用于报告口径；加了竖屏收敛之后两者不再相等 —— 报告里那条 `bandH(该场景)=` 会显示一个
 	# 屏幕上并不存在的高度，进而把人带到错误的结论上（该函数的历史注释里已为此返工过一轮）。
@@ -10425,36 +10898,56 @@ func _layout_setup() -> void:
 	_row_label_y.clear()
 	_section_labels.clear()
 	_row_bands.clear()          # 行带矩形（棋盘下拉的落位判据读它，见 `_board_static_test`）
+	# ★★ 2026-11-15：行循环回到**单层**（练习页单列 3 行；其余页内容行本来就没有东西）。
+	#   ⚰️ 2026-11-14 曾改成"行 × 栏"两层（练习页左右分块）—— 随残局搬进棋谱页整族删除。
+	#   纵向阶梯（`bandH` / `bandGap` / `MAIN_ROW_COUNT`）当年分栏时**一个字都没改**，
+	#   这次退回同样不用动。
+	var ccx: float = size.x * 0.5
 	for gi in groups.size():
-		var g: String = groups[gi]
 		var bandTop := top0 + (bandH + bandGap) * float(gi)
+		var g: String = groups[gi]
 		_row_bands[g] = Rect2(0.0, bandTop, size.x, bandH)
 		var row_items: Array[Dictionary] = []
 		for it in _items:
 			if it["group"] != g:
 				continue
-			# ★★ 2026-10-16：棋盘行的**禁用占位**（「敬请期待①②」）仍不布局 —— 这一条不变；
-			#   变的是"启用项不再轮播"：原先只有"离焦点最近的 N 块"上屏（`_board_slots` 槽位），
-			#   现在**全部**启用项平铺进本行。
-			#   ⚠️ 只对 `board` 组生效：别的组的禁用项（如线上模式下的「开始」）仍要布局、置灰绘制。
-			if g == "board" and bool(it["disabled"]):
-				continue
+			# ⚰️ 2026-11-12：这里原有 `if g == "board" and bool(it["disabled"]): continue`
+			#   —— 「棋盘」行连同它的禁用占位（「敬请期待①②」）一起删除了。
+			#   ⚠️ 别的组的禁用项（如线上模式下的「开始」）**仍然要布局、置灰绘制** ⇒
+			#     不要把这个过滤改成"任何组都跳过 disabled"。
 			row_items.append(it)
 		var cnt := row_items.size()
-		# ★ 2026-11-06：`board` 组现在**没有** `_items` 条目（棋盘行改原生下拉）⇒ 不能在这里
-		#   直接 `continue`，否则连行标题「棋盘」都不会记，那一行整条带都空着。
-		# ★ 2026-11-07：`board` / `boardsize` / `mode` 三行现在都**没有瓷砖**（全是下拉）⇒
-		#   不能在这里 `continue`，否则连行标题都不会记，那三行整条带都空着。
+		# ★ 2026-11-07：`boardsize` / `mode` 两行**没有瓷砖**（全是下拉）⇒ 不能在这里
+		#   `continue`，否则连行标题都不会记，那两行整条带都空着。
 		var row_opt: OptionButton = _menu_opt_of(g)
 		if cnt == 0 and row_opt == null:
 			continue
-		var label_txt: String = {"board": "棋盘", "boardsize": _size_row_title(),
-			"mode": "对战方式", "action": ""}.get(g, "")
-		# 行标题落位：贴行带顶（留 6px 呼吸位）画。半径公式里
-		# `ROW_HEAD_PAD` 就是"给行标题预留的纵向空间"，两者必须自洽：
-		# 标题占的高度不能超过 ROW_HEAD_PAD，否则必然压到瓷砖标签。
-		# `--labeltest` 的 [行带] 断言会直接量出净空，改这里务必重跑。
+		var label_txt: String = _row_head_text(g)
 		var hfs: int = _row_head_font_size(bandH)
+		# ★★ 2026-11-24：**下拉行的标题改为与控件同一行**（标题在下拉左侧）。
+		#   起因是恢复「棋盘」+ 新增「执色」之后内容行变成 5 行、真机逻辑视口
+		#   （1152×648）下 bandH 只剩 ≈70px，而"标题段 `_row_above_need()`≈49 +
+		#   OptionButton 的**引擎最小高** 41 ≈ 90" —— 上下叠放**物理上放不下**，
+		#   `--boardtest` 实测下拉下沿出带 8.5px、盖住下一行标题。
+		#   ⇒ 横过来放：行带里只剩一层控件（41 ≤ 70），标题横向贴着它。
+		#   ★ 这也顺带把口径与**设置页**统一（那边早就是"标签列 | 控件列"的横排）。
+		#   ⚠️ 判据 `_board_static_test` 量"下拉在自己行带内"，它现在垂直居中、必然在带内；
+		#     真正的风险改成**横向**（标题会不会顶出左沿/压到控件），故标题 x 由控件左沿反推。
+		if row_opt != null:
+			var cy: float = bandTop + bandH * 0.5
+			_place_menu_opt(row_opt, cy, bandH, false)
+			var cy_real: float = row_opt.position.y + row_opt.size.y * 0.5
+			_row_label_y[g] = cy_real
+			if label_txt != "":
+				var tw: float = UITheme.body_font().get_string_size(label_txt,
+					HORIZONTAL_ALIGNMENT_LEFT, -1, hfs).x
+				_section_labels.append({"text": label_txt, "y": cy_real, "group": g,
+					"fs": hfs, "x": row_opt.position.x - SIDE_HEAD_GAP - tw * 0.5})
+			continue
+		# 瓷砖行的行标题仍贴行带顶（留 6px 呼吸位）画 —— 它上方没有控件，纵向由
+		# `_row_above_need()` 预留（半径公式里 `ROW_HEAD_PAD` 就是这段的预算，两者必须自洽：
+		# 标题占的高度不能超过 `ROW_HEAD_PAD`，否则必然压到瓷砖标签）。
+		# `--labeltest` 的 [行带] 断言会直接量出净空，改这里务必重跑。
 		var hh: float = _font_h(hfs)
 		var row_label_y: float = bandTop + ROW_HEAD_TOP + hh * 0.5   # _draw_label 以文字中心落位
 		_row_label_y[g] = row_label_y
@@ -10462,18 +10955,13 @@ func _layout_setup() -> void:
 			# 行标题一律记录，「让位」改为绘制期按折叠进度淡出 —— 原先只在布局期判断，
 			# 折叠动画开始后标题会残留在原地，与展开出的折叠瓣/锚点标签重叠。
 			# 字号随行高自适应，矮行用小字号，避免标题压到瓷砖标签（见 _row_head_font_size）。
-			_section_labels.append({"text": label_txt, "y": row_label_y, "group": g, "fs": hfs})
-		if row_opt != null:
-			# ★★ 2026-11-06/07：这三行各是**一个原生下拉**，没有瓷砖可排 ⇒ 摆好就走下一行。
-			#   行标题已经在上面记进 `_section_labels`，所以下拉的纵向位置要用
-			#   `_row_center_y()`（与瓷砖行同一个口径），否则换字号/换行高会一眼看出错位。
-			_place_menu_opt(row_opt, _row_center_y(bandTop, bandH, label_txt != ""), bandH)
-			continue
+			_section_labels.append({"text": label_txt, "y": row_label_y, "group": g,
+				"fs": hfs, "x": ccx})
 		# ★★ 2026-10-16：**本行不再有任何专用分支** —— 原先顺序是
 		#   ① `if g == "board": _layout_board_row(...)`（循环轮播，整族已删）；
 		#   ② 再按 `action` / 其它分两档半径（「开始」走 `by_h_act` 放大一档）。
 		#   用户口令「棋盘、大小、对战方式、开始按钮都统一成现在棋盘行按钮的大小」
-		#   ⇒ 四行共用 `ubox` **一份**尺寸，块大小与块间距都不再随行变化。
+		#   ⇒ 各行共用 `ubox` **一份**尺寸，块大小与块间距都不再随行变化。
 		#
 		# ⚠️ 块心仍按 `_row_center_y()` 走（有行标题的行整体下移半个标题段，「开始」行没有
 		#   行标题 ⇒ 仍居中于行带）—— 变的只是**块的大小**，不是它落在哪；纵向预算
@@ -10485,7 +10973,7 @@ func _layout_setup() -> void:
 		var tile_hh := float(ubox["hh"])
 		var gap := float(ubox["gap"])
 		var totalW := float(cnt) * 2.0 * tile_hw + float(cnt - 1) * gap
-		var startX := size.x / 2.0 - totalW / 2.0 + tile_hw
+		var startX := size.x * 0.5 - totalW / 2.0 + tile_hw
 		for k in cnt:
 			var cx := startX + float(k) * (2.0 * tile_hw + gap)
 			var c := Vector2(cx, cy)
@@ -10514,7 +11002,7 @@ func _layout_setup() -> void:
 ## 布局几何 dump（`--layoutdbg` 时随每次布局打印一次）。
 ## ★ 为什么要有它：本页所有的"重叠"问题都在**多档视口**下才现形，而 headless 视口恒
 ##   1152×1152（正方），实机基座是 1152×648（扁）。凭手算常数去判"哪里撞哪里"，
-##   等于用一个错的东西去判另一个东西（本文件在 `_portrait_band_cap` 的注释里已记过这笔账）。
+##   等于用一个错的东西去判另一个东西（本文件在 `_tile_base_r` 的注释里已记过这笔账）。
 ##   ⇒ 一律打印**实测**的墨迹包围盒（块 + 标签），谁跟谁相交一眼可见。
 func _dbg_geometry_dump() -> void:
 	var f: Font = UITheme.body_font()
@@ -10524,7 +11012,11 @@ func _dbg_geometry_dump() -> void:
 	#   （dump 是给人读的，两段口径不同源时最难发现）。
 	#   ⚠️ `"diff"` / `"netmode"` 两个组名已去（难度三档并入 `mode`、netmode 两瓣整族
 	#   删除）—— 留一个永不命中的组名在清单里，读 dump 的人会以为那一行还在。
-	var dump_groups: Array[String] = ["board", "boardsize", "mode", "action", "nav"]
+	#   ★ 2026-11-12：`"board"` 同理去掉（棋盘行删除）。它本来就 0 块瓷砖、永远不出数，
+	#     留着只会让 dump 的读者以为练习页还有一行棋盘。
+	#   ↩️ 2026-11-24 棋盘复活 + 执色新增 ⇒ `"board"` / `"side"` 装回（它们**真的**各有一行，
+	#     只是 0 块瓷砖 —— dump 里按行带出现，不是"永不命中"）。
+	var dump_groups: Array[String] = ["board", "boardsize", "mode", "side", "action", "nav"]
 	var by_g: Dictionary = {}
 	for it in _items:
 		var poly: PackedVector2Array = it["poly"]
@@ -10568,11 +11060,14 @@ func _dbg_geometry_dump() -> void:
 	#   （dump 里出现"pos=0.000 focus_x=0.0 槽=0"，读起来像"布局少做了一步"—— 比不打印更坏）。
 	#   改成打印**真几何**：块数 + 左右端 + 块宽 / 间距（与 `--shotitems` 同一口径，
 	#   量的是 `_items` 里那份真正用于绘制的 poly）。
+	# ⚰️ 2026-11-12：这一段原本量 `group == "board"` 的平铺块 —— 棋盘行删除之后它
+	#   永远数到 0 块、打印 `x=1e9..-1e9` 这种乱数（dump 里出现幽灵读数比不打印更坏）
+	#   ⇒ 改量**「开始」行**（练习页唯一还在的瓷砖行，同一套口径）。
 	var bb_l := 1e9
 	var bb_r := -1e9
 	var n_bp := 0
 	for it_bp in _items:
-		if str(it_bp["group"]) != "board":
+		if str(it_bp["group"]) != "action":
 			continue
 		var pl_bp: PackedVector2Array = it_bp["poly"]
 		if pl_bp.size() < 3:
@@ -10581,7 +11076,7 @@ func _dbg_geometry_dump() -> void:
 		for p_bp in pl_bp:
 			bb_l = minf(bb_l, p_bp.x)
 			bb_r = maxf(bb_r, p_bp.x)
-	print("[navdbg]   盘行 静态平铺 %d 块 x=%.0f..%.0f 块宽=%.0f 间距=%.0f（视口宽 %.0f）" % [
+	print("[navdbg]   开始行 %d 块 x=%.0f..%.0f 块宽=%.0f 间距=%.0f（视口宽 %.0f）" % [
 		n_bp, bb_l, bb_r, 2.0 * float(_uni_box.get("hw", 0.0)),
 		float(_uni_box.get("gap", 0.0)), size.x])
 	# 2026-10-04 v4：这里原有"右上棋盘按钮（返回）"的坐标打印 —— 齿轮先删，那块按钮随后
@@ -10633,11 +11128,13 @@ func _dbg_geometry_dump() -> void:
 const FOOT_BAND_H: float = 68.0        # 底部行带高的**迭代初值**（真值由 `_footer_band_h()` 解出）
 ## 底部行带的呼吸位：底栏块全高之外、上下各留这么多（`_footer_band_h()` 用它把块高换算成行带高）。
 const FOOT_ROW_PAD: float = 6.0
-## 主菜单内容行数（棋盘 / 大小 / 对战方式 / 开始）—— **唯一真源**。
+## 主菜单内容行数（棋盘 / 大小 / 对战方式 / 执色 / 开始）—— **唯一真源**。
 ## `_content_band_h()` 的纵向预算、`_row_count_test()` 的期望值都读它；
 ## ⚠️ 它必须恒等于 `_layout_setup()` 里 `groups` 的条数（那边由 `groups.size()` 现取，
 ##    `_row_count_test()` 就是在钉这两者一致 —— 行数一变，两边的纵向预算会**静默分叉**）。
-const MAIN_ROW_COUNT: int = 4
+## ★ 沿革：4 → 3（2026-11-12 删「棋盘」行）→ **5**（2026-11-24 按口令恢复「棋盘」行
+##   并新增「执色」行）。⚠️ 这一次是"删了又装回"，别再按"只剩 3 行"的旧口径改纵向预算。
+const MAIN_ROW_COUNT: int = 5
 const FOOT_GAP: float = 12.0           # 底部行带与「内容墨迹 / 空态提示」之间的净空
 ## 相邻入口块中心距 / R（= 本体 2R + 0.2R 缝，与棋盘行 `TILE_GAP_RATIO` 同源）
 const NAV_PITCH_RATIO: float = 2.2
@@ -10649,6 +11146,87 @@ const NAV_ROW_GAP: float = 8.0
 ## 入口块半径下限：低于它就宁可**降字号**，也不要画出一堆看不清的碎块
 ## 空态提示字号（棋谱 / 对弈页的那一行说明文字）
 const EMPTY_HINT_FS: int = 22
+
+## ★★★ 底栏现状（2026-11-11 第三轮）= **五颗彼此分开的圆角按钮**，段间 12px 真空隙。
+##   形态演进记在这里，改之前先读完（三轮都是用户口令驱动，别把前两轮挣来的东西一起扔掉）：
+##   · **2026-11-10**：「把他们连成一栏」⇒ 底栏整族从通用瓷砖绘制里抽出（`_draw_nav_bar`）；
+##   · **2026-11-11 第一轮**：连体形态细化 —— 凹槽 + 圆角凸块 + accent 实底选中段。
+##     ⚰️ 这套形态**已退役**（第三轮），要重建的话参数是：槽 = 段簇 bbox 外扩 8 横 / 4 竖、
+##     圆角 14、段间缝 3px、槽边 1.5px `pal["border"]`（`NAV_BAR_CORNER` / `NAV_BAR_GROOVE_PAD*`
+##     三个常量随形态一起删掉 —— 不留"拧不动的旋钮"，§33；名字不许回收）；
+##   · **2026-11-11 第二轮**：**配色统一** + **拉长**（两条**都还在用**，见下面 ①②）；
+##   · **2026-11-11 第三轮**：用户口令「不对劲，还是改回分离按钮吧」⇒ 形态回到"分离按钮"
+##     （间距 12px、各自圆角、各自描边），**颜色与长度不动**。
+##   ★ 唯一保留下来的形状约束：段块带圆角**不改变包围盒**（`_make_btn_rect()` 只切角、
+##     极值仍是 ±hw/±hh）⇒ `--labeltest`「[等大]」与 ⑤c/⑤e/⑥d 全不受影响；
+##     命中走 `is_point_in_polygon` ⇒ 圆角凹处**点不到** ⇒ 看到的形状 = 点得到的形状。
+##
+## ★★ 第二轮：**配色统一 + 拉长**（用户口令「配色虽然是主题色衍生，但不协调，改成统一的配色；
+##   底栏这一条偏短……拉长一些」）—— 两处改动，**配色**与**宽度**：
+##   ① **配色统一**：底栏原来自己造了一套 accent 衍生色（`_warm_tint(accent, …)` 当中棕底、
+##      `accent.darkened(0.55)` 当字色）⇒ 屏幕上是**第三族色**：页面按钮是暖棕金、
+##      底栏是中棕、未选段字近黑，三者互不同源。用户说的"不协调"就是它。
+##      ⇒ 现在底栏的颜色**全部**取自工程既有的配色真源，一族不多：
+##        · 未选按钮 = `button_palette()["fill"]` —— **页面上的按钮本体**同一个色（下拉框、
+##          「开始」都是它）⇒ 底栏段与上面的按钮**逐像素同色**（实测 202,155,82）；
+##        · 选中按钮 = `button_palette()["fill_sel"]` —— 按钮的**选中档**（强调色拟离表面）；
+##        · 字色   = `button_palette()["ink"]` / `["ink_sel"]` —— 对各自底色拟合过的那两支；
+##        · 描边   = `button_palette()["border"]` —— 与下拉框那圈深棕同色。
+##      ★ 别再往 accent 上叠 `lightened/lerp(白)` 造浅色：那条路会把色相冲成灰紫
+##        （旧注里记过两次实测），而 `button_palette()` 里已经是"保住色相、推离表面"的正解。
+##   ② **拉长**（`NAV_BAR_WIDTH_RATIO` + `NAV_BAR_TEXT_PAD`）：整簇原来总宽 = 五段 × 统一块宽
+##      ≈ 屏宽的 **35%**，短得像捡来的一条；且段宽由"统一块宽"决定 ⇒ **与文字长度无关**
+##      ⇒ 换成英文/德文字更长的语言时，字会被挤在窄段里甚至溢出。
+##      ⇒ 整栏目标宽 = 可用宽 × `NAV_BAR_WIDTH_RATIO`（居中），**同时**每段不小于
+##        「最长标签宽 + 2·`NAV_BAR_TEXT_PAD`」⇒ 换语言时整栏自己变宽（到可用宽为止，
+##        再不够就由 `_layout_footer_row()` 换行兜底）。两条约束取大者，宽度从此有下界。
+##      ⚠️ 代价：底栏段**不再与内容块等宽**（这正是用户要的"拉长"）⇒ `--labeltest`
+##        「[等大]」的口径同步改成「**高度**统一 + 底栏段不窄于内容块 + 装得下字」，
+##        见 `_row_align_test()` 的注（§111：换口径要让新式在旧工况逐项退化）。
+##
+## ★★★ 第三轮（用户口令「不对劲，还是改回分离按钮吧」）—— 连体栏形态退役：
+##   槽 / 凹槽 / 段间细缝那一整套（`NAV_BAR_CORNER` / `NAV_BAR_GROOVE_PAD` / `_PAD_Y`）
+##   **整族删除**，底栏改回**五颗彼此分开的按钮**：段间是真空隙（`NAV_BAR_SEG_GAP` 3 → 12），
+##   每颗各带圆角、各带一圈 `pal["border"]` 描边。
+##   ★ 保留前两轮挣来的两件事 —— **配色仍全部取自 `button_palette()` 那四支**（不再回到
+##     accent 自造族）与**宽度仍按比例拉长**（`NAV_BAR_WIDTH_RATIO` / `NAV_BAR_TEXT_PAD` 双下限）。
+##     用户否的是"形态"，不是"颜色 / 长度"。
+const NAV_BAR_SEG_CORNER: float = 10.0    # 每颗按钮自己的圆角半径
+const NAV_BAR_SEG_GAP: float = 12.0       # 按钮之间的**真空隙**（分离态的"分"就在这里）
+## 底栏按钮的**厚度下限**（像素）—— 2026-11-11「补上厚度，呼吸就不用了」。
+## ★ 为什么要有下限：通用瓷砖的厚度是"半高 × `TILE_RELIEF_DEPTH`(0.12)"，而底栏按钮**很扁**
+##   （实测段高 ~45 ⇒ 半高 22.5 ⇒ 厚度只有 **2.7 → 地板 3** px），3px 厚边压在 2px 描边旁边
+##   根本读不出凸起。底栏是常驻主入口，厚度必须看得见 ⇒ 给一个下限，其余仍走同一支
+##   `_tile_relief_depth()`（大视口下按钮更高时自动取更大的值）。
+## ★ 6px 的取法：段高 45 的 13%，与「开始」那颗（更高的砖）观感接近；同时 6 ≤ 段底到
+##   行带底的呼吸位（`FOOT_ROW_PAD`）⇒ 实测真机（1152×681）厚边**正好不出行带**。
+const NAV_SEG_RELIEF_MIN: float = 6.0
+## 整栏目标宽 = 可用宽度 × 这个比例。
+## ★ 沿革：0.80（2026-11-11，口令「底栏这一条偏短……拉长一些」，五块时整簇 ≈877）
+##   → **0.56**（2026-11-15，口令「按钮不要这么大」）。
+##   ⇒ 这一条被**两次相反的口令**拧过，所以两次都写清"当时是几块砖"：
+##     · 11-11 是**五块**（练习/棋谱/对弈/设置/退出）而段宽被拉到 175 —— 那时用户嫌"太短"；
+##     · 11-15 又是**五块**（练习/残局/对弈/设置/退出），但这次嫌"太大"。
+##   两次的共同点：段宽一旦由**比例**决定，就跟"这块砖里那几个字"没什么关系了 ——
+##   2 个字占据 175px 的实心块，读起来就是"按钮很大"。
+##   ⇒ 0.56 时段宽 ≈ (0.56×1152 − 4×12)/5 ≈ 119 ≈ `seg_need`（= 统一块宽≈110）的量级
+##     ⇒ 底栏砖与内容行的砖**块宽接近**，不再是一条横贯八成屏的工具条。
+##   ⚠️ 再小就要撞 `seg_need`（最长标签宽 + 2×`NAV_BAR_TEXT_PAD`）这个**下界**：
+##     那时比例失效、整簇宽度由文字决定（这也是换语言时的自动兜底，别把下界删掉）。
+const NAV_BAR_WIDTH_RATIO: float = 0.56
+## 判据口径：整簇宽 ≥ 屏宽 × 这个比例（`--labeltest`「[等大]」④ 用）。
+## ★★ 为什么不直接读 `NAV_BAR_WIDTH_RATIO`：判据若与实现**共用同一个数**，实现怎么改判据都
+##   跟着变 ⇒ 恒真（铁律 §110 的"参照物与被测物同源"）。这里刻意留一档余量（0.56 → 0.48）：
+##   判据只断"够不够长"，不管"具体多长"。
+## ★ 2026-11-15：余量跟着降到 0.48（同一次口令「按钮不要这么大」）。
+##   ⚠️ 这个 0.48 是"**下界**"，不是"目标"：它只保证底栏不会退化成一小撮挤在中间，
+##     具体多宽仍由上面的比例与 `seg_need` 决定。
+const NAV_BAR_MIN_SCREEN_RATIO: float = 0.48
+## 每段文字的**左右最小内边距**：段宽永远 ≥ 最长标签宽 + 2×它 ⇒ 换语言（英/德/俄更长）时
+## 字放得下。★ 这也是"多语言兼容"那条要求的**唯一**保障点：段宽若只由统一块宽决定，
+## 长标签会顶满整段（视觉上贴着边），再长就溢出到相邻段。
+const NAV_BAR_TEXT_PAD: float = 18.0
+
 ## 本轮 nav 每行摆几块（1 行时 = 块数；矮/窄时自动变小 ⇒ 换行）
 var _nav_per_row: int = 4
 ## ★★ 2026-10-04 v4：这里原有 `const BACK_TILE_TOP_PAD = 18.0`（设置页右上角那块「返回」
@@ -10676,8 +11254,8 @@ func _content_band_h(foot: float) -> float:
 ## ★ 迭代是**收缩**的：`foot` 变大 → `bottom0` 变小 → `bandH` 变小 → `r_base` 变小
 ##   → `hh` 变小 → `foot` 变小。实测 2 次就到 0.25px 以内，6 次是余量。
 ##   并且它是**纯函数**（只依赖 `size` 与常量）⇒ 幂等，不会引入"上一帧残留"那种状态
-##   （那正是 `--portraittest` ⑥ 阴性对照要防的东西）。
-##   ⚠️ 手法与 `_portrait_band_cap()` 同源：手推公式会与真源分叉，**直接问它自己**最稳。
+##   （那正是"上一帧残留"要防的东西）。
+##   ⚠️ 手法与 `_tile_base_r()` 的二分收敛 同源：手推公式会与真源分叉，**直接问它自己**最稳。
 func _footer_band_h() -> float:
 	var foot: float = FOOT_BAND_H
 	for _it in 6:
@@ -10728,7 +11306,7 @@ func _nav_zone_rect() -> Rect2:
 ##   而"哪种更大"取决于区域宽高比 ⇒ 写死行数只在一个比例下最优（铁律 4）。
 ## ★★ 为什么用**穷举候选**而不是解析式：横向同时受「标签不叠」与「块宽」两个约束，
 ##   哪个占优取决于字号；让求解器自己试，比人在注释里推一遍稳（本项目在
-##   `_portrait_band_cap` 上已经因为"手推一遍"吃过账）。
+##   `_tile_base_r` 上已经因为"手推一遍"吃过账）。
 ## 参数：`tws` = 每块的标签宽度（同一字号下算），`zone` = 可用矩形，`fs` = 字号（决定标签行高）。
 func _nav_fit_solve(tws: Array[float], zone: Rect2, fs: int) -> Dictionary:
 	var n: int = tws.size()
@@ -10796,7 +11374,7 @@ func _nav_label_widths(items: Array[Dictionary], fs: int) -> Array[float]:
 ##   但"贴顶 == 可判的量"这条理由独立成立 ⇒ 保持贴顶。
 func _nav_place(items: Array[Dictionary], zone: Rect2, fs: int,
 		r: float, per_row: int, pitch: float, align: String = "center",
-		hw_in: float = -1.0) -> void:
+		hw_in: float = -1.0, seg_w_in: float = -1.0) -> void:
 	var n: int = items.size()
 	if n <= 0 or r <= 0.0 or per_row <= 0:
 		return
@@ -10822,19 +11400,66 @@ func _nav_place(items: Array[Dictionary], zone: Rect2, fs: int,
 	var rows_t: int = maxi(1, int(ceil(float(n) / float(per_row))))
 	var cluster_h: float = 2.0 * hh_n * float(rows_t) + NAV_ROW_GAP * float(rows_t - 1)
 	var y0: float = zone.position.y + (zone.size.y - cluster_h) * 0.5 + hh_n
+	# ★★★ 2026-11-10：底栏这一行 —— 段**等宽**、整簇居中。
+	#   ★ 段间是 `NAV_BAR_SEG_GAP` 的空隙（第三轮起 12px，**真空隙** = "分离按钮"；
+	#     连体栏时代这里是 3px 的缝，缝里透出槽底 —— 槽已退役）。
+	#   ★ 整簇总宽 = n·seg_w + (n−1)·gap ⇒ 必须 ≤ zone 宽 ⇒ 段数多时由
+	#     `_layout_footer_row()` 那边的 `per_row` 求解（放不下就换行）来兜。
+	# ★★★ 2026-11-11（第二轮）：段宽改由**调用方传入**（`seg_w_in`，`_layout_footer_row()`
+	#   与行数一起解出来的那个值）—— 用户口令「底栏这一条偏短……拉长一些」。
+	#   ⚠️ 旧口径是"段宽 == 统一块宽 `2·hw_n`"，理由是 `--labeltest`「[等大]」要求底栏与内容
+	#     行同尺寸；那条口径**已在同一轮跟着改**（`_row_align_test()`：高度统一 + 整簇够长
+	#     + 段装得下字）。⇒ 这里**不许**再退回 `2·hw_n`：底栏会比用户要求短一圈，而判据照样绿
+	#     （因为它量的是"不小于"）。
+	#   `seg_w_in <= 0` 退回旧口径：兜底路径（`_uni_box` 未建立 / 布局未跑时）。
+	var seg_w: float = seg_w_in if seg_w_in > 0.0 else 2.0 * hw_n
+	var seg_hw: float = seg_w * 0.5
 	for idx in n:
 		var row: int = idx / per_row
 		var per: int = mini(per_row, n - row * per_row)     # 末行可能不满
-		var row_w: float = 2.0 * hw_n + pitch * float(per - 1)
-		var row_x0: float = zone.position.x + hw_n
+		var row_w: float = (seg_w + NAV_BAR_SEG_GAP) * float(per) - NAV_BAR_SEG_GAP
+		var row_x0: float = zone.position.x
 		if align == "center":
-			row_x0 = zone.position.x + (zone.size.x - row_w) * 0.5 + hw_n
+			row_x0 = zone.position.x + (zone.size.x - row_w) * 0.5
 		elif align == "right":
-			row_x0 = zone.position.x + zone.size.x - row_w + hw_n
+			row_x0 = zone.position.x + zone.size.x - row_w
 		var col: int = idx - row * per_row
-		var c := Vector2(row_x0 + float(col) * pitch, y0 + float(row) * vstep)
+		var c := Vector2(row_x0 + seg_w * float(col) + NAV_BAR_SEG_GAP * float(col) + seg_hw,
+			y0 + float(row) * vstep)
 		items[idx]["center"] = c
-		items[idx]["poly"] = _tile_poly(c, hw_n, hh_n)
+		# ★ 每颗按钮**带自己的圆角** `NAV_BAR_SEG_CORNER`（第三轮起是"分离按钮"，圆角是它
+		#   与"连体栏方角段"在形状上唯一的区别，也是它读起来像按钮而不是色块的原因）。
+		#   ★ 圆角**不改变包围盒**（`_make_btn_rect()` 只切角、极值仍是 ±hw/±hh）
+		#     ⇒ `--labeltest`「[等大]」（量 bbox）与 ⑤c/⑤e/⑥d 一律不受影响。
+		#   ★ 命中走 `is_point_in_polygon` ⇒ 圆角凹处**点不到** ⇒ 看到的形状 = 点得到的形状。
+		items[idx]["poly"] = _make_btn_rect(c, seg_hw, hh_n, NAV_BAR_SEG_CORNER)
+
+## 底栏这一行**段簇的包围盒**（首段左沿 → 末段右沿、上沿 → 下沿）—— 判据与绘制的唯一真源。
+##
+## ★ 由 nav 各项的 poly **反推**出来（而不是另算一遍）：另算就要再写一遍"整簇宽 = zone 宽 × 比例"，
+##   而它已经被 `_nav_place()` 算过一次（等分 + 居中）⇒ 两处各算一次迟早分叉
+##   （本工程"判据量 A、画 B"那族坑，见过不止一次）。
+## ★ 第三轮"分离按钮"之后它**不再当外框画**（没有凹槽了），只剩一个消费者：
+##   `--labeltest`「[等大]」④ 量"整簇够不够长"。⇒ 改它之前先想清楚判据跟着变不变。
+## ★ 返回空 Rect2 = 当前没有 nav 段。
+func _nav_bar_frame() -> Rect2:
+	var r := Rect2()
+	var first := true
+	for it in _items:
+		if str(it["group"]) != "nav":
+			continue
+		var p: PackedVector2Array = it["poly"]
+		if p.size() < 3:
+			continue
+		var b := Rect2(p[0], Vector2.ZERO)
+		for pt in p:
+			b = b.expand(pt)
+		if first:
+			r = b
+			first = false
+		else:
+			r = r.merge(b)
+	return r
 
 ## 子页（棋谱 / 对弈）的**空态提示** —— 文字/字号/落位的唯一真源（绘制与判据都读它）。
 ##
@@ -10854,6 +11479,11 @@ func _empty_hint() -> Dictionary:
 			#   判据读真源：`_rec_idx`（`_rec_load()` 的索引快照，进页时已加载）非空 ⇒ 不空态。
 			#   ★ 注意这是"有谱则不提示"，与"没谱才提示"是同一件事的两面：
 			#     只要库里真的一条都没有，`_rec_idx` 就为空，这句照常显示 —— 不会误伤真空态。
+			# ⚰️ 2026-11-15：这里曾加过一道"残局页签 ⇒ 不画这行字"的闸（那一版残局是棋谱页
+			#   的第二个页签，而残局态不加载 `_rec_idx` ⇒ 条件恒真 ⇒ 那行大字照画、
+			#   被题目行盖住，只在行间 6px 缝里露出半行笔画 —— 实测踩到过）。
+			#   残局拆成**独立页**之后，`_page` 就不再是 `PAGE_RECORDS` ⇒ 这道闸没有对象，
+			#   随页签机制一起删除。教训留在 `MEMORY.md`：自绘的浮字在控件树上看不见。
 			if _rec_idx.is_empty():
 				txt = "还没有棋谱 · 对局结束后会自动存档"
 	if txt == "":
@@ -10904,16 +11534,34 @@ func _footer_entry_descriptors() -> Array[Dictionary]:
 	out.append({"label": "练习", "group": "nav", "page_id": PAGE_MAIN,
 		"sel": _nav_tile_selected(PAGE_MAIN),
 		"cb": func() -> void: _set_page(PAGE_MAIN), "disabled": false})
+	# ★★ 2026-11-15：**「残局」进底栏第二档**（用户口令「这样不是很容易找到，还是按照之前的
+	#   在底栏放5个按钮吧」）。
+	#   · 它曾经是练习页右栏的一个下拉（11-14），后来是棋谱页的一个页签（同日更晚）——
+	#     两次都"能找到但得拐弯"。底栏是玩家唯一**不用记路径**的地方 ⇒ 放这里。
+	#   · 顺序 = 「练习 / 残局 / 对弈 / 设置 / 退出」：两个"下棋"的入口挨着，后面是联机与系统。
+	#   ⚠️ 这条与「棋谱」是**两种待遇**，不是不一致：棋谱是"回头看历史"，从属于对弈；
+	#     残局是"现在就要下一局"，是玩家的主路径之一。
+	#   ⚠️ 连带：底栏从 4 块变 5 块 ⇒ `--menutest` ① 的 `want1` 期望清单（见那边）、
+	#     `NAV_BAR_WIDTH_RATIO` 收窄（见那里，用户同轮口令「按钮不要这么大」）。
+	out.append({"label": "死活题", "group": "nav", "page_id": PAGE_ENDGAME,
+		"sel": _nav_tile_selected(PAGE_ENDGAME),
+		"cb": func() -> void: _set_page(PAGE_ENDGAME), "disabled": false})
 	# ★ 2026-10-04：棋谱库→棋谱、联机大厅→对弈（`--menutest` ① 钉着这四个词）。
 	# ⚠️ `netmode` 组的「联机大厅」瓣**不改** —— 那是"对战方式=线上"下的**二级选项**
 	#   （邀请好友 / 联机大厅），说的是"去哪找对手"，与底栏这个面板入口不是一件事。
 	#   改错会出现"两个「对弈」而其中一个其实是联机方式"的静默混淆。
 	# ⚠️ 精简版（`GameConfig.lite`）**整块不产出**这两瓣：底栏只剩「练习 / 设置」。
 	#   只关入口、不删页面与回调 —— `--menutest` 里 `_set_page(PAGE_RECORDS)` 那条仍要能跑。
+	# ★★ 2026-11-14：**「棋谱」从底栏移除**（用户口令「把棋谱从主菜单剔除，移到对弈内部」）。
+	#   它不是被删掉，而是**换了入口**：对弈页顶部那颗「棋谱」按钮（`_build_duel_ui()`）。
+	#   ⇒ 底栏从 5 块变 4 块（练习 / 对弈 / 设置 / 退出）。
+	#   ⚠️ 连带三处（改这里必须一起动，否则是静默坏法）：
+	#     ① `PAGE_RECORDS` 页此时**没有任何底栏回程** ⇒ `_build_records_ui()` 顶部必须
+	#        自带一颗「返回大厅」，否则棋谱页是**死胡同**（只能 ESC 退游戏）；
+	#     ② `--menutest` ① 的 `want1` 期望清单（5 词 → 4 词）；
+	#     ③ ⑥d / ⑥e / ⑤b2 等"逐块比四页底栏"的判据按 `_footer_entry_descriptors()`
+	#        现取，块数变了它们自动跟着走（`--menutest` 跑一遍就知道有没有漏）。
 	if not GameConfig.lite:
-		out.append({"label": "棋谱", "group": "nav", "page_id": PAGE_RECORDS,
-			"sel": _nav_tile_selected(PAGE_RECORDS),
-			"cb": func() -> void: _set_page(PAGE_RECORDS), "disabled": false})
 		out.append({"label": "对弈", "group": "nav", "page_id": PAGE_LOBBY,
 			"sel": _nav_tile_selected(PAGE_LOBBY),
 			"cb": func() -> void: _set_page(PAGE_LOBBY), "disabled": false})
@@ -10922,6 +11570,24 @@ func _footer_entry_descriptors() -> Array[Dictionary]:
 	out.append({"label": "设置", "group": "nav", "page_id": PAGE_SETTINGS,
 		"sel": _nav_tile_selected(PAGE_SETTINGS),
 		"cb": func() -> void: _set_page(PAGE_SETTINGS), "disabled": false})
+	# ★★ 2026-11-09（用户口令「主菜单要加一个退出游戏的按钮，和底下四 **并列**」）：
+	#   「退出」与那四块**同一行、同一尺寸、同一套命中**，但它是一件**动作**、不是面板入口 ——
+	#   两者只差一个键：**没有 `page_id`**。
+	#   ⇒ 它永远不进"凹陷态"（`_nav_tile_selected()` 对 `page_id < 0` 显式返假，见那里的注）。
+	#   ⚠️⚠️ 为什么**仍归 `group == "nav"`**、而不是像「开始」那样归 `action`：
+	#     `_footer_row_items()` 就是"底栏这一行有哪几块"的**唯一定义**，而布局
+	#     （`_layout_footer_row()`）与判据 ①a/①b/⑤/⑤a/⑤c/⑤e/⑥b/⑥d/⑧ 全从它派生。
+	#     归到别的组 ⇒ 它既不进布局、也不被任何一条几何判据看见（**静默丢覆盖**：
+	#     块画在屏上、点得到，但没有一条判据知道它存在 —— 正是 `_footer_row_items()` 那段注
+	#     说"将来往这行加第五块砖"时最怕的形态）。
+	#   ⇒ **区别"动作砖 / 面板砖"的键是 `page_id`，不是 `group`**（同 `size_id` / `mode_id` 那条纪律）。
+	#   ★ `cb` 直接接**既有**那条退出确认（ESC 走的是同一个入口 `_toggle_quit_confirm()`）：
+	#     不另写一份"退游戏"，更**不**直接 `get_tree().quit()` —— 底栏是瓷砖阵，误点一下
+	#     程序就没了是**不可撤销**的（用户按 ESC 时至少还看得到一句"再按 ESC 可取消"）。
+	#   ⚠️ 精简版（`GameConfig.lite`）**也要有**：两瓣发行版里它恰恰是最需要的入口
+	#     （没有它，无 ESC 键的设备只能 Alt+F4 —— 这正是本族最初被做出来的理由）。
+	out.append({"label": "退出", "group": "nav",
+		"sel": false, "cb": _toggle_quit_confirm, "disabled": false})
 	return out
 
 ## 底栏此刻**亮着**的那几块的 `_items` 下标（**唯一量法**：`--menutest` ⑤b 与 ⑤b2 共用）。
@@ -10990,26 +11656,41 @@ func _layout_footer_row() -> void:
 	if r_use <= 0.0:
 		return
 	var hh_use: float = _tile_hh_for(r_use)
-	var gap_use: float = float(_uni_box.get("gap", hw_use * TILE_GAP_RATIO))
 	var n: int = row_items.size()
-	# 行数：块尺寸不可调 ⇒ 唯一出路是换行。取"能塞进 zone 的最大每行块数"（从多到少试）。
+	# ★★★ 2026-11-11（第二轮）：**段宽**（`seg_w`）从此是一个独立的求解量，
+	#   不再等于"统一块宽 `2·hw_use`"（用户口令「底栏这一条偏短……拉长一些」+ 多语言兼容）。
+	#   两条下界取大者：
+	#     ① `seg_need` = max(统一块宽, 最长标签宽 + 2×`NAV_BAR_TEXT_PAD`)
+	#        —— 前一项是"至少不比内容块窄"，后一项是**换语言时的唯一保障**（字放得下）；
+	#     ② 目标整栏宽 = `zone.size.x × NAV_BAR_WIDTH_RATIO`（居中），段宽由它均分。
+	#   ⚠️ 宽度与行数**互相牵制**（每行 k 段 ⇒ 比例宽也按 k 分）⇒ 与行数在同一次循环里解，
+	#     和 2026-11-09 那条"间距口径必须与行数求解一致"是同一个纪律（分两处算迟早分叉）。
+	var tws_nav: Array[float] = _nav_label_widths(row_items, fs_use)
+	var tw_max: float = 0.0
+	for tw_n in tws_nav:
+		tw_max = maxf(tw_max, float(tw_n))
+	var seg_need: float = maxf(2.0 * hw_use, tw_max + 2.0 * NAV_BAR_TEXT_PAD)
+	# 行数：块高不可调 ⇒ 唯一出路是换行。取"能塞进 zone 的最大每行块数"（从多到少试）。
 	var per_row: int = 1
+	var seg_w_use: float = seg_need
 	for k in range(n, 0, -1):
 		var k_use: int = mini(k, n)
 		var rows_k: int = int(ceil(float(n) / float(k_use)))
-		var row_w_k: float = 2.0 * hw_use * float(k_use) + gap_use * float(maxi(k_use - 1, 0))
+		# 本档的整栏宽：比例宽与"段全用下限"取大者，再被可用宽夹住（夹住就是"放不下 ⇒ 减 k"）。
+		var bar_need: float = seg_need * float(k_use) + NAV_BAR_SEG_GAP * float(k_use - 1)
+		var bar_k: float = minf(zone.size.x, maxf(bar_need, zone.size.x * NAV_BAR_WIDTH_RATIO))
+		var seg_k: float = (bar_k - NAV_BAR_SEG_GAP * float(k_use - 1)) / float(k_use)
 		var rows_h_k: float = 2.0 * hh_use * float(rows_k) + NAV_ROW_GAP * float(rows_k - 1)
 		per_row = k_use
-		if row_w_k <= zone.size.x + 0.01 and rows_h_k <= zone.size.y + 0.01:
+		seg_w_use = seg_k
+		if seg_k >= seg_need - 0.01 and rows_h_k <= zone.size.y + 0.01:
 			break
 	per_row = maxi(per_row, 1)
-	# 间距：先要**统一间距**；连它都放不下就把间距压到剩余全部
-	# （下限 `0.05·块宽`，与内容行 `_tile_uniform_box()` 同一口径）。
+	# 间距：段间空隙是**固定常量**（`NAV_BAR_SEG_GAP`）⇒ 不参与求解，也不随视口压缩
+	#   （分离按钮之间被"挤扁"会长得像连体栏，那正是第三轮否掉的形态）。
+	#   ⚠️ 保留 `pitch` 这个量只因为 `_nav_row_pitch` 是既有字段（值 = 段宽 + 空隙）。
 	var per_use: int = mini(per_row, n)
-	var pitch_use: float = 2.0 * hw_use + gap_use
-	if per_use >= 2:
-		var gap_fit: float = (zone.size.x - 2.0 * hw_use * float(per_use)) / float(per_use - 1)
-		pitch_use = 2.0 * hw_use + maxf(hw_use * 0.05, minf(gap_use, gap_fit))
+	var pitch_use: float = seg_w_use + NAV_BAR_SEG_GAP
 	_nav_row_r = r_use
 	_nav_label_fs = fs_use
 	_nav_per_row = per_use
@@ -11022,7 +11703,7 @@ func _layout_footer_row() -> void:
 	#   写成 `"center"`，棋谱 / 对弈页那块孤零零的「返回」又回到"飘在中间"。
 	#   两处都是**看得见**的错。
 	_nav_place(row_items, zone, fs_use, r_use, per_use, pitch_use,
-		"center" if n > 1 else "right", hw_use)
+		"center" if n > 1 else "right", hw_use, seg_w_use)
 
 ## 底部入口行（`_footer_row_items()`）的标签矩形两两重叠的对数（判据 ⑤a 用）。
 ## ★ 复用 `_draw_fs_for()` 与 `_pass_ink_rect()` —— 各算一次就会出现
@@ -11270,7 +11951,7 @@ func _show_quit_confirm() -> void:
 	title.add_theme_font_size_override("font_size", 26)
 	# ★ L2「页面标题」：同样用展示字体（楷体），字号仍是 26 —— 只换字形、不动尺寸，
 	#   这样 `--esctest` 的面板对比度判据与既有坐标断言都不受影响。
-	UITheme.apply_page_title_font(title, GameConfig.use_portrait_canvas())
+	UITheme.apply_page_title_font(title)
 	# ★ 不能再用 accent_color()：那是"对棋盘背景"推导的，浅色主题下是深棕，压在深色面板上
 	#   实测对比度只有 2.88。dialog_title_color() = 同一强调色提亮到对面板底色达标。
 	title.add_theme_color_override("font_color", GameConfig.dialog_title_color())
@@ -11440,6 +12121,7 @@ func _process(delta: float) -> void:
 	#   切页那一帧 `_page` 已经变了、控件却还没销毁，反过来也一样，窄窗下会刷到死控件。
 	if _settings_root != null and is_instance_valid(_settings_root):
 		_tick_mic_debug(delta)
+		_refresh_settings_nav()     # 导航高亮跟着滚动走（见该函数：不派生 ⇒ 高亮会撒谎）
 	# ⚰️ 2026-10-12：这里原有本函数**开头**的两段"黑砖动画推进"（`_stone_anims` / `_stone_outs`
 	#   逐帧递减、到点擦除）—— 随黑砖族整族删除。
 	#   ⚠️ 那两段当年的纪律值得留住（**别丢**）："动画计时的推进只允许在 `_process` 里"，因为
@@ -11465,6 +12147,13 @@ func _process(delta: float) -> void:
 			#   而且 `_draw` 里改状态会让同一帧画两次得到不同的图（守卫 S53 钉着这一行）。
 			_bg_spin = fmod(_bg_spin + delta * BG_SPIN_RATE, 1.0)
 		queue_redraw()
+	# ★★ 2026-11-28：换盘后的背景密铺**重算在这里落地**（不是 `_sync_menu_bg()` 里直接算）。
+	#   为什么不用 `call_deferred`：`--quit` 那类"第一帧后退出"的运行下，deferred 调用会在
+	#   节点已经离开树之后才被派发 ⇒ 实测 SIGSEGV（`--headless res://menu.tscn --quit` 必崩）。
+	#   `_process` 天然满足两个要求：节点一定活着、且已经是**下一帧**（下拉先收起、按钮先出反馈）。
+	if _bg_pending:
+		_bg_pending = false
+		_bg_ensure()
 	# 呼吸描边持续脉动 → 每帧重绘（菜单场景开销可忽略）
 	_breath_t += delta
 	_pulse_menu_opts()       # 三个下拉的立体描边/投影跟同一条相位呼吸（见该函数的注）
@@ -11513,7 +12202,10 @@ func _draw() -> void:
 		#   `if head_setup_a <= 0.01: continue` 是**永不执行的分支** ⇒ 整段删除。
 		#   ⚠️ 上一批（2026-10-09）删的是它**上面两行**那条同形状的 `fade`（墓碑见上），
 		#   同一个残渣**漏了这两处** ⇒ 见到"恒真局部 + 恒假 if"要把函数扫完再收工。
-		var pos: Vector2 = _rotated(Vector2(size.x / 2.0, sl["y"]), _rot_t)
+		# ★ 2026-11-14：横向中心读**登记值**（`x`）而不是现算 `size.x/2`。分栏之后
+		#   右栏的标题要落在右栏中心；现算的话「残局」会画到屏幕正中（= 压在左栏上），
+		#   而这条错**没有任何判据看得见**（标签不重叠判据只量瓷砖标签）。
+		var pos: Vector2 = _rotated(Vector2(float(sl.get("x", size.x / 2.0)), sl["y"]), _rot_t)
 		var col := GameConfig.ink_color()   # 随背景明度反转，浅背景下仍可读
 		col.a *= rot_alpha
 		# 字号由 _row_head_font_size 按行高给出（矮行用小字号，为「标签 + 菱形」腾纵向空间）
@@ -11576,8 +12268,19 @@ func _draw() -> void:
 	#   那一对（`fill_sel`/`ink_sel`）是**对着实心 accent 底**算出来的，而瓷砖底是
 	#   `_fat_color`（主题棋盘色）⇒ 浅主题下会把字推成近黑、压在深色砖上。
 	var _btn_pal: Dictionary = GameConfig.button_palette(_bg_color)
+	# ★★★ 2026-11-10：底栏 nav 走**自己的绘制** `_draw_nav_bar()`（用户口令「把他们连成一栏」；
+	#   11-11 第三轮形态回到**分离按钮**，但"独立绘制"这件事不变）。
+	#   ★ 为什么把 nav 整族从通用瓷砖绘制里抽出来：通用分支是**整套瓷砖语汇**
+	#     （厚边 + 倒角环 + 斜面环 + 呼吸光晕 + 各自的字色规则）⇒ nav 要的是"干净的工具按钮"
+	#     （无厚度、无动效、颜色必须与页面原生按钮同一支）⇒ 两者在模型层就不兼容。
+	#   ⇒ 不是"改几笔颜色"，而是**换一套绘制**（§133：一个量服务两个语义 ⇒ 拆开）。
+	#   ★ nav 项在下面的通用循环里被**跳过**（continue），标签由那个函数自己画 ——
+	#     否则字会画两遍。
+	_draw_nav_bar(rot_alpha, _btn_pal)
 	for d in draw_passes:
 		var i: int = int(d["i"])
+		if str(_items[i]["group"]) == "nav":
+			continue    # ★ 底栏已单独画完（含标签），这里不再画
 		var it: Dictionary = _items[i]
 		var draw_center: Vector2 = d["center"]
 		var draw_poly: PackedVector2Array = d["poly"]
@@ -11629,7 +12332,10 @@ func _draw() -> void:
 		#      由 `--menutest` ⑩n 守。
 		#    ⚰️ 2026-10-12：这一段取代了原先的「黑砖标记」（整块染黑 + 落子/提子动画）——
 		#      见本文件常量区那段墓碑（黑字压黑砖 ⇒ 用户报「已选按钮看不清字」）。
-		var bevel: float = _tile_relief_bevel(draw_poly)
+		# ★ 第二参传圆角半径：内移量必须 < 圆角半径，否则圆弧段翻折、三角化失败
+		#   （见 `TILE_RELIEF_BEVEL_CORNER_CAP` 的实测记录）。本分支的 poly 全部来自
+		#   `_tile_poly()`（`/grep` 过：全文件只有两处写 `["poly"]`，另一处是底栏）⇒ 圆角就是它。
+		var bevel: float = _tile_relief_bevel(draw_poly, GameConfig.DIALOG_CORNER)
 		var inner: PackedVector2Array = _inset_convex(draw_poly, bevel)
 		if inner.size() == draw_poly.size():
 			var bn: int = draw_poly.size()
@@ -11740,16 +12446,27 @@ func _tile_half_h(pts: PackedVector2Array) -> float:
 func _tile_relief_depth(pts: PackedVector2Array) -> float:
 	return maxf(TILE_RELIEF_MIN, _tile_half_h(pts) * TILE_RELIEF_DEPTH)
 
-## 内嵌**斜面环宽度**（像素）= 半高 × `TILE_RELIEF_BEVEL`，两档一起夹：
+## 内嵌**斜面环宽度**（像素）= 半高 × `TILE_RELIEF_BEVEL`，三档一起夹：
 ##   · 下界 `TILE_RELIEF_BEVEL_MIN` —— 不是"再小看不出来"，而是"再小就被描边+发光盖掉"
 ##     （`TILE_INK_REACH`，真机截图像素取色实测得来）；
 ##   · 上界 `半高 × TILE_RELIEF_BEVEL_MAX_FRAC` —— 极小砖上地板会超过半高 ⇒ 会把整块面吃光。
-## ★ 为什么要**上界**而不是"只抬地板"：这条函数是所有砖共用的（主菜单 + 设置页），
-##   而设置页里的控件比主菜单小砖还小 ⇒ 只抬地板必然在那边捅出一个 `bevel ≥ 半高`。
-func _tile_relief_bevel(pts: PackedVector2Array) -> float:
+##   · 上界 `圆角半径 × TILE_RELIEF_BEVEL_CORNER_CAP` —— **几何约束**（不是观感）：内移量超过圆角
+##     半径时内轮廓的圆弧变成负半径、在四个角自我翻折 ⇒ 三角化失败、整圈斜面一笔都画不出。
+##     见 `TILE_RELIEF_BEVEL_CORNER_CAP` 的实测记录。
+##
+## ★★★ `cr_in`（圆角半径）**必须由调用方给**：本函数只拿得到点集，从点集反推圆角要做拟合，
+##   而绘制侧明明知道刚才是用哪个半径造的 poly（`_tile_poly()` → `DIALOG_CORNER`，
+##   底栏段 → `NAV_BAR_SEG_CORNER`）—— 再拟合一遍就是"同一个量两处算"（铁律 §18）。
+##   `cr_in < 0` ⇒ **不做这道夹**（旧口径，判据里那些自造假砖的样本仍走这条）。
+##   ⚠️ 逐调用点核对过（§109）：绘制侧两处**都传了**（`_draw()` 传 `DIALOG_CORNER`、
+##     `_draw_nav_bar()` 传 `NAV_BAR_SEG_CORNER`）；`--menutest` 里四处自造样本走默认。
+func _tile_relief_bevel(pts: PackedVector2Array, cr_in: float = -1.0) -> float:
 	var hh: float = _tile_half_h(pts)
-	return clampf(maxf(TILE_RELIEF_BEVEL_MIN, hh * TILE_RELIEF_BEVEL),
+	var t: float = clampf(maxf(TILE_RELIEF_BEVEL_MIN, hh * TILE_RELIEF_BEVEL),
 		0.0, hh * TILE_RELIEF_BEVEL_MAX_FRAC)
+	if cr_in > 0.0:
+		t = minf(t, cr_in * TILE_RELIEF_BEVEL_CORNER_CAP)
+	return t
 
 ## 一条斜面环边的**受光权重**（0 = 背光 / 1 = 受光）—— 唯一真源
 ## （`_draw()` 与 `--menutest` ⑩m 读**同一个函数**）。
@@ -11880,7 +12597,134 @@ func _poly_area(pts: PackedVector2Array) -> float:
 ##       它不像代码会被判据咬，写错就永远错着，下一个人还会照它推理。
 
 
-## **任意一块砖**的厚边几何：把「砖的每条边」竖直拉到 `off` 之后的那个位置。
+## ⚰️ 2026-11-11 墓碑（名字不许回收）：这里原有 `_warm_tint(c, v_add, s_scale)`
+##   ——「把一个颜色往**同色相的浅色**推」的 HSV 手法，曾被底栏拿来自造槽底色
+##   （`_warm_tint(accent, 0.42, 0.55)`）。用户口令「配色……不协调，改成统一的配色」之后，
+##   底栏四层色全部改读既有真源（`button_palette()` / `input_box_fill()`），它是**唯一**
+##   消费者 ⇒ 整族无调用者，删。
+##   ★ 它记录的那条经验**仍然有效**（别丢）：`Color.lightened()` / `lerp(白, t)` 是"往白里混"
+##     ⇒ 深棕会被冲成灰紫（色相与饱和度一起丢）；要造"同族的浅色"必须抬明度、保色相
+##     （HSV 抬 V、压 S）。`GameConfig._tint_to_luminance()` 现在就是这条经验的实现。
+##   ★ 也别再建一个同名函数去装别的东西。
+
+
+## ⚰️ 2026-11-11：这里原有孤行 `## **任意一块砖**的厚边几何：把「砖的每条边」竖直拉到
+##   `off` 之后的那个位置。` —— 它是 `_tile_side_walls()` 注释的**错位前奏**（那段注释在
+##   函数上方本来就有完整一份），挂在 `_warm_tint()` 头上纯属噪声 ⇒ 删。
+
+## ★★★ 底栏绘制（2026-11-10 起独立于通用瓷砖分支；2026-11-11 第三轮形态 = **分离按钮**）。
+##   用户口令（连体栏那一轮）：「把他们连成一栏，可以去掉动效、修改颜色、形状，尽量让新效果更美观」。
+##
+## 视觉模型（与通用瓷砖分支**不同**，见 `_draw()` 里那段注）：
+##   · 五颗**彼此分开**的圆角按钮（`_nav_place()` 给的矩形），各自带圆角 `NAV_BAR_SEG_CORNER`；
+##   · 按钮之间是 `NAV_BAR_SEG_GAP` 宽的**真空隙**（"分离"就靠它，不靠缝/线）；
+##   · 每颗各带一圈 `pal["border"]` 描边（与下拉框、「开始」同一支描边色）；
+##   · **没有呼吸动效**（用户口令「去掉动效」）—— 选中态靠**实心填充**表达。
+##
+## ★★★ 历史两轮（都还成立，别弄丢）：
+##   ① 2026-11-11 上：配色**统一到工程既有真源**（用户口令「配色虽然是主题色衍生，但不协调，
+##      改成统一的配色」）。改前是第三族色（槽底 = `_warm_tint(accent,…)` 的中棕、
+##      未选段字 = `accent.darkened(0.55)` 的近黑），而页面上按钮是 `button_palette()` 的暖棕金。
+##      ⇒ 现在**没有一处在这里自造颜色**：
+##        · 未选按钮 = `pal["fill"]` —— 页面按钮**本体**同一个色值（本函数收到的 `pal` 就是
+##          `button_palette(_bg_color)`，与下拉框、「开始」是同一份）；
+##        · 选中按钮 = `pal["fill_sel"]` —— 按钮的**选中档**（强调色拟离表面）；
+##        · 字色 = `pal["ink"]` / `pal["ink_sel"]`；描边 = `pal["border"]`。
+##      ★ 别再往 accent 上叠 `lightened/lerp(白)` 造浅色：那条路会把色相冲成灰紫
+##        （旧注记过两次实测），而 `button_palette()` 里已经是"保住色相、推离表面"的正解。
+##   ② 2026-11-11 中：**拉长**（`NAV_BAR_WIDTH_RATIO` + `NAV_BAR_TEXT_PAD`）—— 见常量注。
+##   ★★ 2026-11-11 下（用户口令「不对劲，还是改回分离按钮吧」）：**连体栏形态退役**。
+##      槽填充 / 槽描边 / 段间细缝整族删除；段间留 12px 真空隙，每颗各自描边。
+##      保留的是颜色与长度（用户否的是"形态"，不是那两件事）。
+##   ★★ 2026-11-11 末（用户口令「补上厚度，呼吸就不用了」）：每颗按钮加**立体厚度**
+##      （厚边 + 内嵌斜面环），**不加呼吸动效**。几何与配色全部复用通用瓷砖那套真源：
+##      `_tile_side_walls()` / `_tile_relief_depth()` / `_tile_relief_bevel()` /
+##      `_inset_convex()` / `_tile_bevel_lit()` / `_tile_edge_color()` —— **一处都不在这里重写**
+##      （重写一份 = 将来通用瓷砖调旋钮，底栏不跟，两处"厚度"长得不一样且没人发现）。
+##      ★ 受光方向传 `sunken = false`（凸起）：底栏的选中态是"实心高亮"，**不是**通用瓷砖那种
+##        "陷进去"——所以四颗按钮的斜面方向一致，选中靠颜色区分（否则选中那颗会读成"按下去"）。
+##      ★ 呼吸那两笔（`TILE_GLOW_W_*` 脉动光晕）**不画**：用户明说"呼吸就不用了"，
+##        且底栏是常驻入口，脉动会与页面上的呼吸下拉抢注意力。
+## 底栏一颗按钮的**厚边高度**（像素）—— 绘制侧的唯一真源。
+## ★ 口径 = `_tile_relief_depth()`（通用瓷砖那支，按半高成比例）与 `NAV_SEG_RELIEF_MIN` 取大。
+##   ⚠️ **`--menutest` ⑩d 量的不是本函数**（它读 `_tile_relief_depth()`，守的是通用瓷砖
+##   "厚边小于到下方的实测净空"）。底栏这一档的下限因此只由上面的常量注与目检守 ——
+##   可接受的理由：底栏是**最后一行**，厚边下面没有别的行可压；且 6px 在实机 1152×681 下
+##   正好等于段底到行带底的呼吸位（`FOOT_ROW_PAD`），不会伸出行带。
+func _nav_seg_relief_depth(pts: PackedVector2Array) -> float:
+	return maxf(_tile_relief_depth(pts), NAV_SEG_RELIEF_MIN)
+
+
+func _draw_nav_bar(rot_alpha: float, pal: Dictionary) -> void:
+	var items: Array[Dictionary] = _footer_row_items()
+	if items.is_empty():
+		return
+	# ---- 配色：四支全部取自既有真源（见上面那段注的 ①）----
+	var seg_fill: Color = Color(pal["fill"])
+	var seg_sel: Color = Color(pal["fill_sel"])
+	var ink_seg: Color = Color(pal["ink"])
+	var ink_sel: Color = Color(pal["ink_sel"])
+	var edge: Color = Color(pal["border"])
+	edge.a = rot_alpha * 0.9
+	# ---- ① 每颗按钮：厚边 → 面 → 内嵌斜面环 → 描边（次序与通用瓷砖分支**逐条相同**）----
+	#   ★ 画序不能换：厚边 < 面（反过来就是"厚边盖住自己的面"），斜面环 < 描边（否则环被线压掉）。
+	#   ★ 选中按钮**不描边**：它已经是实心 `fill_sel`（整屏最重的色块），再描 `border`
+	#     （同族深棕）等于看不见，而描 `ink_sel`（近白）会把按钮描成一枚"发光徽章"，
+	#     与页面上其它按钮的语感不一致 ⇒ 靠实底本身表达选中。
+	for it in items:
+		var p: PackedVector2Array = it["poly"]
+		if p.size() < 3:
+			continue
+		var sel: bool = bool(it["selected"])
+		var dis: bool = bool(it["disabled"])
+		var fc: Color
+		if dis:
+			fc = _disabled_color
+		elif sel:
+			fc = seg_sel
+		else:
+			fc = seg_fill
+		fc.a = rot_alpha
+		# ①a 厚边：向下伸（高度走 `_nav_seg_relief_depth()` 这条唯一真源；禁用态贴平 ⇒ 不画，
+		#     与通用瓷砖同口径）
+		if not dis:
+			var dep: float = _nav_seg_relief_depth(p)
+			var wall_col: Color = _tile_edge_color(fc, 0.0)
+			for q in _tile_side_walls(p, Vector2(0.0, dep)):
+				draw_colored_polygon(PackedVector2Array([q[0], q[1], q[2], q[3]]), wall_col)
+		# ①b 面
+		_fill_tile_poly(p, fc)
+		# ①c 内嵌斜面环（凸起受光 = 左上亮 / 右下暗；方向走唯一真源 `_tile_bevel_lit()`）
+		var bevel: float = _tile_relief_bevel(p, NAV_BAR_SEG_CORNER)
+		var inner: PackedVector2Array = _inset_convex(p, bevel)
+		if inner.size() == p.size():
+			var bn: int = p.size()
+			for k in bn:
+				var k2: int = (k + 1) % bn
+				var mid: Vector2 = (p[k] + p[k2] + inner[k2] + inner[k]) * 0.25
+				var lit: float = _tile_bevel_lit(mid, it["center"], false)
+				draw_colored_polygon(
+					PackedVector2Array([p[k], p[k2], inner[k2], inner[k]]),
+					_tile_edge_color(fc, lit))
+		# ①d 描边
+		if not sel or dis:
+			var closed := PackedVector2Array(p)
+			closed.append(p[0])
+			draw_polyline(closed, edge, 2.0, true)
+	# ---- ② 标签（字色 = 该颗底色的**配对墨色**，与按钮字色同一口径）----
+	for it in items:
+		var p2: PackedVector2Array = it["poly"]
+		if p2.size() < 3:
+			continue
+		var sel2: bool = bool(it["selected"])
+		var dis2: bool = bool(it["disabled"])
+		var ink2: Color = Color(pal["disabled_ink"]) if dis2 else (
+			ink_sel if sel2 else ink_seg)
+		ink2.a = rot_alpha
+		var fs2: int = _draw_fs_for(it)
+		_draw_label_centered(str(it["label"]), _rotated(it["center"], _rot_t), ink2, fs2)
+
+
 ## 返回 `[[拉过去的边的起点, 拉过去的边的终点, 落点边的终点, 落点边的起点], ...]`（与顶点同序）。
 ## ★ 与对局盘 `_block_side_walls()` 同源，只差一处：那边收**瓷砖下标**（自己去取 `tiles[i]`），
 ##   这里收**这一笔的 poly**（理由见上面那段"尺寸一律从 poly 现算"）。
@@ -11956,13 +12800,6 @@ func _fill_tile_poly(pts: PackedVector2Array, col: Color) -> void:
 ##   ⚠️ 它当年"不进 `_items`"的理由也随之消失（那时设置页的 `_items` 是空的、
 ##   瓷砖点击还被 `_tile_click_page_ok()` 挡着 —— 那个闸也在本轮删掉了）。
 
-# 在 _items 中按 group+label 查找某瓷砖中心（用于按标签定位某一块瓷砖）
-func _find_center(group: String, label: String) -> Vector2:
-	for it in _items:
-		if it["group"] == group and it["label"] == label:
-			return it["center"]
-	return Vector2.ZERO
-
 ## 调试辅助：按标签点选一个瓷砖（触发其回调 → 重建页面并开始折叠动画）。
 ## 自检（--labeltest）：棋盘大小三档 + 难度三档标签的净间距。
 ## 两两文字框的净间距 = max(水平净空, 垂直净空)；> 0 表示两框不相交。
@@ -11987,14 +12824,30 @@ func _label_spacing_test() -> void:
 	#   ★ 阴性对照**内建**（双向验证，不用外挂脚本）：一个必定不存在的名字必须**找不到**
 	#     —— 否则"找到了"这件事可能是 `_auto_select()` 恒真。名字故意写成一句自我说明，
 	#     好让那行 `push_warning` 在日志里一眼看出是**有意**的对照、不是故障。
+	#   ★★ 2026-11-12 改口径（用户口令「练习菜单的棋盘选项用不到了，删掉」）：棋盘下拉
+	#     **整族删除** ⇒ 原来那半句 `_auto_select("彭罗斯")` **命中不了**，而这是**正确**的。
+	#     ⇒ 判据拆成**三段**，把"删了"这件事本身也变成有牙齿的断言：
+	#       ① `"磐石"` **必须命中**（它还在对战方式下拉里 —— 夹具链仍然建立在一个真选中上）；
+	#       ② 不存在名**必须落空**（`_auto_select` 本身别恒真）；
+	#       ③ `"彭罗斯"` **必须落空** —— 这一条是**墓碑的反向哨兵**：谁把棋盘下拉悄悄长回来，
+	#          `_auto_select("彭罗斯")` 立刻重新命中 ⇒ ⓪ 当场红。
+	#          ⚠️ 别把它当"顺手加的一条"：这三段合起来才是"按名字找东西"这件事的完整对拍。
+	#   ↩️ 2026-11-24 口令反转（「主菜单还是能选定棋盘最好…恢复主菜单的选棋盘按钮」）：
+	#     棋盘下拉复活 ⇒ ③ 的方向**跟着反过来**（§127：口径变了就改判据，不许删）。
+	#     现在的三段是：磐石命中 / 不存在名落空 / **彭罗斯也命中**。
+	#     ★ ③ 改成"必须命中"之后它守的东西换了（但同样有牙齿）：以前守"下拉别长回来"，
+	#       现在守"**恢复之后它真的按名字点得中**" —— 下拉若被建成别的名字（例如
+	#       `board_label()` 与选项标签分叉），夹具链会静默失效 ⇒ 这里当场红。
 	_set_page(PAGE_MAIN)
-	var fix_hit: bool = _auto_select("彭罗斯") and _auto_select("磐石")
+	var fix_hit: bool = _auto_select("磐石") and _auto_select("彭罗斯")
 	var fix_miss: bool = not _auto_select("（阴性对照·这个名字必定不存在）")
 	var c0: bool = fix_hit and fix_miss
 	ok = c0 and ok
-	print("[labeltest] ⓪ 夹具预置：彭罗斯+磐石命中·不存在名必落空 %s（命中=%s 落空=%s%s）" % [
-		"✓" if c0 else "✗", str(fix_hit), str(fix_miss),
-		"" if c0 else " · 瓷砖改名了？夹具的名字与 `_mode_label()` 那条链对不上"])
+	print("[labeltest] ⓪ 夹具预置：磐石+彭罗斯命中·不存在名必落空 %s"
+		% ("✓" if c0 else "✗")
+		+ "（命中=%s 落空=%s%s）" % [
+			str(fix_hit), str(fix_miss),
+			"" if c0 else " · 瓷砖/下拉项改名了？或棋盘下拉没建出来（见 --labeltest ⓪ 注）"])
 	_layout_setup()
 	# ★★ 2026-11-07：`_spread_test_group("boardsize"…)` / `("mode"…)` **两处调用改成新口径**。
 	#   被测对象变了：这两行现在都是原生下拉（`_size_opt` / `_mode_opt`），行内**没有瓷砖标签**
@@ -12062,106 +12915,6 @@ func _label_spacing_test() -> void:
 ##   压不到行内任何东西 ⇒ 由抽屉自己的判据守（抽屉在屏内、不压底栏、点外面能关）。
 ##   ⚠️ 名字**不许回收**：留个空位，免得下一个人去找一个不存在的"避让"。
 
-## 自检（--portraittest）：菜单在**竖屏**下的布局判据。
-##
-## ★ 为什么这一侧必须用**真窗口**跑（不能 headless）：
-##   headless 的物理窗恒为 1152×1152 正方，无论怎么设 `--resolution` 都改不动
-##   （实测 `--resolution 720x1560` 被忽略），于是逻辑视口永远正方 —— **拿不到竖屏**。
-##   ⚠️ 2026-10-02 更正：`_row_fit_test` 注释曾写"`size` 也改不动"，**实测是错的** ——
-##   改**本节点自己的** `size` 在 headless 下**生效**（`_label_vs_panel_test()` 就靠它扫四档横屏视口，
-##   量具 `--vpprobe`）。真正不行的是改**根 Window**（会把本节点挤成 1152×144）。
-##   ⇒ 但**竖屏这一侧仍用真窗口**：它要验的是「画布基座是否真的切成 720×1560」，
-##   那是 Autoload `apply_design_canvas()` 的事，只改本节点 `size` 绕过了基座、不算数。
-##   所以：`menu.gd -- --portraittest` 必须配 `--winsize=720x1560`（regress.sh 里已如此）。
-##   与之相对，game 侧的 HUD 分支只依赖谓词、与长宽比无关 → 那一半留在 headless。
-##
-## 判据（每条都要能把「删掉竖屏收敛」这件事抓出来）：
-##   ① 真的在竖屏下跑（否则直接失败并给提示，避免"在横屏里测竖屏"这种假绿）
-##   ② 行带高度**已经被收敛**（`_band_h` < 等分高度），且行带之间有间距
-##   ③ 瓷砖半径**顶满宽度**（收敛不能以缩小瓷砖为代价 —— 那就是把问题换个方向）
-##   ④ 所有瓷砖多边形都在视口内
-##   ⑤ 行标题与瓷砖标签的净空（复用 `_section_label_test()` 的**同一套**判据，不另写一份）
-##   ⑥ 阴性对照：谓词切回横屏后 `_layout_setup()` 必须回到等分（②必须变红）
-func _portrait_self_test() -> void:
-	var ok := true
-	print("[portraittest] ===== 菜单竖屏布局自检 =====")
-	var vs: Vector2 = get_viewport_rect().size
-	# ① 真竖屏？
-	var ok1: bool = vs.y > vs.x and GameConfig.use_portrait_canvas() \
-		and get_window().content_scale_size == GameConfig.BASE_SIZE_PORTRAIT
-	if not ok1:
-		ok = false
-	print("[portraittest] ① 真竖屏：视口=(%.0f,%.0f) 谓词=%s 基座=%s → %s" % [
-		vs.x, vs.y, str(GameConfig.use_portrait_canvas()), str(get_window().content_scale_size),
-		"通过 ✓" if ok1 else "失败 ✗（必须配 --winsize=720x1560 跑，headless 办不到）"])
-	# ② / ③ / ④：跑一次真实布局，读它的产物
-	_layout_setup()
-	# ★★ 2026-10-16：「等分高度」改成**读真源** —— 原先这里自己拼了一遍算式
-	#   `(vs.y − BOTTOM_MARGIN − 6 − (TOP_MARGIN + ROW_HEAD_TOP)) / 4`，它**漏了两项**：
-	#   底部入口行带的高度、以及行与行之间那份显式行距 `ROW_ROW_GAP`。
-	#   2026-10-16 把 ROW_ROW_GAP 从 10 拉到 14（用户口令「间距稍微拉大一点」）之后，
-	#   那个手拼的"等分"与实际布局差了 34px ⇒ ⑥ 的阴性对照开始报红。
-	#   ⚠️ 这正是本文件反复记过的那类坑："判据自己再推一遍几何" ⇒ 与屏幕画的对不上。
-	#   ⇒ 改走 `_content_band_h(_footer_band_h())`（`_layout_setup()` 横屏那一支的同一份算式）。
-	var equal_h: float = _content_band_h(_footer_band_h())
-	var ok2: bool = _band_h < equal_h - 1.0 and _band_gap > 0.0
-	if not ok2:
-		ok = false
-	print("[portraittest] ② 行带收敛：实际 %.0f vs 等分 %.0f，间距 %.0f → %s" % [
-		_band_h, equal_h, _band_gap, "通过 ✓" if ok2 else "失败 ✗（竖屏没收敛=内容堆在上半屏）"])
-	var by_w: float = vs.x * ROW_WIDTH_RATIO / ROW_SPAN
-	# ③ 瓷砖**半径预算顶满宽度**（收敛不能以缩小瓷砖为代价 —— 那就是把问题换个方向）。
-	#   ★★ 2026-10-16 改口径：原先量的是"内容行**多边形**的横向半宽 ≥ by_w"。
-	#     棋盘行改静态平铺 + 五行统一尺寸之后，多边形的横向半宽是
-	#     `max(r_base, 最宽标签所需半宽)` —— 竖屏 720 下「爱因斯坦」把半宽顶到 60，
-	#     而 `by_w` 只有 52.7 ⇒ 判据被**标签宽度**喂饱：`r_base` 就算被缩一半它照样绿
-	#     （它量的根本不是被收敛影响的那一半）。这是"判据看着在守 A、其实只守了 B"。
-	#   ⇒ 改量 `r_base`：真源是 `_tile_base_r(_band_h)`，与 `_portrait_band_cap()` 用的是
-	#     **同一支**（那里的收敛目标就是"让 `_tile_base_r(cap)` 顶到 `by_w`"）。
-	#     顶不到 = 收敛没生效或把瓷砖缩小了 ⇒ 报红。
-	var r_base_meas: float = _tile_base_r(_band_h)
-	var ok3: bool = r_base_meas >= by_w - 0.5
-	if not ok3:
-		ok = false
-	print("[portraittest] ③ 半径预算顶满宽度：r_base=%.2f（bandH=%.0f）宽度上限 %.2f → %s" % [
-		r_base_meas, _band_h, by_w, "通过 ✓" if ok3 else "失败 ✗（收敛把瓷砖缩小了）"])
-	# ④ 所有**真正会画出来**的瓷砖都在视口内（= 全部 `_items` 的 poly）。
-	#   ⚰️ 改前棋盘行要先按 `_board_slots` 用「槽位中心 − 项心」平移出可见几何再量
-	#      （理由：循环行的 poly 是记账值，可以落在窗口之外，量它会假越界 720.94/740.97）。
-	#      静态平铺之后 poly 就是绘制几何 ⇒ 两段合成一段，棋盘行也一并进分母
-	#      （**不是**把棋盘行排除掉：那等于静默丢掉 5 块的越界覆盖）。
-	var outside: Array[String] = []
-	for it in _items:
-		var poly: PackedVector2Array = it.get("poly", PackedVector2Array())
-		for p in poly:
-			if p.x < -0.5 or p.y < -0.5 or p.x > vs.x + 0.5 or p.y > vs.y + 0.5:
-				outside.append("%s/%s%s" % [str(it["group"]), it["label"], str(p)])
-				break
-	var ok4: bool = outside.is_empty()
-	if not ok4:
-		ok = false
-	print("[portraittest] ④ 瓷砖均在视口内：%s → %s" % [
-		"是" if ok4 else "; ".join(outside), "通过 ✓" if ok4 else "失败 ✗"])
-	# ⑤ 净空：直接复用行标题 vs 瓷砖标签那条既有判据
-	var ok5: bool = _section_label_test()
-	if not ok5:
-		ok = false
-	print("[portraittest] ⑤ 行标题净空（复用 --labeltest [行带] 判据）→ %s" % [
-		"通过 ✓" if ok5 else "失败 ✗"])
-	# ⑥ 阴性对照：谓词切回横屏 → 必须回到等分高度（②那条判据要变红）
-	var keep: int = GameConfig.portrait_override
-	GameConfig.portrait_override = 0
-	_layout_setup()
-	var ok6: bool = not (_band_h < equal_h - 1.0 and _band_gap > 0.0)
-	if not ok6:
-		ok = false
-	print("[portraittest] ⑥ 阴性对照（强制横屏→应回到不分档的等分 %.0f，实测 %.0f）→ %s" % [
-		equal_h, _band_h, "通过 ✓" if ok6 else "失败 ✗（判据恒真，等于没有判据）"])
-	GameConfig.portrait_override = keep
-	_layout_setup()
-	print("[portraittest] 结论：", "通过 ✓" if ok else "失败 ✗")
-	get_tree().quit()
-
 ## 行带纵向空间校验：行标题文字 vs 瓷砖标签文字，必须留出净空。
 ##
 ## ⚠️ 方法学（血泪教训，别再走弯路）：
@@ -12204,9 +12957,13 @@ func _row_fit_test(vw: float, vh: float, n_groups: int) -> bool:
 	var fs_by_group := {}
 	for sl in _section_labels:
 		fs_by_group[sl["group"]] = int(sl.get("fs", 18))
-	# ⚠️ 行数恒为 4（棋盘 / 大小 / 对战方式 / 开始；「开始匹配」按钮早已移除，没有 "net" 组）。
-	#   ★ 2026-10-09：`boardsize` 独立成行 ⇒ 3 行变 4 行（`_row_count_test` 钉着它）。
-	for g in ["board", "mode"]:
+	# ⚠️ 行数现在是 **5**（棋盘 / 大小 / 对战方式 / 执色 / 开始；「开始匹配」按钮早已移除，
+	#   没有 "net" 组）。沿革见 `_row_count_test()` 的 docstring（它钉着这个数）。
+	#   ★ 这一圈**只对"行标题 + 该行有瓷砖"的组合有效**（拿瓷砖标签的顶去比标题的底）。
+	#     现在棋盘 / 大小 / 对战方式 / 执色四行都是下拉（0 块瓷砖）⇒ 这个循环本来就不产生样本；
+	#     真正的"标题 vs 下拉"净空由 `_place_menu_opt()` 的 `_row_center_y()` 保证。
+	#     留着它是因为"将来某行又长回瓷砖"时它仍然咬得住，而不是"反正不跑就删掉"。
+	for g in ["boardsize", "mode"]:
 		if not _row_label_y.has(g) or not fs_by_group.has(g):
 			continue
 		var it_ref := {}
@@ -12255,7 +13012,8 @@ func _row_row_gap_test() -> bool:
 	var spans := {}
 	# ★ 2026-10-09：`boardsize` 现在是**独立一行**（原先挂在棋盘行右侧折叠展开），
 	#   两处行清单必须补上它 —— 不补的话这一行根本不进判据，行间贴住了也测不到。
-	var rows := ["board", "boardsize", "mode", "action", "nav"]
+	# ★ 2026-11-12：`board` 从清单里去掉（棋盘行删除）。留着它的效果只是"扫一遍空集合"。
+	var rows := ["boardsize", "mode", "action", "nav"]
 	for g in rows:
 		var it_ref := {}
 		for it in _items:
@@ -12333,44 +13091,38 @@ func _row_tiles_test() -> bool:
 	#   布局函数名字写错、整行空着也照样绿 —— 那正是本函数存在的理由（见上面 docstring）。
 	#   （`_row_row_gap_test` 里另有一份**同名但用途不同**的清单，那一份漏了 ⇒ 行间贴住也测不到。
 	#     两份必须分别维护：合并成一份 = 一处改动同时影响两个判据，判据之间就失去独立性。）
-	var rows := ["board", "boardsize", "mode", "action", "nav"]
+	# ★ 2026-11-12：`board` 从清单里去掉（棋盘行删除，`_items` 里没有这个组）。
+	var rows := ["boardsize", "mode", "action", "nav"]
 	# 逐行检查：该行只要有 item，就必须全部完成布局（poly >= 3）
 	for g in rows:
 		var total := 0
 		var laid := 0
-		var bad_disabled := 0
 		for it in _items:
 			if it["group"] != g:
 				continue
-			if g == "board" and bool(it["disabled"]):
-				# 仅棋盘行：禁用占位（「敬请期待」）不布局是**预期状态**（循环行只铺启用项，
-				# 紧凑间距下窗口放不下占位块）；反而必须断言它没被摆位，防止占位块混进画面。
-				# 其他行的禁用项（如线上模式下的「开始」按钮）仍会被布局、置灰绘制，必须正常计数。
-				if it["poly"].size() >= 3:
-					bad_disabled += 1
-				continue
+			# ⚰️ 2026-11-12：这里原有"棋盘行的禁用占位不布局是预期状态"那一段 —— 棋盘行
+			#   整行删除，没有禁用占位了。**别的组**的禁用项（如线上模式下的「开始」）
+			#   仍然会被布局、置灰绘制 ⇒ 一律正常计入 total。
 			total += 1
 			if it["poly"].size() >= 3:
 				laid += 1
 		if total == 0:
 			continue
-		var row_ok: bool = laid == total and bad_disabled == 0
+		var row_ok: bool = laid == total
 		if not row_ok:
 			ok = false
-		var why_pos := "✗ 有瓷砖未布局（名字对不上？该行会空白）"
-		if bad_disabled > 0:
-			why_pos = "✗ %d 个禁用占位被摆位（占位块不该出现在画面）" % bad_disabled
 		print("[labeltest] [摆位] 行 %s：%d/%d 块已布局 %s" % [
-			g, laid, total, "✓" if row_ok else why_pos])
+			g, laid, total, "✓" if row_ok else "✗ 有瓷砖未布局（名字对不上？该行会空白）"])
 	return ok
 
-## 主菜单**行数必须是 4**（棋盘 / 大小 / 对战方式 / 开始），且不存在 "net" 行。
+## 主菜单**行数必须是 3**（大小 / 对战方式 / 开始），且不存在 "net" 行。
 ##
 ## 为什么钉这条：行数直接进 `_tile_base_r` 的纵向预算，行数一变整套净空全变 ——
 ## 若有人加/删一行却没同步 `_layout_setup` 的预算，屏幕上会立刻出现“行标题压住瓷砖
-## 标签”，而同行/跨行的间距断言都是**按 4 行算的**，只会报症状、抓不到根因。
-## ★ 沿革：4 → 3（移除「开始匹配」动作瓷砖）→ 4（2026-10-09「大小」单列一行）。
-##   ⚠️ 这两个数**都曾经是对的**；本 docstring 曾长期写着“必须是 3”，引用它会得出反的结论。
+## 标签”，而同行/跨行的间距断言都是**按 3 行算的**，只会报症状、抓不到根因。
+## ★ 沿革：4 → 3（移除「开始匹配」动作瓷砖）→ 4（2026-10-09「大小」单列一行）
+##   → 3（2026-11-12 删掉「棋盘」行）→ **5**（2026-11-24 恢复「棋盘」+ 新增「执色」）。
+##   ⚠️ 这几个数**都曾经是对的**；本 docstring 曾长期写着"必须是 3"，引用它会得出反的结论。
 ##
 ## ★★ 下面 `row_groups` 里的 `"net"` **不是残留，是「禁用组探测器」（负向哨兵）**：
 ##   `row_groups`（待检查的组名）与 `expect`（期望出现的组名）是**两份不同的清单**，
@@ -12379,14 +13131,18 @@ func _row_tiles_test() -> bool:
 ##   ⇒ 哪天又有人把「联机」做成主菜单的一行，这条哨兵立刻报红。
 ##   ⚠️ 千万别"顺手"删掉 `"net"`（哨兵消失、这条判据对“多出一行”就瞎了），
 ##     更别把两份清单合并成一份（那就成了恒真式，铁律 4）。
+##   ⚠️⚠️ 2026-11-24：`"board"` **从哨兵退回真行**（用户改主意要菜单能选盘）。
+##     它就是这条判据"删了又长回来"的现场 —— 上午把它当哨兵，哨兵的设计意图（"别不声不响
+##     地长回来"）恰好**正确拦住了这次复活**，所以这次是**按口令显式改判据**，不是偷偷放行。
+##     ⇒ 现在负向哨兵只剩 `"net"` 一个。
 func _row_count_test() -> bool:
-	var row_groups := ["board", "boardsize", "mode", "net", "action"]
+	var row_groups := ["board", "boardsize", "mode", "side", "net", "action"]
 	var present: Array[String] = []
 	for g in row_groups:
-		# ★★ 2026-11-06/07：`board` / `boardsize` / `mode` 三行**都改成了原生下拉** ⇒ 它们
-		#   不在 `_items` 里，所以"这一行在不在"要按**下拉在位**判 —— 仍然要数行：
-		#   行数进了 bandH / 半径预算，少一行人会立刻在窗高上显出"行整体变矮"。
-		#   ⚠️ `"net"` 仍是**负向哨兵**（见上面的 docstring）：它是下拉之外唯一非法的行名。
+		# ★★ 2026-11-06/07：`boardsize` / `mode` 两行**改成了原生下拉** ⇒ 它们不在 `_items`
+		#   里，所以"这一行在不在"要按**下拉在位**判 —— 仍然要数行：行数进了 bandH /
+		#   半径预算，少一行人会立刻在窗高上显出"行整体变矮"。
+		#   ⚠️ `"net"` 是负向哨兵（见上面的 docstring）：它**不该**有下拉，也不该有瓷砖。
 		if g != "net" and g != "action":
 			if _menu_opt_of(g) != null and is_instance_valid(_menu_opt_of(g)):
 				present.append(g)
@@ -12395,11 +13151,12 @@ func _row_count_test() -> bool:
 			if it["group"] == g:
 				present.append(g)
 				break
-	var expect: Array[String] = ["board", "boardsize", "mode", "action"]
+	var expect: Array[String] = ["board", "boardsize", "mode", "side", "action"]
 	var ok: bool = present == expect
 	print("[labeltest] [行数] 实际=%s 期望=%s %s" % [
 		str(present), str(expect),
-		"✓ 恒定 4 行" if ok else "✗ 行数变了，_layout_setup 的 bandH/半径预算需同步重算"])
+		"✓ 恒定 %d 行" % expect.size() if ok
+			else "✗ 行数变了，_layout_setup 的 bandH/半径预算需同步重算"])
 	return ok
 
 ## 行标题（棋盘 / 对战方式）与瓷砖标签的纵向冲突检查。
@@ -12407,14 +13164,14 @@ func _row_count_test() -> bool:
 ## 不做像素框比较（headless 视口恒为 1152×1152，与真机 1152×720 不同源，会误报），
 ## 改用 _row_fit_test 的纯几何判据：按真机逻辑视口算 bandH 与 R，比纵向空间总和。
 ##
-## ⚠️ 组数恒为 **4**（棋盘 / 大小 / 对战方式 / 开始）—— 就是下面三条 `_row_fit_test(…, 4)`
+## ⚠️ 组数现在是 **3**（大小 / 对战方式 / 开始）—— 就是下面三条 `_row_fit_test(…, 3)`
 ## 末位那个参数。见 `_layout_setup` 顶部的沿革与 `_row_count_test` 钉的那一份。
 ## 但仍保留多视口扫描 —— 行数固定不代表安全，bandH 随视口高度走，矮窗口照样能挤爆。
 func _section_label_test() -> bool:
 	var ok := true
-	ok = _row_fit_test(1152.0, 720.0, 4) and ok    # 真机默认逻辑视口
-	ok = _row_fit_test(1280.0, 800.0, 4) and ok    # 宽一点
-	ok = _row_fit_test(1024.0, 640.0, 4) and ok    # 矮窗口：bandH 最小，最容易挤爆
+	ok = _row_fit_test(1152.0, 720.0, MAIN_ROW_COUNT) and ok    # 真机默认逻辑视口
+	ok = _row_fit_test(1280.0, 800.0, MAIN_ROW_COUNT) and ok    # 宽一点
+	ok = _row_fit_test(1024.0, 640.0, MAIN_ROW_COUNT) and ok    # 矮窗口：bandH 最小，最容易挤爆
 	# ★★ 2026-10-16：这里原有 4 条 `_board_row_fit_test(vw, vh)` —— 那是**解析算**的轮播模型
 	#   （焦点下限 `BOARD_FOCUS_MIN_RATIO`、簇右缘、最左块留白 ≥2R、整组居中）。棋盘行改
 	#   **静态平铺**之后那一整套概念不存在，函数已删 ⇒ 换成 `_board_static_test(vp)`：
@@ -12539,14 +13296,39 @@ func _label_font_size_for(g: String) -> int:
 		"nav": return 24
 		_: return 22
 
-## **全页所有行的瓷砖必须一样大**（2026-10-16 用户口令：「棋盘、大小、对战方式、开始按钮
-## 都统一成现在棋盘行按钮的大小；底下一行高度也与上面统一」）。
+## **全页所有行的瓷砖**：**高度**必须一样大（2026-10-16 用户口令：「棋盘、大小、对战方式、
+## 开始按钮都统一成现在棋盘行按钮的大小；底下一行**高度**也与上面统一」）。
+## ★★★ 2026-11-11（第二轮）：宽度口径已改 —— 底栏段按 `NAV_BAR_WIDTH_RATIO` 拉长，
+##   不再与内容块等宽（用户口令「底栏这一条偏短……拉长一些」）。详见函数体里的口径清单。
 ##
 ## ★ 口径：**读布局产物**（`_uni_box` + 各行实际 `poly` 的包围盒），**不自己重算**。
 ##   重算就是"判据量 A、屏幕画 B"（铁律 31）—— 本文件在这一类上返工最多。
 ##   ⚠️ 分母含**底部入口行**（`nav`）：用户那句"底下一行"说的就是它。
 ##   ⚠️ 每行取**单块**尺寸而不是整组并集：多块并排时并集宽 = `n·2hw + (n−1)·gap`，
 ##     那是**行宽**不是**块宽**，拿它去比 `_uni_box["hw"]` 会得出"棋盘行 864 宽"这种荒唐结论。
+## ★★★ 2026-11-11（第二轮，口径变更 —— 读这段再动手）：用户口令「底栏这一条偏短……拉长一些」
+##   ⇒ 底栏段宽 = 整栏按 `NAV_BAR_WIDTH_RATIO` 均分（且不小于「最长标签 + 2×`NAV_BAR_TEXT_PAD`」），
+##   **不再**等于统一块宽。原判据"nav 必须与 action 逐像素同尺寸"因此**失去成立前提**。
+##   换的口径（§111：换口径要让新式在旧工况逐项退化 —— 旧工况 = 段宽恰好等于统一块宽的年代，
+##   三条新判据在当时**全部为真**，所以这不是放松，是换了守的东西）：
+##     ① **高度**必须与统一尺寸一致 —— 这才是用户当年那句「底下一行**高度**也与上面统一」的原文
+##        （旧口径把"高度统一"顺手扩大成了"连宽度也一样"，那是实现细节，不是要求）；
+##     ② 各组**组内一致**（原有，保留）；
+##     ③ `action` 仍必须逐像素等于统一尺寸（它没变）；
+##     ④ **整栏宽 ≥ 屏宽 × `NAV_BAR_MIN_SCREEN_RATIO`** —— 这才是用户那句"这一条偏短"的
+##        **观感量**，也从 `_nav_bar_frame()`（绘制真源，由各段 poly 反推）读，不自己算。
+##        ★ 第一版这里写的是"nav 段宽 ≥ 内容块宽"，实测**抓不住回潮**（段宽退回 `2·hw` 时
+##          169 ≥ 169 仍成立）；换成整栏对屏宽的比例后，旧行为（实测 32%）当场红。
+##     ⑤ `nav` 段宽必须 ≥ 最长标签宽 + 2×`NAV_BAR_TEXT_PAD`（多语言兜底：字一定放得下）。
+##   ★ 负控（实测过，别删这两行记录）：把 `_nav_place()` 的 `seg_w` 乘 0.4 模拟"实现变短"
+##     ⇒ ①②④⑤ 里两条当场红（`nav 宽69<字宽80` + `整栏357<屏宽×0.70=806`），结论=失败 ✓。
+##   ★★ ④ 的**有效射程**要说清（免得下一个人以为它能守住"段宽必须由比例算出"）：
+##     它守的是**观感下限**（"别退回 32% 那种短条"）。若有人把实现改回"段宽 = 统一块宽"，
+##     在设计基准视口下整栏仍有 74% 屏宽（因为统一块宽在这台机器上就等于 169）⇒ ④ 不会红。
+##     那条口径由 `NAV_BAR_WIDTH_RATIO / NAV_BAR_TEXT_PAD` 的注释 + **目检截图**守，
+##     不硬拗成判据（硬拗只能靠"重实现求解"取期望值，§70 不许）。
+##   ★ ④⑤ 让这条判据在"有人把 `_nav_place()` 的段宽退回 `2·hw_n`"时**当场红** —— 那正是旧注里
+##     说的"第一版按整栏均分就被判据咬住"的**反向**，现在守的是同一个量的另一个方向。
 func _row_align_test() -> bool:
 	if _uni_box.is_empty():
 		print("[labeltest] [等大] 布局产物 `_uni_box` 为空（未跑布局？）")
@@ -12558,9 +13340,18 @@ func _row_align_test() -> bool:
 	#     按行带算，另由 `--labeltest` 里的 `_board_static_test()` 量落位）。
 	#     留着 board 会让它恒红（"未布局"），而那个红说的是"分母写错了"，不是"瓷砖不一样大"。
 	#   ★★ 2026-11-07：`boardsize` / `mode` 两行**也改成原生下拉** ⇒ 同样从分母里去掉。
-	#     现在瓷砖只剩两行：`action`（开始）与 `nav`（底栏四块）—— 口径照旧是
-	#     "同一份 `_uni_box` 出来的瓷砖必须一样大"，重写在两行上仍然成立。
+	#     现在瓷砖只剩两行：`action`（开始）与 `nav`（底栏五块）。
 	var rows := ["action", "nav"]
+	# ⑤ 的期望值：最长标签宽 + 2×pad（与 `_layout_footer_row()` 读**同一个**常量与同一支量宽函数）
+	var nav_items: Array[Dictionary] = _footer_row_items()
+	var tws: Array[float] = _nav_label_widths(nav_items, int(_uni_box.get("fs", _nav_label_fs)))
+	var tw_max: float = 0.0
+	for tw in tws:
+		tw_max = maxf(tw_max, float(tw))
+	var w_text: float = tw_max + 2.0 * NAV_BAR_TEXT_PAD
+	# ④ 的期望值：整栏宽（绘制真源，由各段 poly 反推）对屏宽的比例
+	var bar_w: float = _nav_bar_frame().size.x
+	var bar_need: float = size.x * NAV_BAR_MIN_SCREEN_RATIO
 	var ok := true
 	var bad: Array[String] = []
 	var txt := ""
@@ -12575,14 +13366,74 @@ func _row_align_test() -> bool:
 		if not bool(sz["uniform"]):
 			ok = false
 			bad.append("%s 组内不一致" % g)
-		if absf(v.x - w_want) > 0.5 or absf(v.y - h_want) > 0.5:
+		# ① 高度：一律与统一尺寸一致（**两行都量**）
+		if absf(v.y - h_want) > 0.5:
 			ok = false
-			bad.append("%s=%.0f×%.0f" % [g, v.x, v.y])
+			bad.append("%s 高%.0f≠%.0f" % [g, v.y, h_want])
+		# ③ 宽度：action 仍是统一尺寸；nav 的两条见循环外（按**整栏**与**字宽**量）
+		if g == "action" and absf(v.x - w_want) > 0.5:
+			ok = false
+			bad.append("action 宽%.0f≠%.0f" % [v.x, w_want])
+		if g == "nav" and v.x < w_text - 0.5:
+			ok = false
+			bad.append("nav 宽%.0f<字宽%.0f（放不下字）" % [v.x, w_text])
 		txt += "%s=%.0f×%.0f " % [g, v.x, v.y]
-	print("[labeltest] [等大] 统一尺寸 %.0f×%.0f ｜ 实测 %s%s" % [
-		w_want, h_want, txt,
-		"✓ 五行同一尺寸（含底栏）" if ok else "✗ 不一致：%s" % ", ".join(bad)])
+	# ④ 整栏够长（观感量，读绘制真源）
+	if bar_w < bar_need - 0.5:
+		ok = false
+		bad.append("整栏%.0f<屏宽×%.2f=%.0f（底栏还是偏短）" % [
+			bar_w, NAV_BAR_MIN_SCREEN_RATIO, bar_need])
+	# ⑥ 斜面环**不许折角**（2026-11-11 新增）——
+	# ★★★ 为什么这条必须有：底栏段的斜面环在"半高够大"的视口上会**自己翻折**
+	#   （内移量 > 圆角半径 ⇒ 圆弧段内半径变负），症状是每个斜面四边形三角化失败、
+	#   整圈环**一笔都画不出来**，而日志里是 400 条 `Invalid polygon data` ——
+	#   真实窗口 720×700 下**碰巧安全**（半高 22 ⇒ 斜面 7 < 圆角 10），
+	#   直到 headless/竖屏（半高 61.5 ⇒ 斜面 12.31）才现形。
+	#   ⚠️ ⑩d/⑩h 看不见它：那两条量"环宽 < 半高"与"内面积 < 外面积"，翻折之后**照样成立**。
+	# ⇒ 量的是**逐四边形朝向**（= 引擎三角化真正需要的那条不变量），不是"我调过哪个常量"。
+	# ★ 样本两类：真实底栏段 + 一个**合成的大半高样本**（`104c` 那组尺寸 = 实测翻折的那组）——
+	#   后者与视口无关，回归在任何分辨率下都能咬住这条。
+	var fold_nav: int = 0
+	for it2 in _items:
+		if str(it2["group"]) != "nav":
+			continue
+		var pn: PackedVector2Array = it2["poly"]
+		if pn.size() >= 3:
+			fold_nav += maxi(_bevel_fold_count(pn, NAV_BAR_SEG_CORNER), 0)
+	var big_poly: PackedVector2Array = _make_btn_rect(Vector2(500.0, 300.0), 84.0, 61.5,
+		NAV_BAR_SEG_CORNER)
+	var fold_big: int = _bevel_fold_count(big_poly, NAV_BAR_SEG_CORNER)
+	if fold_nav != 0 or fold_big != 0:
+		ok = false
+		bad.append("斜面折角 底栏%d 大方块%d" % [fold_nav, fold_big])
+	print("[labeltest] [等大] 统一尺寸 %.0f×%.0f ｜ 底栏段宽下限 %.0f（字宽 %.0f+2×%.0f）｜ 整栏 %.0f ≥ %.0f ｜ 斜面折角 底栏%d·大方块%d ｜ 实测 %s%s" % [
+		w_want, h_want, w_text, tw_max, NAV_BAR_TEXT_PAD, bar_w, bar_need,
+		fold_nav, fold_big, txt,
+		"✓ 高度统一·底栏够长且装得下字·斜面不折角" if ok else "✗ 不一致：%s" % ", ".join(bad)])
 	return ok
+
+## 斜面环**有没有翻折**（= `draw_colored_polygon()` 会不会报 `triangulation failed`）。
+## 返回坏掉的四边形个数；`-1` = 内外轮廓点数不一致（那是另一族错，由 `--menutest` ⑩h 管）。
+##
+## ★★ 判据直接问**引擎自己**：`Geometry2D.triangulate_polygon()` 正是 `draw_colored_polygon()`
+##   内部用的那一支（三角化失败 ⇒ 那条 `Invalid polygon data` 就是它抛的）。
+##   ⇒ 这不是"另编一套标准"，也不是把被测逻辑重写一遍（§70）—— 是拿同一个谓词当量具。
+##   ⚠️⚠️ 第一版用的是"四边形带号面积必须与外墙同向"，**负控当场复绿**（去掉圆角上限仍报 0 个）：
+##     翻折后的四边形是个细长**领结**，带号面积 = 两瓣之差，**仍然是正的** ⇒ 量不出折。
+##     这条是本轮实测踩到的（判据自己骗自己），别改回去。
+func _bevel_fold_count(pts: PackedVector2Array, cr_in: float) -> int:
+	if pts.size() < 3:
+		return -1
+	var inner: PackedVector2Array = _inset_convex(pts, _tile_relief_bevel(pts, cr_in))
+	if inner.size() != pts.size():
+		return -1
+	var bad: int = 0
+	for k in pts.size():
+		var k2: int = (k + 1) % pts.size()
+		var q := PackedVector2Array([pts[k], pts[k2], inner[k2], inner[k]])
+		if Geometry2D.triangulate_polygon(q).size() < 3:
+			bad += 1
+	return bad
 
 ## **行花名册 × 练习页真实建项** 逐行对数（2026-10-16 新增）。
 ##
@@ -12604,21 +13455,22 @@ func _roster_vs_items_test() -> bool:
 		print("[labeltest] [花名册] ✗ 判据必须跑在练习页（当前 page=%d）—— 样本集为空，别静默跳过" % _page)
 		return false
 	var cnts: Array = _main_row_roster()["cnts"]
-	var groups := ["board", "boardsize", "mode", "action", "nav"]
+	# ⚰️ 2026-11-15：清单原有右栏三组（`eg_pick` / `eg_info` / `eg_act`）—— 随练习页两栏
+	#   机制一起删除。残局搬进棋谱页之后**不再是瓷砖行**，这份清单回到四组。
+	# ★ 2026-11-24：`"board"` / `"side"` 两次进出（删 → 装回 + 新增）⇒ 现在六组。
+	var groups := ["board", "boardsize", "mode", "side", "action", "nav"]
 	var live: Array = []
 	for g in groups:
 		var n := 0
 		for it in _items:
 			if str(it["group"]) != g:
 				continue
-			if g == "board" and bool(it["disabled"]):
-				continue
 			n += 1
 		live.append(n)
 	var ok: bool = live == cnts
 	print("[labeltest] [花名册] 统一尺寸的行块数：花名册=%s ｜ 练习页实测=%s %s" % [
 		str(cnts), str(live),
-		"✓ 逐行一致（组序：棋盘/大小/对战方式/开始/底栏）" if ok else
+		"✓ 逐行一致（组序：棋盘/大小/对战方式/执色/开始/底栏）" if ok else
 		"✗ 两处清单已分叉 —— 改 `_set_page(PAGE_MAIN)` 必须同步改 `_main_row_roster()`"])
 	return ok
 
@@ -12643,17 +13495,20 @@ func _group_tile_size(g: String) -> Dictionary:
 		n += 1
 	return {"size": sz, "n": n, "uniform": uniform}
 
-## **棋盘行**专项校验 —— ★ 2026-11-06 口径重写（原为"静态平铺/等距/居中"那一族）。
+## **练习页下拉**专项校验 —— ★ 2026-11-06 口径重写（原为"静态平铺/等距/居中"那一族）。
 ##
 ## 起因：用户口令「选项太多了，就改成下拉列表选择」⇒ 棋盘行从"一排瓷砖"变成一个
 ## `OptionButton`，于是原判据（块数 == 启用项数 / 每块只出现一次 / 相邻等距 / 整行居中 /
-## 两端不出屏）**全部失去被测物**（`_items` 里已经没有 board 组条目）。
+## 两端不出屏）**全部失去被测物**（`_items` 里从来没有 board 组条目）。
 ## **口径换了就改判据、不许删**（§127）⇒ 换成下拉自己的几何契约，仍全部读真数值：
-##   ① 下拉存在且选项数 == `MenuModel.board_options()`（8 项）；
-##   ② 下拉**落在「棋盘」行带里**（上沿 ≥ 行带上沿、下沿 ≤ 行带下沿）——
+##   ① 下拉存在且项数 == 真源表（大小三档 / 对战方式五档）；
+##   ② 下拉**落在自己那条行带里**（上沿 ≥ 行带上沿、下沿 ≤ 行带下沿）——
 ##      摆错行带是"看着在，其实压住了下一行"的经典坏法，headless 也能量；
 ##   ③ 横向**居中**（左右留白差 ≤ 1px，与瓷砖行同一个判据口径）；
 ##   ④ 不超出可用宽度（左右各留 `ROW_EDGE_MARGIN`）。
+## ★★ 2026-11-12：棋盘下拉随用户口令删除 ⇒ 清单收成两行（大小 / 对战方式）。
+##   ⚠️ 函数名**不改**：它守的仍是"练习页下拉的几何契约"，而且 `--labeltest` 的四处调用点
+##     与历史台账都按这个名字引用（§113 改名连带面 —— 收益为零、风险不为零）。
 func _board_static_test(vp: Vector2 = Vector2.ZERO) -> bool:
 	var size_save: Vector2 = size
 	if vp != Vector2.ZERO:
@@ -12661,17 +13516,22 @@ func _board_static_test(vp: Vector2 = Vector2.ZERO) -> bool:
 		_layout_setup()
 	var ok := true
 	var bad: Array[String] = []
-	# ★★ 2026-11-07：本函数从"只量棋盘下拉"扩到**三个下拉全量**（棋盘 / 大小·种类 / 对战方式）——
-	#   后两行也改成了原生下拉，而 `--menutest` ②b 数的是**瓷砖**，三行现在都是 0 块瓷砖
-	#   ⇒ 若这里只量棋盘，那两行的落位就**一条判据也没有**（"没测"与"测过且通过"必须长得不一样）。
+	# ★★ 2026-11-07：本函数从"只量棋盘下拉"扩到**全部下拉行**——
+	#   那些行在 11-06/07 都改成了原生下拉，而 `--menutest` ②b 数的是**瓷砖**，它们都是
+	#   0 块瓷砖 ⇒ 若这里只量一行，其余行的落位就**一条判据也没有**
+	#   （"没测"与"测过且通过"必须长得不一样）。
 	#   口径对每个下拉完全一样：项数对得上 / 尺寸非零 / 纵向在自己那条行带内 / 水平居中 / 不越沿。
 	var want_n: Dictionary = {
 		"board": MenuModel.board_options().size(),
-		"boardsize": MenuModel.slots(_is_hat_eff()).size(),
+		"boardsize": MenuModel.size_slots().size(),
 		"mode": _mode_opt_values().size(),
+		"side": _side_opt_values().size(),
 	}
 	var detail: Array[String] = []
-	for g in ["board", "boardsize", "mode"]:
+	# ⚰️ 2026-11-15：清单原有第三项 `eg_pick`（练习页右栏的残局题目下拉）—— 随两栏机制删除。
+	#   残局现在在**棋谱页**（原生控件树 + 页签），它的判据归 `--rectest` ⑬，不在这里。
+	# ★ 2026-11-24：棋盘复活 + 执色新增 ⇒ 四个下拉逐个量（项数真源各自不同，见 `want_n`）。
+	for g in ["board", "boardsize", "mode", "side"]:
 		var opt: OptionButton = _menu_opt_of(g)
 		var row_bad: Array[String] = []
 		if opt == null or not is_instance_valid(opt):
@@ -12690,12 +13550,19 @@ func _board_static_test(vp: Vector2 = Vector2.ZERO) -> bool:
 		elif r.position.y < band.position.y - 0.5 or r.end.y > band.end.y + 0.5:
 			row_bad.append("纵向上出了行带：下拉 %s vs 行带 %s" % [
 					str(r.position.y), str(band.position.y)])
-		var l_gap: float = r.position.x
-		var r_gap: float = size.x - r.end.x
+		# 居中的**参照面** = 该下拉自己那条行带（`_row_bands`）。
+		# ★ 2026-11-15：练习页退回单列后行带 == 整页宽 ⇒ 参照面与整页口径等价；
+		#   保留"读行带"而不是写死整页，是为了它量的一直是"这个下拉在自己那一行里的位置"。
+		var ref_x: float = band.position.x if band.size.x > 0.0 else 0.0
+		var ref_w: float = band.size.x if band.size.x > 0.0 else size.x
+		var l_gap: float = r.position.x - ref_x
+		var r_gap: float = (ref_x + ref_w) - r.end.x
 		if absf(l_gap - r_gap) > 1.0:
-			row_bad.append("未水平居中：左 %.1f 右 %.1f" % [l_gap, r_gap])
-		if r.position.x < ROW_EDGE_MARGIN - 0.5 or r.end.x > size.x - ROW_EDGE_MARGIN + 0.5:
-			row_bad.append("超出可用宽度：%s ~ %s" % [str(r.position.x), str(r.end.x)])
+			row_bad.append("未在本栏内水平居中：左 %.1f 右 %.1f" % [l_gap, r_gap])
+		if r.position.x < ref_x + ROW_EDGE_MARGIN - 0.5 \
+				or r.end.x > ref_x + ref_w - ROW_EDGE_MARGIN + 0.5:
+			row_bad.append("超出本栏可用宽度：%s ~ %s（栏 %s ~ %s）" % [
+				str(r.position.x), str(r.end.x), str(ref_x), str(ref_x + ref_w)])
 		for b in row_bad:
 			bad.append("%s：%s" % [g, b])
 		detail.append("%s 项%d %s %s" % [g, opt.item_count, str(opt.size), str(opt.position)])
@@ -12766,7 +13633,6 @@ const LOBBY_ROW_FAKE: Array = [
 
 func _duel_page_test() -> bool:
 	var keep_page: int = _page
-	var keep_net: int = _sel_netmode
 	var keep: Vector2 = size
 	var ok := true
 	var seen: int = 0
@@ -12777,31 +13643,29 @@ func _duel_page_test() -> bool:
 		_set_page(PAGE_LOBBY)
 		_layout_setup()
 		var fb: Rect2 = _footer_band()
-		for tier in DUEL_TAB_ORDER:
-			_sel_netmode = tier
-			_refresh_duel_tabs()
-			seen += 1
-			ok = _duel_page_one(vp, fb, tier) and ok
-	# ★ 复原三件（视口 / 页 / 档位）：扫描改了 `size`，不复原会让**后面所有判据**跑在被改过的
+		seen += 1
+		ok = _duel_page_one(vp, fb) and ok
+	# ★ 复原两件（视口 / 页）：扫描改了 `size`，不复原会让**后面所有判据**跑在被改过的
 	#   视口上（静默污染，本工程在旧槽位判据里就是这么写的）。
 	size = keep
-	_sel_netmode = keep_net
 	_set_page(keep_page)
-	if keep_page == PAGE_LOBBY:
-		_refresh_duel_tabs()
-	# ⚠️ 样本数必须 = 视口数 × 档数：恒空的样本集会让这条判据**恒真**（铁律 13⑨）。
-	var want_seen: int = LABEL_PANEL_VIEWPORTS.size() * DUEL_TAB_ORDER.size()
+	# ⚠️ 样本数必须 = 视口数：恒空的样本集会让这条判据**恒真**（铁律 13⑨）。
+	#   ★ 2026-11-09：这里原来是「视口数 × 档数」（两档切换），两档整族删除后只剩视口数 ——
+	#   分子分母一起改，不许只改一个（§111 换口径）。
+	var want_seen: int = LABEL_PANEL_VIEWPORTS.size()
 	var all_ok: bool = ok and seen == want_seen
-	print("[labeltest] [对弈页] %d 档视口 × %d 档 = %d 次校验（期望 %d）%s" % [
-		LABEL_PANEL_VIEWPORTS.size(), DUEL_TAB_ORDER.size(), seen, want_seen,
+	print("[labeltest] [对弈页] %d 档视口 = %d 次校验（期望 %d）%s" % [
+		LABEL_PANEL_VIEWPORTS.size(), seen, want_seen,
 		"✓ 全部合格" if all_ok else "✗ 至少一处不合格"])
 	return all_ok
 
-## 单视口单档位：四件事（由 `_duel_page_test` 逐档调用）。
-func _duel_page_one(vp: Vector2, fb: Rect2, tier: int) -> bool:
+## 单视口：四件事（由 `_duel_page_test` 逐视口调用）。
+## ⚰️ 2026-11-09：原来是「单视口**单档位**」—— 两档（好友联机 / 公开大厅）整族删除后
+##   本页只剩**一个**视图（常规联机大厅），再按档位扫就是扫一个不存在的量。
+func _duel_page_one(vp: Vector2, fb: Rect2) -> bool:
 	var ok := true
 	if _duel_root == null or not is_instance_valid(_duel_root):
-		print("[labeltest] [对弈页] %s 档=%s 页根未建 ✗" % [str(vp), _netmode_label(tier)])
+		print("[labeltest] [对弈页] %s 页根未建 ✗" % str(vp))
 		return false
 	# ── ① 页内容**让开底栏**（纵向）：下沿必须**等于真源**，且不越过底栏上沿 ──────────
 	#   量"等于真源"而不是"小于某阈值"：后者在把页根改小一截时照样绿（而那正是"内容缩了"的坏法）。
@@ -12824,54 +13688,99 @@ func _duel_page_one(vp: Vector2, fb: Rect2, tier: int) -> bool:
 		ok = false
 		print("[labeltest] [对弈页] %s 控件右沿 %.1f > 页内宽 %.1f ✗（%s）" % [
 			str(vp), over_r, _duel_root.size.x, str(over["who"])])
-	# ── ③ 互斥：本档的块可见（另一档不可见），且两个切换块的按下态与本档一致 ─────────
-	var want_lobby: bool = tier == NET_LOBBY
-	var vis_ok: bool = _duel_lobby_box.visible == want_lobby \
-			and _duel_invite_box.visible == (not want_lobby)
-	var tabs: Dictionary = _duel_tab_state()
-	var tab_ok: bool = bool(tabs.get(tier, false))
-	for other in DUEL_TAB_ORDER:
-		if other != tier and bool(tabs.get(other, true)):
-			tab_ok = false
-	if not (vis_ok and tab_ok):
+	# ── ③ 单视图结构：状态栏在顶部 · 对手列表在其下 · 建房行与加入行都在内容列里 ──
+	#   ★ 这条取代旧的「两档互斥」那条：两档整族删除后**没有**第二档可互斥了。
+	#   ★ 用**子节点顺序**而不是 `position.y`：容器的排序是 deferred 的，同帧里
+	#     `position` 还是上一帧的（甚至 0）⇒ 量位置 = 量一个还没算出来的数（铁律 21）。
+	#     子节点顺序是**建树时定死**的，与布局时机无关 ⇒ 稳定可判、不会假红。
+	var c3_ok: bool = false
+	var c3_why: String = "内容列或状态栏或列表缺失"
+	if _duel_col != null and is_instance_valid(_duel_col) \
+			and _duel_status_box != null and is_instance_valid(_duel_status_box) \
+			and _lobby_scroll != null and is_instance_valid(_lobby_scroll):
+		var kids: Array = _duel_col.get_children()
+		var i_status: int = kids.find(_duel_status_box)
+		var i_list: int = kids.find(_lobby_scroll)
+		# 状态栏必须是内容列的**第一件**（用户口令「顶部状态栏」），列表在它之后。
+		var order_ok: bool = _duel_order_ok(i_status, i_list)
+		# ★ 阴性对照：同一套判据喂**反序**（列表被挪到状态栏前面）必须判红 ——
+		#   否则这条就是"怎么都绿"的恒真式（铁律 4：判据要有牙齿）。
+		var neg_order_ok: bool = _duel_order_ok(i_list, i_status)
+		var owner_ok: bool = _duel_col.get_parent() == _duel_root \
+				and _is_under(_duel_friends_btn, _duel_col) \
+				and _is_under(_join_btn, _duel_col) \
+				and _lobby_list_box != null and _lobby_list_box.get_parent() == _lobby_scroll
+		# 状态栏四行都要有字（"关键信息全部写清楚" ⇒ 空行 = 没写清）
+		var txt_ok: bool = _duel_me != null and is_instance_valid(_duel_me) \
+				and _duel_me.text.strip_edges() != "" \
+				and _duel_steam_lb != null and is_instance_valid(_duel_steam_lb) \
+				and _duel_steam_lb.text.contains("Steam") \
+				and _duel_rule_lb != null and is_instance_valid(_duel_rule_lb) \
+				and _duel_rule_lb.text.strip_edges() != "" \
+				and _duel_vis_lb != null and is_instance_valid(_duel_vis_lb) \
+				and _duel_vis_lb.text.contains("可见性")
+		c3_ok = order_ok and not neg_order_ok and owner_ok and txt_ok
+		c3_why = "顺序=%s 反序对照=%s 归属=%s 状态栏文案=%s（状态栏序号=%d 列表序号=%d）" % [
+				str(order_ok), str(neg_order_ok), str(owner_ok), str(txt_ok), i_status, i_list]
+	if not c3_ok:
 		ok = false
-		print("[labeltest] [对弈页] %s 档=%s 互斥 ✗ 联机块可见=%s 大厅块可见=%s 按下态=%s" % [
-			str(vp), _netmode_label(tier), str(_duel_invite_box.visible),
-			str(_duel_lobby_box.visible), str(tabs)])
-	# ── ④ 大厅列表行排版（只在公开大厅档有意义）：最长昵称 + 无战绩两档都排得下 ──────
-	if want_lobby:
-		var scr := _lobby_list_box.get_parent() as ScrollContainer
-		if scr == null:
-			ok = false
-			print("[labeltest] [对弈页] %s 列表容器没有滚动父节点 ✗" % str(vp))
-		else:
-			_clear_lobby_list()
-			for e in LOBBY_ROW_FAKE:
-				_lobby_list_box.add_child(_make_lobby_row_shot(String(e[0]), String(e[1])))
-			# ★★ 判据必须量**这一帧就正确**的那个量：本页是容器布局（VBox/HBox/ScrollContainer），
-			#   而 Godot 的容器排序是**延迟**的 ⇒ 同一帧里 `scr.size` 还是 0。
-			#   （旧实现能拿 `scr.size` 当判据，是因为旧代码**手工** `_fit_lobby_panel_children()`
-			#    把尺寸设好了 —— 那套手工排版已随浮层删除，判据的口径也得跟着换。）
-			#   ⇒ 基准取**页内宽**（`_duel_root.size` 由 anchors/offsets 立即算出，① 已证），
-			#     再夹上列表自己的内容列宽上限（`DUEL_LIST_W`）并扣掉垂直滚动条余量。
-			var avail_w: float = maxf(40.0,
-				minf(DUEL_LIST_W, _duel_root.size.x) - DUEL_SCROLLBAR_ALLOW)
-			var wide := 0.0
-			for c in _lobby_list_box.get_children():
-				var row := c as Control
-				if row == null:
-					continue
-				var need: float = row.get_combined_minimum_size().x
-				wide = maxf(wide, need)
-				if need > avail_w + 0.5:
-					ok = false
-					print("[labeltest] [对弈页] %s 行最小宽 %.0f > 可用宽 %.0f ✗（「加入」会被顶出右沿）" % [
-						str(vp), need, avail_w])
-			print("[labeltest] [对弈页] %s 档=公开大厅：%d 行夹具 最宽行 %.0f ≤ 可用宽 %.0f（页内宽 %.0f − 滚动条 %.0f）%s" % [
-				str(vp), LOBBY_ROW_FAKE.size(), wide, avail_w, _duel_root.size.x,
-				DUEL_SCROLLBAR_ALLOW, "✓" if wide <= avail_w + 0.5 else "✗"])
-			_clear_lobby_list()
+		print("[labeltest] [对弈页] %s 单视图结构 ✗ %s" % [str(vp), c3_why])
+	# ── ④ 大厅列表行排版：最长昵称 + 无战绩两档都排得下 ─────────────────────────
+	#   ★ 2026-11-09：原来这块只在「公开大厅」档里跑（`if want_lobby:`）—— 两档删除后
+	#     本页**只有一个**视图 ⇒ 恒跑。条件去掉后判据才不是"某档才有"（§143 两档并存只验新档）。
+	var scr := _lobby_list_box.get_parent() as ScrollContainer
+	if scr == null:
+		ok = false
+		print("[labeltest] [对弈页] %s 列表容器没有滚动父节点 ✗" % str(vp))
+	else:
+		_clear_lobby_list()
+		for e in LOBBY_ROW_FAKE:
+			_lobby_list_box.add_child(_make_lobby_row_shot(String(e[0]), String(e[1])))
+		# ★★ 判据必须量**这一帧就正确**的那个量：本页是容器布局（VBox/HBox/ScrollContainer），
+		#   而 Godot 的容器排序是**延迟**的 ⇒ 同一帧里 `scr.size` 还是 0。
+		#   （旧实现能拿 `scr.size` 当判据，是因为旧代码**手工** `_fit_lobby_panel_children()`
+		#    把尺寸设好了 —— 那套手工排版已随浮层删除，判据的口径也得跟着换。）
+		#   ⇒ 基准取**页内宽**（`_duel_root.size` 由 anchors/offsets 立即算出，① 已证），
+		#     再夹上列表自己的内容列宽上限（`DUEL_LIST_W`）并扣掉垂直滚动条余量。
+		var avail_w: float = maxf(40.0,
+			minf(DUEL_LIST_W, _duel_root.size.x) - DUEL_SCROLLBAR_ALLOW)
+		var wide := 0.0
+		for c in _lobby_list_box.get_children():
+			var row := c as Control
+			if row == null:
+				continue
+			var need: float = row.get_combined_minimum_size().x
+			wide = maxf(wide, need)
+			if need > avail_w + 0.5:
+				ok = false
+				print("[labeltest] [对弈页] %s 行最小宽 %.0f > 可用宽 %.0f ✗（「加入」会被顶出右沿）" % [
+					str(vp), need, avail_w])
+		print("[labeltest] [对弈页] %s 列表：%d 行夹具 最宽行 %.0f ≤ 可用宽 %.0f（页内宽 %.0f − 滚动条 %.0f）%s" % [
+			str(vp), LOBBY_ROW_FAKE.size(), wide, avail_w, _duel_root.size.x,
+			DUEL_SCROLLBAR_ALLOW, "✓" if wide <= avail_w + 0.5 else "✗"])
+		_clear_lobby_list()
 	return ok
+
+## `node` 是不是 `anc` 的后代（沿父链往上找）。
+## ★ 为什么要这个而不是 `find_children`：这里问的是**归属**（这个控件是不是那棵子树里的），
+##   不是"树上有没有这个东西" —— 后者会把**别处**的同名字控件也算进来（量具说谎）。
+func _is_under(node: Node, anc: Node) -> bool:
+	if node == null or anc == null:
+		return false
+	if not is_instance_valid(node) or not is_instance_valid(anc):
+		return false
+	var p: Node = node.get_parent()
+	while p != null:
+		if p == anc:
+			return true
+		p = p.get_parent()
+	return false
+
+## 内容列里的**顺序判定**：状态栏必须是第一件，对手列表在它之后。
+## ★ 抽成函数是为了让**阴性对照**能喂反序（把两个序号对调）再判一次 ——
+##   判据自己证明自己会变红，是本工程的老纪律（§13⑫）。
+func _duel_order_ok(i_status: int, i_list: int) -> bool:
+	return i_status == 0 and i_list > i_status
 
 func _panel_max_child_right(node: Node, best: float, best_name: String,
 		off: float = 0.0) -> Dictionary:
@@ -12904,22 +13813,30 @@ func _panel_max_child_right(node: Node, best: float, best_name: String,
 ##       玩家点它等于点了一个没有名字的档（真正的问题是它还能被选中）；
 ##     · **重复项**：两个档取同一个名字 ⇒ 下拉里两条一模一样，选谁都分不清
 ##       （2026-10-15b「疾风 = 人机 + 标记」那个坑在下拉形态下的对应面）。
-##   ⇒ 判据：三个下拉的项文本**非空、互不重复**，且项数与真源表一致。
+##   ⇒ 判据：**每个**下拉的项文本**非空、互不重复**，且项数与真源表一致。
 ##   ★ 与 `_board_static_test()` 分工：那边量**几何**（行带内 / 居中 / 不越沿 / 项数），
 ##     这里量**文本**。两条合起来 = 旧"标签散布"那条判据在新形态下的全部射程。
+## ★ 2026-11-12：棋盘下拉删掉 ⇒ 清单收成两个（大小 / 对战方式）。**项数表也一起收**
+##   （留着 `"board"` 那一格的话，它会恒不命中而判据照样打印 ✓ —— 那正是"看着在测、
+##   其实没测"）。
+## ↩️ 2026-11-24 棋盘复活 + 执色新增 ⇒ 清单与项数表都**装回四个**。
+##   ⚠️ 这一处是"项数表与循环清单必须同步"的第二次现场：只改循环不改表 ⇒ 新行 `want=-1` 恒报红；
+##   只改表不改循环 ⇒ 新行**根本没被量**（照样打印 ✓）。两者都由本条断言"项数与真源一致"兜住。
 func _opt_label_test(tag: String) -> bool:
 	var ok := true
 	var bad: Array[String] = []
 	var seen_txt: Array[String] = []
-	for g in ["board", "boardsize", "mode"]:
+	for g in ["board", "boardsize", "mode", "side"]:
 		var opt: OptionButton = _menu_opt_of(g)
 		if opt == null or not is_instance_valid(opt):
 			ok = false
 			bad.append("%s 下拉不存在" % g)
 			continue
-		var want: int = {"board": MenuModel.board_options().size(),
-			"boardsize": MenuModel.slots(_is_hat_eff()).size(),
-			"mode": _mode_opt_values().size()}.get(g, -1)
+		var want: int = {
+			"board": MenuModel.board_options().size(),
+			"boardsize": MenuModel.size_slots().size(),
+			"mode": _mode_opt_values().size(),
+			"side": _side_opt_values().size()}.get(g, -1)
 		if opt.item_count != want:
 			ok = false
 			bad.append("%s 项数 %d≠%d" % [g, opt.item_count, want])
@@ -13006,13 +13923,19 @@ func _cross_group_gap(g1: String, g2: String) -> bool:
 ##   由调用方（`_label_spacing_test`）当场断掉。CLI 那一侧仍只警告 —— `--select=` 是调试口，
 ##   写错名字不该让整轮截图失败（但会打一行 warning 供人读）。
 func _auto_select(label: String) -> bool:
-	# ★★ 2026-11-06/07：棋盘行改成原生下拉之后，`--select=彭罗斯` / `--select=彭罗斯随机`
+	# ★★ 2026-11-06/07：下拉行改成原生下拉之后，`--select=磐石` / `--select=13×13`
 	#   这些**截图脚本的入口**不能失效（按名字认东西的地方会静默失效，§113）。
 	#   ⇒ 先在下拉里按**选项文本**找，找到就走它自己的信号（真实入口，与用户点选同一条链）。
-	#   ★ 2026-11-07：三个下拉（棋盘 / 大小·种类 / 对战方式）**全都要扫** —— 只扫棋盘的话
-	#     `--select=磐石` 会静默失效（磐石现在是对战方式下拉里的一项），而 `--labeltest` ⓪
-	#     正是拿它当"跨实现对拍"的参照物 ⇒ 静默失效会把整条夹具链带偏。
-	for g in ["board", "boardsize", "mode"]:
+	#   ★ 2026-11-07：所有下拉**全都要扫** —— 只扫一行的话 `--select=磐石` 会静默失效
+	#     （磐石是对战方式下拉里的一项），而 `--labeltest` ⓪ 正是拿它当"跨实现对拍"的
+	#     参照物 ⇒ 静默失效会把整条夹具链带偏。
+	#   ★ 2026-11-12：棋盘下拉删除 ⇒ 清单收成两个。`--select=彭罗斯` 这类名字**现在会
+	#     命中不了**，而这是**正确**的（菜单里确实没有棋盘选项了）：它走到底下的
+	#     `push_warning` 明说"未找到"，不会静默当成成功。
+	#   ↩️ 但 2026-11-24 棋盘复活 ⇒ `--select=彭罗斯` 又能用了，清单**装回四个**。
+	#     ⚠️ 这正是 `--labeltest` ⓪ 里那条"`彭罗斯` 必须落空"的反面 —— 那条同日下午
+	#     已改回"`彭罗斯` 必须命中"（判据跟着口径走，§127）。
+	for g in ["board", "boardsize", "mode", "side"]:
 		var opt: OptionButton = _menu_opt_of(g)
 		if opt == null or not is_instance_valid(opt):
 			continue
@@ -13117,6 +14040,15 @@ func _tile_label_pos(draw_center: Vector2, _poly: PackedVector2Array,
 #   ⇒ 顺带消失的还有两个副作用面：菜单不再可能拉起 node.exe、
 #     自检也不再需要"禁止自动建房"的夹具（那个夹具连同它守的 `--steamuitest` 判据 ⑱ 已删）。
 
+## 房间可见性 → `GameConfig`（**唯一写点**，被 `_host_enter_game()` 在切场景前调）。
+## ★ 为什么要抽成函数：判据要能**单独**量它（"勾了『仅好友』但建出来的房还是公开的"
+##   是**静默**的坏法 —— 页面写着「仅好友」，房里坐着一个陌生人）。
+##   真正的建行动作在**对局侧**（`steam_transport.gd::start()` 读 `GameConfig.lobby_visibility`），
+##   ⇒ 这里的写入时机必须在切场景**之前**（顺序由结构守卫 S108 钉住）。
+func _push_lobby_visibility() -> void:
+	GameConfig.lobby_visibility = _duel_visibility
+
+
 ## 「进入对局」按钮：Steam 建房并进入（第 5 步后只剩这一条通道）。
 ## ★ 这里**不做任何网络动作**就进对局 —— 建房发生在对局场景的 `SteamTransport.start()`，
 ##   房间号随后由 `lobby_ready` 回调回填到**对局 HUD**（菜单侧看不到它）。
@@ -13131,11 +14063,16 @@ func _host_enter_game() -> void:
 	GameConfig.online = true
 	GameConfig.is_host = true
 	GameConfig.mode = MODE_ONLINE
+	# ★★ 2026-11-09：房间可见性（公开大厅 / 仅好友）**在建房这一刻**落进配置 ——
+	#   好友联机不再是"另一页"，而是建房时的一个选项（用户口令）。
+	#   ⚠️ 必须在切场景**之前**写：真正建房的动作在对局侧（`SteamTransport.start()`），
+	#   它读的就是这个值 ⇒ 写晚了就变成"永远公开"（好友局被陌生人看见）。
+	_push_lobby_visibility()      # ★ S108：可见性先写、切场景在后（守卫 S108 钉住这条链）
 	# 房主侧房间号恒为 0（由 `createLobby` 的异步回调给出）；顺手清掉上一局残留，
 	# 免得 UI 上还挂着那串**已经失效**的旧号（"量具说谎"比空着更坏）。
 	GameConfig.steam_lobby = 0
 	_push_board_choice()     # ★ 通道在这一处落进 `GameConfig.net_channel`（所有开局路径的唯一必经点）
-	Transition.change_scene("res://game.tscn")
+	Transition.change_scene("res://game.tscn")    # ★ S108：房间可见性（`_push_lobby_visibility()`）必须先于这一行写入
 
 ## 联机：输入房间号加入（Steam 大厅 id，执白）。
 ## ★★ 2026-09-30 §24 第 5 步：这里原是铁律 7 的样板 —— 同一个输入框承载"中继邀请码 / 对方 IP"
@@ -13237,168 +14174,179 @@ func _on_steam_join_requested(lobby_id: int, friend_id: int) -> void:
 #     也随之无人引用，一并删除 —— 否则会留下一个"看着有用、其实没有任何入口"的函数
 #     （GDScript 不会报未使用函数，静默残留）。
 
-## 自检（--einsteintest）：爱因斯坦（帽子家族）那一槽位的**种类行**语义。
+## 自检（--einsteintest）：爱因斯坦这一档的**三条菜单口径**（2026-11-09 用户口令）。
 ##
-## 为什么必须单独钉一遍：它是全菜单**唯一一处「同一个 group 承载两种含义」**的地方 ——
-## 普通棋盘的二级行是「大小三档（随机/标准/加强）」，爱因斯坦的是「种类三档（帽子/海龟/幽灵）」，
-## 两者共用 group="boardsize"、共用同样 3 个槽位、身份也都靠 size_id 匹配。
-## 于是有三件事一旦漏掉，症状都很难查：
-##   ① 标签不同步换 → 整行已经是「帽子/海龟/幽灵」，字却还写着「随机/标准/加强」；
-##   ② 选中态用错数据源（_sel_size vs _sel_hatkind）→ 选中态停在错误的那一瓣；
-##   ③ 开局没把种类推给 GameConfig → **菜单看着选了海龟，进游戏却是帽子随机盘**。
-## 三件都是纯状态，headless 下可以精确断言，不用截图。
-func _einstein_kind_test() -> bool:
-	# 读「大小/种类」那一行下拉的**项文本**与**当前选中项文本**。
-	# ★★ 2026-11-07：这一行从"三瓣瓷砖"变成了一个原生下拉（`_size_opt`）
-	#   ⇒ 判据的两把尺子也换了：项文本 = 以前的三瓣标签，`selected` = 以前的"凹陷态"。
-	#   ⚠️ 别再写 `_boardsize_labels()` / `_selected_boardsize_label()`：那两个读的是
-	#     `_items` 里 group=="boardsize" 的瓷砖，这一行现在是 0 块瓷砖 ⇒ 恒返回空/空串，
-	#     判据会变成"拿空跟空比"（本工程老坑：对空集合的断言恒真 = 没测）。
+## 口令原文：「由于三种爱因斯坦盘图相同，只留下一种海龟就好，然后默认随机棋盘，
+##          大小三档跟随系统」⇒ 判据与三条一一对应：
+##   ① 只剩一种类别：`HAT_KINDS` 只有海龟一项；「种类」二级行**整行已删**（不存在的行没法测，
+##      所以这里改测它的两个可观测后果：类别表项数、以及旧种类 id 的收口值）。
+##   ② 默认随机：选爱因斯坦后菜单随机位与 `GameConfig.board_random_shape` 必须都为真 ——
+##      而且**传 false 也必须落成随机**（旧记录 / 手改文件走的是同一条收口）；
+##      棋盘清单里**不许**出现「爱因斯坦随机」这个别名项（它本来就是随机的）。
+##      ⚰️ 2026-11-12：原判据里"下拉回显到爱因斯坦那一项"那一半随棋盘下拉删除
+##      （被测物不存在了 —— 删掉的东西不需要守卫，见 2) 的注）。
+##   ③ 大小三档跟随系统：爱因斯坦的二级行必须是 9×9/13×13/19×19，逐档**真选**之后
+##      `_sel_size` 与 `GameConfig.board_size` 一起走，且换档不许把随机位吃掉。
+##
+## 为什么必须单独钉一遍：这一格是全菜单**口径改过最多**的一项
+##   （11-06 删别名项 → 11-07 下拉化 → 11-09 删种类行），三次都伴随着
+##   「标签 / 选中态 / 回调 / 写 GameConfig」四处里至少一处没跟上 ——
+##   就是 2026-09-19 那个 bug 的同型（标签换了、回调没换，静默）。
+## 全部是纯状态，headless 下可精确断言，不用截图。
+func _einstein_slot_test() -> bool:
+	# 「大小」那一行是原生下拉 ⇒ 两把尺子统一走 `_size_opt_texts()` / `_size_opt_text()`。
+	# ⚠️ 别写回 `_boardsize_labels()` 那一族（已随瓷砖行删除）：它们读 `_items` 里
+	#   group=="boardsize" 的瓷砖，而这一行现在是 0 块瓷砖 ⇒ 恒返回空，判据变成"拿空比空"。
 	var row_items := func() -> Array[String]:
-		var out: Array[String] = []
-		if _size_opt == null or not is_instance_valid(_size_opt):
-			return out
-		for i in _size_opt.item_count:
-			out.append(_size_opt.get_item_text(i))
-		return out
+		return _size_opt_texts()
 	var row_sel := func() -> String:
-		if _size_opt == null or not is_instance_valid(_size_opt):
-			return ""
-		if _size_opt.selected < 0 or _size_opt.selected >= _size_opt.item_count:
-			return ""
-		return _size_opt.get_item_text(_size_opt.selected)
+		return _size_opt_text()
 
 	var ok := true
-	_set_page(PAGE_MAIN)
-
-	# 0) 这一槽位已改名为「爱因斯坦」（旧名「帽子」不再出现在棋盘行里）
-	var lbl: String = MenuModel.board_label(BOARD_HAT)
-	var c0: bool = lbl == "爱因斯坦"
-	ok = c0 and ok
-	print("[einsteintest] 0) 棋盘槽位名=%s（期望 爱因斯坦）%s" % [lbl, "✓" if c0 else "✗"])
-
-	# 1) 选爱因斯坦 → 大小行的项必须是种类三项，且顺序与 HAT_KINDS 一致
-	var hat_lbl: Array[String] = []
-	for k in HAT_KINDS:
-		hat_lbl.append(String(k["label"]))
-	_select_board(BOARD_HAT)
-	_set_page(PAGE_MAIN)
-	var labs: Array[String] = row_items.call()
-	var c1: bool = labs == hat_lbl
-	ok = c1 and ok
-	print("[einsteintest] 1) 爱因斯坦时大小行的项=%s（期望 %s）%s"
-		% [str(labs), str(hat_lbl), "✓" if c1 else "✗ 尺寸行没换成种类行"])
-
-	# 2) 逐项真选（走控件自己的信号，与用户点选同一条链）：下拉选中项 / 菜单状态 /
-	#    推给 GameConfig 的三件套必须一起对。
-	# ★★ 2026-11-06 换口径：原先断言「尺寸必须被强制成随机档」（爱因斯坦只做随机盘）。
-	#   那条规则已删（三档统一 9×9/13×13/19×19，种类只换瓦片边长、与格数档正交）⇒
-	#   现在断言的是**相反的退化保证**：点种类**不许**动尺寸档。
-	#   ★ 先钉一个**非默认**档（ENHANCED），这样"被偷偷改回默认"也会被抓到
-	#     （钉 STANDARD 的话，写成常量 STANDARD 的实现照样绿）。
-	_sel_size = GameConfig.ENHANCED
-	for i in HAT_KINDS.size():
-		var kid: int = int(HAT_KINDS[i]["id"])
-		var klbl: String = String(HAT_KINDS[i]["label"])
-		if _size_opt != null and is_instance_valid(_size_opt):
-			_size_opt.item_selected.emit(i)     # 真选：走控件信号
-		_push_board_choice()
-		var stone_ok: bool = row_sel.call() == klbl
-		var state_ok: bool = _sel_hatkind == kid and (not is_instance_valid(_size_opt) or _size_opt.selected == i)
-		var cfg_ok: bool = GameConfig.board_type == BOARD_HAT and GameConfig.hat_kind == kid \
-			and GameConfig.board_size == GameConfig.ENHANCED
-		var ci: bool = stone_ok and state_ok and cfg_ok
-		ok = ci and ok
-		print("[einsteintest] 2) 选「%s」→ 下拉回显=%s(%s) 菜单状态(%s) | GameConfig 种类=%d 尺寸=%d(应 %d，点种类不许改档) %s"
-			% [klbl, row_sel.call(), "✓" if stone_ok else "✗",
-				"✓" if state_ok else "✗", GameConfig.hat_kind,
-				GameConfig.board_size, GameConfig.ENHANCED,
-				"✓" if ci else "✗"])
-
-	# 2b) ★★ 真实路径（**不重建页面**）—— 用户实际踩到的就是这条。
-	#     `_set_page` 只在启动/切页时跑一次；用户换棋盘只走 `_refresh_selection()`，
-	#     所以「先在普通棋盘下把行建出来 → 再切到爱因斯坦 → 再选种类」必须单独验。
-	#     修好前实测：行里确实换成了帽子/海龟/幽灵，但回调还是 `_select_size`
-	#     → 选三项毫无反应（`_sel_hatkind` 永不变）；反向切回普通棋盘时项还留着「海龟/幽灵」。
-	#     ★ 2026-11-07：形式从"点三瓣瓷砖"变成"选三个下拉项"，**要守的事情一字没变**：
-	#       换盘不重建页面时，项要重建、回调要跟着翻（`_rebuild_size_opt_items()` 的现场）。
-	_sel_board = BOARD_PENROSE
-	_sel_board_random = false
-	_sel_hatkind = GameConfig.HAT_HAT
-	_sel_size = GameConfig.STANDARD
-	_set_page(PAGE_MAIN)                 # 行按「普通棋盘」建：项是尺寸三档
-	_select_board(BOARD_HAT)             # 只切棋盘（走 _refresh_selection，**不重建页面**）
-	_layout_setup()
-	var lanes_h: Array[String] = row_items.call()
-	var c2b: bool = lanes_h == hat_lbl
-	var click_log: Array[String] = []
-	for i in HAT_KINDS.size():
-		var kid2: int = int(HAT_KINDS[i]["id"])
-		var klbl2: String = String(HAT_KINDS[i]["label"])
-		if _size_opt == null or not is_instance_valid(_size_opt):
-			c2b = false
-			click_log.append("%s:下拉不在" % klbl2)
-			continue
-		_size_opt.item_selected.emit(i)
-		var step_ok: bool = _sel_hatkind == kid2 and row_sel.call() == klbl2
-		if not step_ok:
-			c2b = false
-		click_log.append("%s→回显%s" % [klbl2, row_sel.call()])
-	# 反向：切回普通棋盘（同样**不重建页面**）→ 项不许残留「海龟/幽灵」，
-	# 且选中间那项要真的把 `_sel_size` 落成 13×13。
-	_select_board(BOARD_PENROSE)
-	_layout_setup()
-	# ★ 2026-11-06：三档名改成对标值 9×9/13×13/19×19（不再是 随机/标准/加强）
 	var want_s: Array[String] = ["9×9", "13×13", "19×19"]
-	var lanes_s: Array[String] = row_items.call()
-	var back_ok: bool = lanes_s == want_s
-	if back_ok and _size_opt != null and is_instance_valid(_size_opt):
-		var mid: int = MenuModel.size_slots().find(GameConfig.STANDARD)
-		_size_opt.item_selected.emit(mid)
-		back_ok = _sel_size == GameConfig.STANDARD and row_sel.call() == "13×13"
-	c2b = c2b and back_ok
-	ok = c2b and ok
-	print("[einsteintest] 2b) 真实路径（不重建页面）：爱因斯坦时项=%s 逐项选择=%s | 切回彭罗斯项=%s 选「13×13」后回显=%s %s"
-		% [str(lanes_h), str(click_log), str(lanes_s), row_sel.call(),
-			"✓" if c2b else "✗ 行语义与回调不同步"])
-	# 3) 切回普通棋盘：项要换回尺寸三档，且选中源换回 `_sel_size`（不是 `_sel_hatkind`）
-	_sel_size = GameConfig.ENHANCED           # 故意停在「19×19」，看它能不能被正确回显
-	_select_board(BOARD_PENROSE)
 	_set_page(PAGE_MAIN)
-	var labs2: Array[String] = row_items.call()
-	var sel2: String = row_sel.call()
+
+	# 0) 类别表只剩海龟一项 —— 谁把帽子/幽灵加回菜单，这里当场红
+	var kind_n: int = HAT_KINDS.size()
+	var kind_id: int = int(HAT_KINDS[0]["id"]) if kind_n > 0 else -1
+	var c0: bool = kind_n == 1 and kind_id == GameConfig.HAT_TURTLE
+	ok = c0 and ok
+	print("[einsteintest] 0) 菜单类别表项数=%d 首项 id=%d（期望 1 / 海龟=%d）%s"
+		% [kind_n, kind_id, GameConfig.HAT_TURTLE, "✓" if c0 else "✗ 种类没有收口到一种"])
+
+	# 1) 棋盘清单：爱因斯坦只有**一项**、且是随机项、且仍叫「爱因斯坦」
+	var lbl: String = MenuModel.board_label(BOARD_HAT)
+	var hat_opts: int = 0
+	for k in MenuModel.board_options():
+		if int(k["id"]) == BOARD_HAT:
+			hat_opts += 1
+	var c1: bool = lbl == "爱因斯坦" and hat_opts == 1 and MenuModel.board_has_random(BOARD_HAT)
+	ok = c1 and ok
+	print("[einsteintest] 1) 棋盘名=%s 清单里该项个数=%d 是随机项=%s（期望 爱因斯坦 / 1 / true）%s"
+		% [lbl, hat_opts, str(MenuModel.board_has_random(BOARD_HAT)), "✓" if c1 else "✗"])
+
+	# 2) **恒随机**：故意先摆一颗"脏起点"（彭罗斯 + 非随机 + 旧种类帽子），
+	#    再传 false 切到爱因斯坦 —— 随机位必须自己立起来。
+	#    ★ 为什么用 `_select_board_pair(HAT, false)` 而不是 `(HAT, true)`：
+	#      用户口令是「默认随机棋盘」，而**真实来源恰恰是 false** ——
+	#      旧记录 / 旧配置里 `rand_shape=0`、手改过的 last_match.cfg 都是 0。
+	#      传 true 再断言 true 只是"把输入念一遍"，测不出收口（§136 出题与判分同源的反面）。
+	_select_board_pair(BOARD_PENROSE, false)
+	_sel_hatkind = GameConfig.HAT_HAT          # 脏状态：旧种类（帽子的 id 仍在 GameConfig 里）
+	_select_board_pair(BOARD_HAT, false)
 	_push_board_choice()
-	var c3: bool = labs2 == want_s and sel2 == "19×19" \
-		and GameConfig.board_size == GameConfig.ENHANCED and GameConfig.board_type == BOARD_PENROSE
+	# ⚰️ 2026-11-12：这里原有 `echo_ok`（"下拉回显下标 == 爱因斯坦那一项"）—— 棋盘下拉已删，
+	#   回显这件事不存在了。**被测物消失就删那一半、不留恒真断言**（§127 的另一面：
+	#   "口径变了改判据"指的是**还有对象可测**时；对象没了就只能删，并在这里记明）。
+	var c2: bool = _sel_board_random \
+		and GameConfig.board_type == BOARD_HAT and GameConfig.board_random_shape \
+		and GameConfig.hat_kind == GameConfig.HAT_TURTLE
+	ok = c2 and ok
+	print("[einsteintest] 2) 选爱因斯坦(传 false) 菜单随机位=%s | GameConfig 随机位=%s 种类=%d %s"
+		% [str(_sel_board_random), str(GameConfig.board_random_shape), GameConfig.hat_kind,
+			"✓" if c2 else "✗ 没有落成随机盘"])
+
+	# 3) **大小三档跟随系统**：爱因斯坦的二级行就是 9×9/13×13/19×19，逐档真选
+	#    （走控件自己的信号 `item_selected`，与用户点选同一条链）。
+	#    ★ 换档不许把随机位吃掉 —— 这四件事分头各写一遍就正好是"下拉显示随机、开局却固定盘"的鬼状态。
+	var labs: Array[String] = row_items.call()
+	var c3_row: bool = labs == want_s
+	var c3: bool = c3_row
+	var step_log: Array[String] = []
+	for i in MenuModel.size_slots().size():
+		var sid: int = int(MenuModel.size_slots()[i])
+		var sname: String = String(want_s[i])
+		if _size_opt == null or not is_instance_valid(_size_opt):
+			c3 = false
+			step_log.append("%s:下拉不在" % sname)
+			continue
+		_size_opt.item_selected.emit(i)         # 真选
+		_push_board_choice()
+		var step_ok: bool = _sel_size == sid and row_sel.call() == sname \
+			and GameConfig.board_size == sid and GameConfig.board_random_shape \
+			and GameConfig.board_type == BOARD_HAT
+		if not step_ok:
+			c3 = false
+		step_log.append("%s→菜单%d/配置%d%s" % [sname, _sel_size, GameConfig.board_size,
+			"" if GameConfig.board_random_shape else "(随机位丢了)"])
 	ok = c3 and ok
-	print("[einsteintest] 3) 切回彭罗斯：项=%s 回显=%s | 推给 GameConfig 的尺寸=%d（应仍是 19×19=%d）%s"
-		% [str(labs2), sel2, GameConfig.board_size, GameConfig.ENHANCED, "✓" if c3 else "✗"])
+	print("[einsteintest] 3) 爱因斯坦的大小行=%s (期望 %s) 逐档真选=%s %s"
+		% [str(labs), str(want_s), str(step_log), "✓" if c3 else "✗ 三档没跟着系统"])
 
-	# 4) 阴性对照：把 `_sel_hatkind` 设成表里没有的 id（模拟「表与状态不同步」）
-	#    → 项文本必须**仍然三项非空**（空串会让下拉出现一条空白），
-	#      且**选中项必须退回第 0 项（帽子）而不是 -1**（`_set_size_opt_selected()` 的
-	#      `find() < 0 ⇒ idx = 0` 兜底）；名字侧 `_hat_kind_label(99)` 也必须退回「帽子」。
-	#    ⚠️ 原来这里断的是"没有任何一瓣被标成选中"，下拉形态下等价物是"选中项不越界"：
-	#      下拉**永远**有一项被选中（`selected` 不会为 -1 之外的"无选中"），所以真正会坏的是
-	#      "选中项指向一个不存在的项" —— 那会让 `get_item_text()` 返回空串。
-	_sel_hatkind = 99
-	_select_board(BOARD_HAT)
-	_set_page(PAGE_MAIN)
-	var labs_bad: Array[String] = row_items.call()
-	var all_named: bool = labs_bad.size() == HAT_KINDS.size()
-	for t in labs_bad:
-		if t == "":
-			all_named = false
-	var sel_idx_ok: bool = _size_opt != null and is_instance_valid(_size_opt) \
-		and _size_opt.selected == 0 and row_sel.call() == String(HAT_KINDS[0]["label"])
-	var fallback_ok: bool = _hat_kind_label(99) == "帽子"
-	var ctl: bool = all_named and sel_idx_ok and fallback_ok
-	ok = ctl and ok
-	print("[einsteintest] 4) 阴性对照（种类 id=99 不在表里）：项=%s 无空串(%s) 选中退回第0项(%s) 名字回退=%s(%s) %s"
-		% [str(labs_bad), "✓" if all_named else "✗", "✓" if sel_idx_ok else "✗",
-			_hat_kind_label(99), "✓" if fallback_ok else "✗", "✓" if ctl else "✗"])
+	# 4) **真实路径（不重建页面）** —— 用户实际踩到的就是这条。
+	#    `_set_page` 只在启动/切页时跑一次；用户换棋盘只走 `_refresh_selection()`，
+	#    所以「先在普通棋盘下把行建出来 → 再切到爱因斯坦 → 再换档」必须单独验。
+	#    ★ 2026-11-09：口径变了（种类行删除），要守的事**反而多了一条** ——
+	#      换盘时那一行要重建（`_rebuild_size_opt_items()` 的现场）、回显要跟到当前 `_sel_size`、
+	#      而且**随机位要在这一次换盘里自己立起来**（以前它由"选种类"捎带，现在只由
+	#      `_select_board_pair()` 收口；漏掉就得到"菜单看着随机、开局却是固定盘"）。
+	_sel_size = GameConfig.STANDARD
+	_select_board_pair(BOARD_PENROSE, false)
+	_set_page(PAGE_MAIN)                       # 行按「普通棋盘」建
+	_push_board_choice()
+	var pen_row0: Array[String] = row_items.call()
+	var pen_rs0: bool = GameConfig.board_random_shape
+	_select_board(BOARD_HAT)                   # 只切棋盘（**不重建页面**）
+	_layout_setup()
+	_push_board_choice()
+	var lanes_h: Array[String] = row_items.call()
+	var sel_h: String = row_sel.call()
+	# ★ 这里的 `_sel_board_random` 必须**当场**取下来存成变量：它下面还会被回程那一步改掉，
+	#   直接在 print 里读会印出回程后的值（日志于是显示"切爱因斯坦随机位=false"，读者会以为漏了收口）。
+	var rs_h: bool = _sel_board_random
+	var c4: bool = pen_row0 == want_s and not pen_rs0 \
+		and lanes_h == want_s and sel_h == "13×13" and rs_h \
+		and GameConfig.board_random_shape and GameConfig.board_size == GameConfig.STANDARD
+	if c4:
+		# 不重建页面的情况下真选一档：必须同时落到菜单状态与配置上
+		_size_opt.item_selected.emit(MenuModel.size_slots().find(GameConfig.ENHANCED))
+		_push_board_choice()
+		c4 = _sel_size == GameConfig.ENHANCED and GameConfig.board_size == GameConfig.ENHANCED \
+			and row_sel.call() == "19×19" and GameConfig.board_random_shape
+	# 反向：再切回**固定**彭罗斯（同样不重建页面）→ 随机位必须收掉、行不许残留、回显跟着 `_sel_size`
+	#   ⚠️ 这里必须用 `_select_board_pair(PENROSE, false)`，**不能**用 `_select_board(PENROSE)`：
+	#      后者"保留随机位"（`_select_board` 的既定语义），而此刻随机位是 true ⇒ 会落成
+	#      「彭罗斯随机」，判据就此变红。那不是 bug —— 是这条判据**问错了问题**
+	#      （§71：判据与数据矛盾时先疑判据）。本段要问的是"爱因斯坦的恒随机**不会**外溢到别的盘"。
+	_select_board_pair(BOARD_PENROSE, false)
+	_layout_setup()
+	_push_board_choice()
+	var lanes_s: Array[String] = row_items.call()
+	var back_ok: bool = lanes_s == want_s and not _sel_board_random \
+		and not GameConfig.board_random_shape and row_sel.call() == "19×19" \
+		and GameConfig.board_type == BOARD_PENROSE and GameConfig.board_size == GameConfig.ENHANCED
+	c4 = c4 and back_ok
+	ok = c4 and ok
+	print("[einsteintest] 4) 不重建页面：彭罗斯行=%s 随机位=%s → 切爱因斯坦行=%s 回显=%s 随机位=%s | 回程行=%s 回显=%s 随机位=%s %s"
+		% [str(pen_row0), str(pen_rs0), str(lanes_h), sel_h, str(rs_h),
+			str(lanes_s), row_sel.call(), str(GameConfig.board_random_shape),
+			"✓" if c4 else "✗ 换盘后行/随机位不同步"])
 
-	_sel_hatkind = GameConfig.HAT_HAT       # 复原，别把自检里的坏状态留给后续
+	# 5) 阴性对照（**旧记录 / 手改文件**这条真实来源，不是假想的坏输入）：
+	#    a. `_hat_kind_label(99)` 必须退回「海龟」而不是空串（空串会把标签清掉）；
+	#    b. `effective_choice()` 收到旧种类 id=2（幽灵）⇒ 必须收口海龟、且随机位为真；
+	#    c. `restore_state()` 收到 `rand_shape=0` 的旧记录 ⇒ 也必须落成随机盘 + 海龟。
+	#    ★ 为什么必须验 c：`rand_shape` 是 11-06 才加的字段，**此前所有台账里都是缺省/0**，
+	#      老玩家升级上来走的就是这一条；它错了的症状是"每局都一模一样"，极难察觉。
+	#    ⚠️ 反面对照在 `--boardtest` ④（筝形传 true 必须被夹掉）—— 两条合起来才能证明
+	#      "夹取"不是把所有盘都夹成随机。
+	var fb_name: String = _hat_kind_label(99)
+	var ch_bad: Dictionary = MenuModel.effective_choice(BOARD_HAT, GameConfig.STANDARD, 2, false)
+	var rs_bad: Dictionary = MenuModel.restore_state({
+		"board": BOARD_HAT, "size": GameConfig.STANDARD, "hat_kind": 2, "rand_shape": 0,
+		"diff": 1, "mode": GameConfig.LOCAL, "xg": 0,
+	})
+	var c5: bool = fb_name == "海龟" \
+		and int(ch_bad.get("hat_kind", -1)) == GameConfig.HAT_TURTLE and bool(ch_bad.get("random", false)) \
+		and not rs_bad.is_empty() and int(rs_bad.get("hat_kind", -1)) == GameConfig.HAT_TURTLE \
+		and bool(rs_bad.get("random", false))
+	ok = c5 and ok
+	print("[einsteintest] 5) 阴性对照：名字回退=%s(期望 海龟) 旧种类 id=2 收口=%d 随机=%s | 旧记录 rand_shape=0 → 种类=%d 随机=%s %s"
+		% [fb_name, int(ch_bad.get("hat_kind", -1)), str(ch_bad.get("random", false)),
+			int(rs_bad.get("hat_kind", -1)), str(rs_bad.get("random", false)),
+			"✓" if c5 else "✗ 旧口径没被收口"])
+
+	_sel_hatkind = GameConfig.HAT_TURTLE   # 复原，别把自检里的坏状态留给后续
 	print("[einsteintest] 结论：", "通过 ✓" if ok else "失败 ✗")
 	get_tree().quit()
 	return ok
@@ -13428,6 +14376,9 @@ func _last_match_test() -> bool:
 		"board": BOARD_SNOWFLAKE, "size": GameConfig.ENHANCED,
 		"hat_kind": GameConfig.HAT_SPECTRE, "diff": DIFF_HARD, "mode": MODE_VS_AI, "xg": 1,
 		"rand_shape": 1,
+		# ★ 2026-11-24 加第 8 个 `side`（主菜单「执色」）—— 同样**必须非零**：
+		#   给 0 的话"写进去了"与"压根没写"读回来一样都是 0 ⇒ 判据瞎（字段级的 §106）。
+		"side": 1,
 	}
 	# ★ 六个参数全部显式 `int(...)`：`want` 是 Dictionary ⇒ 读出来是 Variant，
 	#   不包的话静态检查会把它当 `String` 而报
@@ -13435,7 +14386,7 @@ func _last_match_test() -> bool:
 	#   （2026-10-14 实测：`--lastmatchtest` 直接 Parse Error ⇒ exit=124 卡到超时）。
 	GameConfig.save_last_match(int(want["board"]), int(want["size"]), int(want["hat_kind"]),
 		int(want["diff"]), int(want["mode"]), int(want["xg"]),
-		int(want["rand_shape"]), TEST_PATH)
+		int(want["rand_shape"]), int(want["side"]), TEST_PATH)
 	var back: Dictionary = GameConfig.load_last_match(TEST_PATH)
 	var same: bool = back.size() == want.size()
 	for k in want:
@@ -13460,18 +14411,28 @@ func _last_match_test() -> bool:
 	#     不设的话上一段残留的值会让断言**恒真**（"看着断住了、其实没测"）。
 	#   ⚠️ 这同时是**旧记录兼容**的守卫（铁律 §111）：记录里 `mode=VS_AI` + `xg=1` 是
 	#     并列化**前后完全一样**的写法 ⇒ 恢复出来的东西必须仍是"疾风档"。
+	#    ★★ 2026-11-09：`hat_kind` 的期望值从**记录里那个数**（幽灵=2）改成**海龟=1**。
+	#      这不是"跟着实现改判据"，而是口径本身变了：菜单里只剩海龟一种类别
+	#      ⇒ `restore_state()` 明确把任何来源的旧 id 收口成海龟（见那段注释的 ①）。
+	#      于是本条顺带变成「旧记录收口」的守卫：文件里明明白白写着 2，落进菜单必须是 1。
+	#      ⚠️ `want` 里仍写 2 是**故意的** —— 第 1 段测的是文件层（原样往返，不许夹取），
+	#        第 2 段测的是菜单层（必须收口）。两段口径不同，正是"文件格式没变、菜单口径变了"的写照。
+	# ★ 2026-11-24：主菜单「执色」也要一字不差落上。哨兵方向同样**相反**（记录里是 1=执白
+	#   ⇒ 这里先把真源设成 0=执黑），否则"残留值恰好等于期望值"会让断言恒真。
+	var side_bak: int = GameConfig.practice_side
+	GameConfig.practice_side = 0
 	var applied: bool = _apply_last_match(back)
 	var hit: bool = applied and _sel_board == BOARD_SNOWFLAKE \
-		and _sel_size == GameConfig.ENHANCED and _sel_hatkind == GameConfig.HAT_SPECTRE \
-		and _sel_mode == MODE_XGAI
+		and _sel_size == GameConfig.ENHANCED and _sel_hatkind == GameConfig.HAT_TURTLE \
+		and _sel_mode == MODE_XGAI and GameConfig.practice_side == 1
 	ok = hit and ok
 	#    ⚠️ 判据行的 ✗ **必须出现在第一个全角括号之前**：阴性对照仪判"哪条红了"靠的是
 	#      `line.split("（")[0].endswith("✗")`（S26 同族的运行时口径）——
 	#      把 ✗ 写在括号**后面**的判据，刀砍下去也不会被认成红。本行原版就是那个写法，
 	#      2026-10-15b 顺手改成 `名字 ✗（明细）`。
-	print("[lastmatchtest] 2) 应用：四项状态一字不差落上 %s（采纳=%s 棋盘=%s 大小档=%d 种类=%d 对战方式=%d=%s · 难度不采纳）" % [
+	print("[lastmatchtest] 2) 应用：五项状态一字不差落上 %s（采纳=%s 棋盘=%s 大小档=%d 种类=%d 对战方式=%d=%s 执色=%d · 难度不采纳）" % [
 		"✓" if hit else "✗", str(applied), _board_label(_sel_board), _sel_size, _sel_hatkind,
-		_sel_mode, _mode_label(_sel_mode)])
+		_sel_mode, _mode_label(_sel_mode), GameConfig.practice_side])
 
 	# 3) 阴性对照（每条都必须被挡住）。每条都先把四项状态设成**与坏记录全都不同**的哨兵值，
 	#    这样"只应用了一半"也会被抓到（只比其中一个字段是抓不住的 —— 那种断言等于没写）。
@@ -13491,7 +14452,9 @@ func _last_match_test() -> bool:
 	ok = c3a and ok
 	print("[lastmatchtest] 3a) 棋盘 id 已下线：拒绝=%s 四项状态全未动=%s %s" % [
 		str(rejected), "✓" if untouched else ("✗ 状态被改动"), "✓" if c3a else "✗"])
-	#    b) 越界脏数据 → 换成合法值（大小档→默认 13×13、种类→幽灵、对战方式→本地），不是照抄
+	#    b) 越界脏数据 → 换成合法值（大小档→默认 13×13、种类→**海龟**、对战方式→本地），不是照抄
+	#       ★ 2026-11-09：种类的期望从「幽灵」改成「海龟」—— 菜单只剩这一种类别，
+	#         `hat_kind=99` 这种越界值和"旧记录里的 0/2"走的是同一条收口（`restore_state()`）。
 	#       ⚠️ 脏记录里仍带 `"diff": 99`：夹取那一半在 `MenuModel.restore_state()` 里照旧要做
 	#          （手机菜单还有难度行、被 `--mtest` 钉着），而**桌面菜单不采纳它**。
 	#          本条顺带断"一个越界的 `diff` 不会把整份记录丢掉"。
@@ -13507,7 +14470,7 @@ func _last_match_test() -> bool:
 	var sz_legal: bool = sz_cl == GameConfig.SMALL or sz_cl == GameConfig.STANDARD \
 		or sz_cl == GameConfig.ENHANCED
 	var c3b: bool = clamped and _sel_board == BOARD_KITE and sz_legal and sz_cl != 99 \
-		and _sel_hatkind == GameConfig.HAT_SPECTRE and _sel_mode == MODE_VS_AI
+		and _sel_hatkind == GameConfig.HAT_TURTLE and _sel_mode == MODE_VS_AI
 	ok = c3b and ok
 	print("[lastmatchtest] 3b) 越界脏数据被夹回 %s（大小=%d 种类=%d 对战方式=%d · 缺 xg ⇒ 磐石非疾风）" % [
 		"✓" if c3b else "✗", _sel_size, _sel_hatkind, _sel_mode])
@@ -13539,6 +14502,27 @@ func _last_match_test() -> bool:
 	print("[lastmatchtest] 3e) xg=1 压过 mode=本地 %s（对战方式=%d 期望=%d 疾风 · 手改文件才有的组合）" % [
 		"✓" if c3e else "✗ 口径与 `_apply_last_match()` 的注不符", _sel_mode, MODE_XGAI])
 
+	#    f) ★★ 2026-11-24 新增：**档位号 2/3 要真的能恢复回来**（流水 / 野马）。
+	#       为什么必须有这一条：`MenuModel.restore_state()` 曾把 `xg` 夹到 **0..1**，
+	#       而 `_apply_last_match()` 的 `kind == 3` / `kind == 2` 两条分支早就写好了 ——
+	#       夹取把那两条变成**永远走不到的死分支** ⇒ 上一局选流水/野马、关掉游戏再打开，
+	#       菜单静默变成「疾风」，下一局也下成疾风。**没有任何判据会红**（3e 只断 xg=1）。
+	#       ⇒ 这里把"记录 → 菜单状态"这条链的每一档都走一遍，缺一档就报出来。
+	#       ⚠️ 哨兵每档都设成**与期望不同**的值（MODE_LOCAL），否则残留值会让断言恒真。
+	var c3f_bad: Array[String] = []
+	for pair in [[1, MODE_XGAI], [2, MODE_LIUSHUI], [3, MODE_YEMA]]:
+		_sel_mode = MODE_LOCAL
+		var applied_f: bool = _apply_last_match({"board": BOARD_KITE, "size": GameConfig.STANDARD,
+			"hat_kind": GameConfig.HAT_HAT, "diff": DIFF_HARD, "mode": GameConfig.VS_AI,
+			"xg": int(pair[0])})
+		if not applied_f or _sel_mode != int(pair[1]):
+			c3f_bad.append("xg=%d ⇒ 对战方式=%d（期望 %d）" % [
+				int(pair[0]), _sel_mode, int(pair[1])])
+	ok = c3f_bad.is_empty() and ok
+	print("[lastmatchtest] 3f) 档位号 1/2/3 各自恢复回原档 %s（%s）" % [
+		"✓" if c3f_bad.is_empty() else "✗ 有档位被静默降档",
+		"全部命中" if c3f_bad.is_empty() else "；".join(c3f_bad)])
+
 	# 4) 守卫：本次就是自动化运行 → 恢复与落盘都必须被跳过（自检绝不读写用户配置）。
 	#    这条同时是 `_is_automated_run()` 的**阳性探针**：把匹配规则写坏（例如漏掉 `--*test*`）
 	#    这里立刻报红，而不是等到某天发现自检结果依赖用户的上一局。
@@ -13560,8 +14544,9 @@ func _last_match_test() -> bool:
 	var lm_before: PackedByteArray = FileAccess.get_file_as_bytes(user_lm)
 	# ★ 显式传 `xg=0`：`xg` 插在 `path` 之前（有默认值），**传了路径的调用点必须补这一位**，
 	#   否则路径字符串落到 `xg: int` 上 ⇒ Parse Error（本轮实测就是这么栽的第二次）。
+	#   ★ 2026-11-24：又多了 `side` 这一位 ⇒ 传路径的调用点要补到 `…, 0, 0, 0, LAST_MATCH_PATH`。
 	GameConfig.save_last_match(BOARD_KITE, GameConfig.STANDARD, GameConfig.HAT_HAT,
-		DIFF_HARD, MODE_LOCAL, 0, 0, GameConfig.LAST_MATCH_PATH)
+		DIFF_HARD, MODE_LOCAL, 0, 0, 0, GameConfig.LAST_MATCH_PATH)
 	#     ★★ 判据变量 `lm_intact` 只在**还原之前**判一次：**判据不许被自己的善后动作抹平**。
 	#       首版就踩了 —— 还原之后又比了一次、把结果写回同一个变量 ⇒ 判据恒真，
 	#       阴性对照（M33 拆掉闸）当场是**绿的**（"看起来有判据、其实它永远不会红"）。
@@ -13643,6 +14628,7 @@ func _last_match_test() -> bool:
 	_sel_size = GameConfig.STANDARD
 	_sel_hatkind = GameConfig.HAT_HAT
 	_sel_mode = MODE_LOCAL
+	GameConfig.practice_side = side_bak     # 自检把真源设成过 0（见第 2 段的哨兵）
 	print("[lastmatchtest] 结论：", "通过 ✓" if ok else "失败 ✗")
 	get_tree().quit()
 	return ok
@@ -13825,16 +14811,22 @@ func _sync_menu_bg() -> void:
 	# ★★ 2026-11-06：随机形状（「XX随机」）**不影响背景** —— 背景画的是该盘的**固定几何**
 	#   密铺（氛围），而随机形状要等进局时按种子现算。两侧都是同一张盘型，所以不需要分支。
 	#   ⚠️ 别在这里抽种子"预览"：`_bg_ensure()` 每次重算都换一张盘，背景会闪。
-	# 槽位 0 的语义随棋盘变（大小 vs 种类）；爱因斯坦下"随机档"不存在，
-	# 背景统一按"该盘能生成的最大那档"画 —— 背景是氛围，不需要与实际局完全同尺寸。
-	if _is_hat_eff():
-		_menu_bg_size = GameConfig.RANDOM
-	else:
-		_menu_bg_size = _sel_size
+	# ★★ 2026-11-09：爱因斯坦也吃当前大小档（它的「种类」行已删）⇒ 背景恒按
+	#   `_sel_size` 画。原来的 `if _is_hat_eff(): _menu_bg_size = RANDOM` 分支随之删除 ——
+	#   那是个"爱因斯坦不暴露尺寸"时代的补丁，现在留着会让背景盘与开局盘规模对不上。
+	_menu_bg_size = _sel_size
 	# ★★ 换盘型/换档 ⇒ 背景密铺必须**作废重算**。
 	#   这里是"背景真源被改写"的唯一入口 ⇒ 作废动作也必须挂在这里，
 	#   散到各调用处就是"将来加一条改选择的路径就会漏掉"（症状：背景还是上一张盘）。
-	_bg_ensure()
+	# ★★ 2026-11-28（用户口令「练习页切换棋盘好卡」）：这里只**排队**，不直接算。
+	#   爱因斯坦 / 七曜 / 向日葵 首次生成实测 0.6~1.9s（见 `_bg_cache` 那段的数据），
+	#   同步做的话玩家看到的是"下拉点下去、弹窗都关不掉、界面死住"；
+	#   排队之后由 `_process` 在**下一帧**落地 ⇒ 下拉先收起、按钮先出反馈，再付那笔生成本钱。
+	#   ⚠️ 不要换成 `call_deferred`：`--headless ... --quit` 那类"第一帧后退出"的运行里，
+	#     deferred 调用会在节点离树之后派发 ⇒ 实测 SIGSEGV（这条踩过，见 `_process` 的注）。
+	#   ⚠️ 连点几次只会把同一个标志置真多次：`_bg_ensure()` 首行按 key 比较，重复的当场退掉，
+	#     且它读的是**当刻**的 `_menu_bg_board/_menu_bg_size`（不是入参）⇒ 永远按最新选择算。
+	_bg_pending = true
 
 ## ====== 首页主视觉：所选棋盘的**真实密铺**（2026-10-02 重设计）======
 ## 背景密铺生成盒 / 视口（>1 留出漂移余量，免得漂出边）
@@ -13892,6 +14884,21 @@ var _bg_frozen: bool = false
 ##   盘形自己够不到盒子的四角 ⇒ 按盒子归一化会在盘形边界处留一圈**看得见的硬边**
 ##   （实测首版截图：屏幕中间悬着一块巨大的"贴纸"）。
 var _bg_rect: Rect2 = Rect2()
+## 已经算过的背景几何（"切盘不重新生成"）。
+##
+## ★★ 2026-11-28 用户口令「练习页切换棋盘好卡」。实测（headless，中档）：
+##   彭罗斯 22ms / 立方体 2ms / 筝形 7ms / 雪花 5ms —— 但
+##   **爱因斯坦 1105ms / 七曜 1092ms / 向日葵 1480ms**（小档 689/558/1206，大档 276/1880/1497）。
+##   这三个族的生成要对目标格数做二分 + 闭环拟合，每次都是**全量重建整盘**。
+##   而"来回比一比几张盘"恰恰是玩家在练习页最常做的事 ⇒ 不缓存就每次重付一遍。
+## ★ 存的是**结果**（polys / fade / rect / amp），不是生成器状态：key 已含
+##   盘型 + 档位 + 帽子种类 + 视口尺寸，命中即与重新生成逐位等价。
+## ★ 上限 10 足够：菜单可选盘型本来只有 7 族 × 3 档，而一张盘的 polys 不过几十 KB。
+const BG_CACHE_MAX: int = 10
+var _bg_cache: Dictionary = {}
+## "背景需要按当前选择重算"的排队标志（`_sync_menu_bg()` 只置它，`_process` 里落地）。
+## ★ 用标志而不是 `call_deferred`：`--quit` 的运行下 deferred 会在节点离树后派发 ⇒ SIGSEGV。
+var _bg_pending: bool = false
 
 ## 背景密铺几何：盘型 / 档位 / 帽子种类 / 视口尺寸任一变了才重算（否则立刻返回）。
 ## ★ 走 `MenuModel.effective_choice()` 而不是直接读 `_sel_size`：
@@ -13905,6 +14912,20 @@ func _bg_ensure() -> void:
 	var key: Array = [int(ch["board"]), int(ch["size"]), int(ch["hat_kind"]),
 		roundi(box.x), roundi(box.y)]
 	if key == _bg_key:
+		return
+	# ★ 命中缓存 ⇒ 直接套结果，跳过 `_shape_polys()` 的全量生成（慢盘 0.6~1.9s 就在那一步）。
+	var ck := "%d|%d|%d|%d|%d" % [int(ch["board"]), int(ch["size"]), int(ch["hat_kind"]),
+		roundi(box.x), roundi(box.y)]
+	if _bg_cache.has(ck):
+		var hit: Dictionary = _bg_cache[ck]
+		_bg_key = key
+		_bg_box = box
+		_bg_polys = hit["polys"]
+		_bg_fade_k = hit["fade"]
+		_bg_rect = hit["rect"]
+		_bg_spin_amp = hit["amp"]
+		if "--layoutdbg" in _argv():
+			print("[bgdbg] 缓存命中 %s（块=%d）" % [ck, _bg_polys.size()])
 		return
 	_bg_key = key
 	_bg_box = box
@@ -13924,6 +14945,11 @@ func _bg_ensure() -> void:
 	#   （"判据自己再算一遍"就会出现"量的是 A、画的是 B"那种静默错配）。
 	_bg_fade_k = _bg_fade_k_for(_bg_polys, _bg_rect)
 	_bg_spin_amp = _bg_spin_amp_for(_bg_rect.size)
+	# 写回缓存（见 `_bg_cache` 的注释）。★ 只存与 key 对应的那几样结果，不存生成器。
+	if _bg_cache.size() >= BG_CACHE_MAX:
+		_bg_cache.clear()      # 满了就整体丢弃：菜单只有 7 族 × 3 档，正常永远到不了上限
+	_bg_cache[ck] = {"polys": _bg_polys, "fade": _bg_fade_k, "rect": _bg_rect,
+		"amp": _bg_spin_amp}
 	# 诊断（`--layoutdbg`）：背景密铺的生成盒 / 实占盒 / 块数 / 缓动相位 / 摆幅。
 	# ★ 为什么值得常驻：背景是"氛围"层，它的边缘、透明度、旋转幅度**都没有像素判据**
 	#   （headless 不渲染），只能靠这几个量对着截图判断 —— 与 `_dbg_geometry_dump` 同一个理由。
@@ -14141,20 +15167,49 @@ func _notification(what: int) -> void:
 
 		queue_redraw()
 
+## 目检辅助：`--uidump` 时把控件树（class / 文本 / 全局矩形 / 可见性）打一遍。
+## ★ 2026-11-15 加：残局页签上有一道**被行按钮盖住的碎字**（`_empty_hint()` 画的），
+##   控件 dump 一眼看到"树上没有任何多余的 Label" ⇒ 立刻把矛头指向 `_draw()`，
+##   比对着截图猜快得多。与 `--shotitems` / `--layoutdbg` 同一族：只在带 flag 时跑。
+func _dbg_ui_dump(n: Node, depth: int) -> void:
+	var pad := "  ".repeat(depth)
+	if n is Control:
+		var c: Control = n as Control
+		var extra := ""
+		if n is Label:
+			extra = " '" + (n as Label).text.substr(0, 46) + "'"
+		elif n is Button:
+			extra = " '" + (n as Button).text.substr(0, 46) + "'"
+		print("[uidump] %s%s%s rect=%s vis=%s" % [pad, n.get_class(), extra,
+			str(Rect2(c.global_position, c.size)), str(c.visible)])
+	for ch in n.get_children():
+		_dbg_ui_dump(ch, depth + 1)
+
+
 func _capture_and_quit() -> void:
 	# ★★ 2026-11-06：原先这里等的是"棋盘折叠/滑行动画收尾"（`_board_pending`/`_board_t`）。
 	#   棋盘行改**下拉**之后那条链不存在了 ⇒ 改为等两件**仍然会晚到**的事：
 	#     ① 页面确实是主菜单（`--shotpage=` 切页时页面重建要几帧）；
 	#     ② 下拉已经建好且选中项与状态一致（`_set_page()` 建、`_layout_setup()` 摆位）。
 	#   多余的时间只保留一个短的固定余量 —— 截图夹具**等的是状态，不是时长**。
+	# ★ 2026-11-12：棋盘下拉删除 ⇒ 这个等待条件里换成 `_size_opt`（同一页剩下的下拉，
+	#   它同样是 `_set_page()` 建、`_layout_setup()` 摆位）。**不能**留一个永不成立的
+	#   条件（那会让每次截图都白等满 5 秒，而且看起来像"没事"）。
 	var waited := 0.0
 	while waited < 5.0:
-		if _page == PAGE_MAIN and _board_opt != null and is_instance_valid(_board_opt) \
-				and _board_opt.selected == MenuModel.board_option_index(_sel_board, _sel_board_random):
+		if _page == PAGE_MAIN and _size_opt != null and is_instance_valid(_size_opt) \
+				and _size_opt.selected == MenuModel.size_slots().find(_sel_size):
 			break
 		await get_tree().create_timer(0.05).timeout
 		waited += 0.05
 	await get_tree().create_timer(0.15).timeout      # 呼吸描边相位不敏感，只留一点余量
+	# ★ 2026-11-11：`--shotpage=settings_bottom` 的"滚到底"就发生在这里 ——
+	#   此刻布局已稳定（上面的等待已经把容器跑完），锚偏移才是对的。
+	if _shot_scroll_bottom and is_instance_valid(_settings_scroll) \
+			and not _settings_nav_btns.is_empty():
+		_settings_nav_goto(_settings_nav_btns.size() - 1)
+		await get_tree().process_frame
+		await get_tree().process_frame
 	# ★ 等开场淡入（0.5s 的黑→透明）彻底结束再截，否则整张图被均匀压暗（实测 8%），
 	#   审外观/量对比度都会失真。最多等 1.5s，绝不无限等。
 	var fw := 0.0
@@ -14181,6 +15236,9 @@ func _capture_and_quit() -> void:
 			print("[shot]   #%d %s/%s poly=%d center=%s disabled=%s" % [
 				i, it["group"], it["label"], it["poly"].size(), str(it["center"]),
 				str(it["disabled"])])
+	if "--uidump" in _argv():
+		_dbg_ui_dump(self, 0)
+		print("[uidump] page=%d section_labels=%s" % [_page, str(_section_labels)])
 	var img: Image = get_viewport().get_texture().get_image()
 	if img:
 		var p := "user://debug_menu.png"

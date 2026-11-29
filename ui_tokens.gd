@@ -78,21 +78,11 @@ const FS_LANDSCAPE: Dictionary = {
 	Level.L5: 16,   # 辅助：提示、记录、禁用态（★ 原散落 13/15/18，统一收到 16）
 }
 
-## 竖屏（720 基座）字号阶梯。★ 已按 1px≈0.5458pt 换算并对齐既有判据阈值。
-const FS_PORTRAIT: Dictionary = {
-	Level.L1: 58,   # 31.7pt（iOS 大标题 ≈34pt）
-	Level.L2: 34,   # 18.6pt —— 选项层小标题 / 二级页标题
-	Level.L3: 30,   # 16.4pt —— 分组头
-	Level.L4: 32,   # 17.5pt —— 正文与控件（★ 恰好满足 TEXT_MIN_PT=17）
-	Level.L5: 26,   # 14.2pt —— 辅助文字
-}
-
-## 取某层在指定画布下的字号。
-## `portrait` 请传 `GameConfig.use_portrait_canvas()`，不要在这里自己判断
-## —— 判据与真机共用同一个判定函数，避免两处各判一套（本工程的老坑）。
-static func fs(level: int, portrait: bool) -> int:
-	var tbl: Dictionary = FS_PORTRAIT if portrait else FS_LANDSCAPE
-	return int(tbl.get(level, int(FS_LANDSCAPE[Level.L4])))
+## 取某层的字号（唯一一套阶梯）。
+## ⚰️ 2026-11-11 墓碑（名字不许回收）：`FS_PORTRAIT` 竖屏阶梯、以及 `fs()` 的 `portrait`
+##   第二参已随竖屏机制删除（用户口令「帮我彻底删掉竖屏（手机模式）」）。
+static func fs(level: int) -> int:
+	return int(FS_LANDSCAPE.get(level, int(FS_LANDSCAPE[Level.L4])))
 # ⚰️ 2026-11-02 墓碑（名字不许回收）：`pt_per_px()` 已删除（全工程零读者，`_audit_gd` ②）。
 
 
@@ -114,29 +104,15 @@ const SPACE_LG: int = 16     # 卡片内边距（★ 唯一有读者的间距档
 
 # ═══════════════════════ 4. 边距归位（2026-10-13 用户口令「任你改」）═══
 
-## 棋盘外边距：横 40 → 32，竖 14 → 16。
-## ★ 改的理由不是"整齐"，是**层级**：棋盘边距属于页面级留白，
-##   于是横屏取到 32（页面档），竖屏取 16（= `SPACE_LG`，唯一仍活着的间距档），
+## 棋盘外边距：40 → 32。
+## ★ 改的理由不是"整齐"，是**层级**：棋盘边距属于页面级留白，于是取到 32（页面档），
 ##   而不是一个只有它自己在用的 40。
-## ★ 为什么写成字面 32/16 而不是 `float(UITokens.SPACE_LG)`：GDScript 的 `const` 初始化
+## ★ 为什么写字面 32 而不是 `float(UITokens.SPACE_LG)`：GDScript 的 `const` 初始化
 ##   必须能在**编译期**求值，`float(...)` 构造调用不保证被折叠 —— 一旦不折叠就是加载期
-##   解析错误，整个项目起不来。（★ 2026-11-02：`SPACE_2XL` 已随死 token 一起删除，
-##   32 从此是字面量，不再有"同源可核对"这层关系。）
-##
-## ★ 为什么横竖方向相反不是笔误：竖屏的瓶颈**恒是宽度**（见 `game_config.gd` 的
-##   `board_margin` 注释），多留 2px 就直接少 2px 可点面积；而 16 与 12 的差距在窄视口
-##   上可忽略。再收到 12 会让棋盘边缘的瓷砖贴到屏幕边，破坏「棋盘是居中一块」的观感。
+##   解析错误，整个项目起不来。（★ 2026-11-02：`SPACE_2XL` 已随死 token 一起删除。）
 const BOARD_MARGIN_LANDSCAPE: float = 32.0   # 页面档留白；40 → 32
-const BOARD_MARGIN_PORTRAIT: float = 16.0     # = SPACE_LG；14 → 16
 
-## HUD 按钮最小高度（竖屏）。76 → 80。
-## ★ 76px ≈ 41.5pt，低于 Apple 最小可点区 44pt；80px ≈ 43.7pt，仍未满 44，
-##   但已是当前 token 阶梯下的最大可行值（HUD 是**底部整条**，再高会挤掉棋盘）。
-##   记为**已知例外**：判据 `judge_mobile_layout()` 的 `TOUCH_MIN_PT=44`
-##   仍按 44 判定，不下调阈值 —— 下调阈值等于把判据改成自证。
-const HUD_TOUCH_MIN_PORTRAIT: float = 80.0
-
-## HUD 文字字号（竖屏）。★ 原 20px ≈ 10.9pt，远低于 `TEXT_MIN_PT=17`，
-##   是本次重设计里**唯一一个"本来就违反既有判据"**的数字，顺手修掉。
-const HUD_BTN_FONT_PORTRAIT: int = 30    # 24 → 30（16.4pt）
-const HUD_LABEL_FONT_PORTRAIT: int = 28  # 20 → 28（15.3pt）
+# ⚰️ 2026-11-11 墓碑（名字不许回收）：这里原有竖屏那一族 ——
+#   `BOARD_MARGIN_PORTRAIT`（16）/ `HUD_TOUCH_MIN_PORTRAIT`（80）/
+#   `HUD_BTN_FONT_PORTRAIT`（30）/ `HUD_LABEL_FONT_PORTRAIT`（28）。
+#   用户口令「帮我彻底删掉竖屏（手机模式）」⇒ 与竖屏画布机制一起退役。
