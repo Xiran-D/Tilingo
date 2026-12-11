@@ -82,6 +82,15 @@ func start(lobby_id: int, role: String, peer_override: int = 0) -> Error:
 	set_process(true)
 
 	if role == "host":
+		# 快速匹配/邀请是在菜单里建好房的（留页等人）⇒ 这里必须**复用**，不能再 createLobby：
+		# 建第二间会把玩家踢出自己那间，而列表上那间永远等不到人，Steam 一声不响。
+		var pre_lobby: int = SteamNet.current_lobby_id()
+		if pre_lobby != 0:
+			_lobby_id = pre_lobby
+			_st = St.WAIT_PEER
+			emit_signal("lobby_ready", _lobby_id)
+			print("[Steam] 复用菜单里已建好的房间：lobby_id=%d（等对端加入…）" % _lobby_id)
+			return OK
 		_lobby_id = 0
 		# ★★ 2026-11-09：房间可见性（用户口令「好友联机不单列，建房时选仅好友就行」）。
 		#   真源 = `GameConfig.lobby_visibility`（菜单建房那一刻写进来）。

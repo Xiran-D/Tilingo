@@ -48,6 +48,10 @@ signal steam_packet_read(remote_id: int, data: Dictionary)   # 原始字节解�
 ##   "解析失败就报错"的日志，然后每 40ms 刷一行。
 signal steam_voice_packet(remote_id: int, data: PackedByteArray)
 signal steam_lobby_list_received(lobby_ids: Array)           # 大厅列表回来了（异步，UI 挂这里）
+## 按 4 位房间码反查的结果。与大厅列表**分开**，否则"按码查到的房"会混进列表。
+signal steam_lobby_code_result(code: String, lobby_ids: Array)
+## 快速匹配的扫描结果。与大厅列表**分开**：扫描每 2~3 秒一次，走列表会反复重建 UI（画面闪）。
+signal steam_lobby_match_scan(lobby_ids: Array)
 ## 好友接受邀请 / 用 Steam 好友列表的「加入游戏」进来了（2026-10-21）。
 ## ★ 这是「邀请好友」功能**唯一的入站出口**：好友点接受后，Steam 会
 ##   ① 程序没开 ⇒ 用 `+connect_lobby <id>` 拉起（`_scan_launch_command()` 解析后也走这个信号）
@@ -472,6 +476,16 @@ func _on_lobby_match_list(arg: Variant = null) -> void:
 			var lid := _i("getLobbyByIndex", [i])
 			if lid != 0:
 				ids.append(lid)
+	# 按码查 / 匹配扫描 / 刷列表分开派（标记只消费一次）
+	if _pending_code_query != "":
+		var q: String = _pending_code_query
+		_pending_code_query = ""
+		emit_signal("steam_lobby_code_result", q, ids)
+		return
+	if _match_scan_pending:
+		_match_scan_pending = false
+		emit_signal("steam_lobby_match_scan", ids)
+		return
 	emit_signal("steam_lobby_list_received", ids)
 
 
@@ -509,6 +523,49 @@ const LOBBY_GAME_KEY := "game"       # lobby data 里"本游戏标识"的键名
 const LOBBY_GAME_TAG := "tile-go"    # 本游戏在 lobby data 里写的值（建房时写入，浏览时用它过滤）
 const LOBBY_NAME_KEY := "name"       # 房主昵称
 const LOBBY_RECORD_KEY := "record"   # 房主战绩串（record_str()）
+## 4 位房间码（2026-12-10 用户口令「房间号确实太长，四位就够用」）。
+const LOBBY_CODE_KEY := "code"
+## 建房时的 unix 秒（房主时钟）。列表按它升序 = "等得最久的排最前"（用户要求可按等待时间筛选）。
+const LOBBY_CREATED_KEY := "created"
+
+## 这次 `lobby_match_list` 回调是"按码查"还是"刷列表"。两种请求共用一条回调，必须留标记。
+var _pending_code_query: String = ""
+## 这次回调是快速匹配的扫描（只算候选，不重建大厅列表）。
+var _match_scan_pending: bool = false
+
+
+## 4 位房间码（1000–9999，首位不为 0 —— 玩家手输不会丢前导零）。
+## ⚠️ Steam 的 joinLobby 只认 64 位 lobby_id，短码只能写进 lobby data + 列表反查。
+## ⚠️ `RequestLobbyList` 只返回公开房 ⇒ **仅好友局的码查不到**（好友走 Steam 邀请）。别当 bug 修。
+func make_short_code() -> String:
+	return str(randi_range(1000, 9999))
+
+
+## 快速匹配的扫描：只取列表，结果走 `steam_lobby_match_scan`，**不重建**大厅 UI。
+func request_lobby_list_for_match() -> bool:
+	if not is_available():
+		return false
+	_pending_code_query = ""
+	_match_scan_pending = true
+	_invoke("addRequestLobbyListStringFilter",
+			[LOBBY_GAME_KEY, LOBBY_GAME_TAG, _iconst("LOBBY_COMPARISON_EQUAL", 0)])
+	_invoke("requestLobbyList", [])
+	return true
+
+
+## 按 4 位码反查（异步，结果走 `steam_lobby_code_result`）。
+func find_lobby_by_code(code: String) -> bool:
+	if not is_available():
+		return false
+	_match_scan_pending = false
+	_pending_code_query = code
+	_invoke("addRequestLobbyListStringFilter",
+			[LOBBY_GAME_KEY, LOBBY_GAME_TAG, _iconst("LOBBY_COMPARISON_EQUAL", 0)])
+	_invoke("addRequestLobbyListStringFilter",
+			[LOBBY_CODE_KEY, code, _iconst("LOBBY_COMPARISON_EQUAL", 0)])
+	_invoke("requestLobbyList", [])
+	return true
+
 
 ## 请求公开大厅列表。回调走 `steam_lobby_list_received`（异步）。
 ## ★ 只搜本游戏的大厅：StringFilter 过滤 `game == tile-go` —— AppID 480 是公共测试 id，
@@ -516,6 +573,9 @@ const LOBBY_RECORD_KEY := "record"   # 房主战绩串（record_str()）
 func request_lobby_list() -> bool:
 	if not is_available():
 		return false
+	# 刷列表时清掉按码查的标记，否则这一批结果会被派到另一个信号上
+	_pending_code_query = ""
+	_match_scan_pending = false
 	_invoke("addRequestLobbyListStringFilter",
 			[LOBBY_GAME_KEY, LOBBY_GAME_TAG, _iconst("LOBBY_COMPARISON_EQUAL", 0)])
 	_invoke("requestLobbyList", [])

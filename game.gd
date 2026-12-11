@@ -55,98 +55,10 @@ extends Node2D
 ## 层数阶梯（圆窗裁剪实测）：n=3 → 72（迷你）；n=5 → 200（标准）；n=6 → 296（加强）。
 
 @export_group("帽子棋盘")
-## **池的替换层数**（H7/H8 系统的膨胀次数）。取盘是「池 + BFS 收 N 片」，池必须比目标
-## 大出一圈 —— BFS 球贴着池边界会被削平。实测：level 3 池（377 片）取 310 片时填充率
-## 掉到 0.51（< 0.55 门槛），所以默认 4（池 2584 片）。level 5 约 1.8 万片，太慢，别开。
-@export_range(2, 4, 1) var _hat_pool_level: int = 4
-## 「小」档落子格数（对标 9×9 = 81；削峰后实测 77）
-@export_range(40, 400, 1) var hat_small_tiles: int = 81
-## 「中」档落子格数（对标 13×13 = 169；削峰后实测 159）
-@export_range(40, 400, 1) var hat_std_tiles: int = 169
-## 「大」档落子格数（对标 19×19 = 361；削峰后实测 331）
-@export_range(40, 600, 1) var hat_big_tiles: int = 361
-## 「随机」档目标格数 —— **爱因斯坦专用**，不与其它盘共用的 random_target_tiles 混用。
-## 2026-09-20 用户口径：三种类随机盘格数提到 240~300 → 默认 270，±random_tile_jitter(12)
-## = 258~282，正好落在窗口内。
-@export_range(40, 600, 1) var hat_rand_tiles: int = 270
-
-## ---- 削峰（抠掉高气数落子点，把平均气数压向四方盘的 4）----
-## 帽子密铺上一块瓦片的共边邻居数（= 围棋**初始气数**）分布很宽：实测 200 片随机盘
-## 平均 4.9 气、6 气点占 42%、σ 1.14；而四方盘内点恒 4 气。削峰 = 抠掉一部分落子点。
-## 实测（精确参考实现，5 颗种子一致；脚本 `工作区/爱因斯坦瓦片参考/_trim_tradeoff.py`）：
-##   · 松约束（`hat_peak_floor_deg = 2`）：抠 9~13% → 平均 4.00，但 **≤3 气点 14%→26~30%（翻倍）**
-##   · 紧约束（默认 `= 4`）：抠 6~10% → 平均 4.31~4.40，**≤3 气点不变**、σ 1.14→0.87、
-##     6 气点 42%→10% ⇒ 纯赚，故默认走这条
-## ★★ 2026-11-09 现场实测（`--hatpeaktest` ①，258 片盘、同种子开/关）：≥6气 **48%→18%**、
-##   平均气数 **5.08→4.50**、≤3气 10%→11%（不增）、抠 20 格 = 7.8%。比上面那组参考值软一档，
-##   原因是同一天加的「洞不许相邻」硬约束（相邻的两个洞没法被均分补干净，会留细缝，
-##   见 `_hat_peak_trim()` 里 `trimmed` 那段）—— 宁可少削几个百分点，也不给盘面留缝。
-## ★ 不可能「处处 4 气」：帽子是 13 边凹瓦片，对偶图不可能是 4-正则（4-正则平面图的
-##   对偶必是四边形密铺）⇒ 只能做到「平均 4 + 有余差」。真要处处 4 气只有四边形盘（彭罗斯）。
-@export var hat_peak_trim: bool = true
-## 「不许伤人」约束：被抠点的**每个**邻居，抠完后气数仍须 ≥ 本值。
-## 4 = 绝不让任何点跌破四方盘水平（默认）；调 2 就退化成「硬压平均 4」，代价见上。
-@export_range(2, 6, 1) var hat_peak_floor_deg: int = 4
-## 只抠气数 ≥ 本值的点（低于它的点本身已经薄，抠它只会让旁边更薄）。5 = 只削 5/6 气点。
-@export_range(5, 6, 1) var hat_peak_min_deg: int = 5
-## 抠点上限（占目标格数的比例）—— 保险丝。默认 0.15 比实测需要的 6~10% 宽一档。
-@export_range(0.0, 0.30, 0.01) var hat_peak_max_frac: float = 0.15
-## 削峰留下的**凹坑**怎么画。纯视觉档位，不影响任何规则量（坑本来就不在 `tiles` 里）。
-## ★ 下面这些档位只在 `hat_peak_fill_holes = false` 时生效。
-## ★★ 2026-11-09 用户定稿（原话「改成棋盘上掏个洞吧，但是要边缘接近格子形状，不能掏个圆的洞」，
-##   随后在同盘对比图里指名要**镂空**那一版）⇒ 默认从 3（圆孔）改 **4（镂空）**：
-##     · 边界**就是那片被抠掉的瓦片本身**（`_hat_peak_holes` 存的就是它的顶点环）——
-##       与周围瓷砖共用同一批顶点索引 ⇒ 严丝合缝，不会出现「洞边和接缝对不上」；
-##     · 填 `background_color` ⇒ 读作「这块瓷砖没了、看见桌面」，正是「掏了个洞」的字面观感；
-##     · 边界线不用自己画：洞边的**邻居**瓷砖那几条边仍照常描砖缝 ⇒ 洞的轮廓天然有边。
-##   ★ 5（瓦片坑）是同形状的另一档：整块按 `hat_peak_hole_dim` 压暗 + 自己描一圈砖缝线。
-##     观感是「凹下去的深色格子」而不是「透空的洞」，比 4 克制、但"洞"感也弱。
-##     两档的差别只在**坑底填什么**（背景色 vs 压暗的瓷砖色），形状与边界完全一样。
-##   ★ 旧结论留档（2026-11-04 五版目检定 3 圆孔）：「坑的形状就是帽子瓦片本身，按这个形状铺色
-##     都读成被虫蛀」。那次失败的真正原因是**没描边 / 对比太弱** —— 不规则色块的边界被眼睛归到
-##     噪声。4 之所以成立：洞底是浅背景色，与棕色盘面**对比极强**，边界一眼可读；
-##     而 1（平涂）只是"略暗的棕"，边界弱 ⇒ 才读成脏斑。⇒ 关键不是"填什么形状"，
-##     是**洞底与盘面要有足够对比**。以后再判这类问题先量对比度（§11 目检 + 对比度）。
-##   ⚠️ 档 1/2/3/5 全部保留（旧稿可比），只有默认值变了。
-@export_enum("不画:0", "平涂:1", "漏斗:2", "圆孔:3", "镂空:4", "瓦片坑:5") var hat_peak_hole_style: int = 4
-## ★★ 洞的处理总开关：true = **均分给相邻格**（洞彻底消失，盘面无缝），false = 保留洞并按下档画。
-## 为什么默认均分（2026-11-05 用户「都不算好看」后定）：只要洞还在，它就一定难看 ——
-##   它的形状是帽子瓦片本身（不规则、尖角、细腰），铺色/镂空/渐隐都只是换成另一种难看。
-##   均分把这格按「离哪个邻居格心最近」切成 Voronoi 块并进邻居，**盘面上根本没有洞**，
-##   只在原地留下一圈像细胞边界的接缝（两侧同色棋子时接缝自动不画）。
-##   代价：被并的邻居格子面积 +8%~26%（几何账：一块瓦片的面积被 5~6 个邻居按中垂线分掉）。
-## ★★ 两条**必然**的代价（2026-11-09 实测，别再当 bug 查）：
-##   ① **邻居会互相接上**：洞被填满 ⇒ 原来隔着洞、不相邻的那几格现在两两共边。这是集合论
-##      层面的必然，换任何切法都一样（含「整洞给一家」）。修前 `adjacency` 没跟着补 ⇒ 几何上
-##      连着、规则不认，实测 15~17 对。现由 `_hat_adj_sync_filled()` 补齐（⑧b 判据盯死）。
-##      后果：削峰的真实收益比账面小 —— 补边后气数确实涨回去一点（这正是用户报的现象）。
-##   ② **棋子会被压小 ~14%**：边界从弦 `a→b` 变成 `a→形心→b` ⇒ 周长涨得比面积快 ⇒
-##      `r = 2A/P` 掉（实测 1.51 → 1.30），而 `_stone_px()` 取全盘最小 r ⇒ 全盘棋子 1.30 → 1.12。
-##      要保住棋子原尺寸**只能留洞**（本开关 = false）。判据见 `--hatpeaktest` ⑨。
-##   两条都消不掉 ⇒ 本开关真正的选择是「盘面无洞但子小一圈、削峰收益打八折」 vs
-##      「棋子不变、收益 100%，但棋盘缺格子」。
-## ★★★ 2026-11-09 用户定稿：**默认改 false（留洞）**，洞按 `hat_peak_hole_style=5`（瓦片坑）画。
-##   依据是同日实测（种子 20201104 随机档，`--hatpeaktest` 三档同盘）：
-##     不削峰 5.07气/≥6气47%/格子改形 0/棋子 1.30
-##     留洞   4.46气/≥6气13%/格子改形 0/棋子 1.30   ← 选它
-##     均分   4.60气/≥6气16%/格子改形 **111/237=47%**/棋子 **1.12**
-##   留洞在每一项硬指标上都不差于均分（多降 0.14 气、3pt），且零改形、棋子原样。
-##   11-05 否掉留洞的理由（「洞都不算好看」）已被推翻 —— 那次失败的真正原因是**只铺色不描边**
-##   （见 `hat_peak_hole_style` 的注释），不是"留洞"这条路本身不行。
-##   ⚠️ 切回均分只需把本项改 true（`_hat_adj_sync_filled()` 与 ⑧/⑨ 判据都还在，两档随时可切）。
-@export var hat_peak_fill_holes: bool = false
-## 坑的深度（把 `board_tile_color` 压暗多少）。瓦片坑/平涂档整块用；漏斗档是「最深处」；圆孔档是孔色。
-## 按底色派生而不是给固定色：盘色随主题 / `appearance.cfg` 变，写死的色在别的配色下会突兀。
-## ★ 2026-11-09 目检从 0.34 提到 **0.50**（同盘扫 0.34/0.50/0.65 三档出图对比）：0.34 的坑读作
-##   「颜色深一点的普通格子」，不够"掏空"；0.65 太黑、比棋子还重；0.50 刚好读作"凹下去、没有底"。
-##   ★ 阈值为什么不能再浅：坑的**边界**已经是砖缝了（`hat_peak_hole_style=5` 描边），所以深浅只
-##     负责"有没有底"，边界负责"形状是格子"—— 两者分工，不必靠深色来交代形状。
-@export_range(0.05, 0.8, 0.01) var hat_peak_hole_dim: float = 0.50
-## 圆孔档的半径系数（× 全盘最小内切圆半径）。★ 别调到 1.0 以上：会被误当成棋子。
-@export_range(0.0, 1.2, 0.01) var hat_peak_hole_dot: float = 0.62
-## 漏斗档（style=2）的层数与收缩量：把坑多边形按顶点向形心收缩 n 次，每层再压暗一档。
-@export_range(1, 10, 1) var hat_peak_hole_layers: int = 6
-@export_range(0.0, 0.95, 0.01) var hat_peak_hole_shrink: float = 0.7
+## ⚰️ 2026-12-02 墓碑：本组原有爱因斯坦盘（帽子家族）的 20 余个旋钮 ——
+##   池层数 / 各档格数 / 削峰（trim/floor/min/max_frac）/ 凹坑画法（style/fill/dim/dot/layers/shrink）。
+##   用户裁决「这张盘不要了」⇒ 生成器、渲染凹坑段、菜单项整族删除，旋钮随之消失。
+##   ⚠️ 编号 5 不许复用（`GameConfig.BOARD_HAT` 是墓碑常量）。
 
 @export_group("配色")
 @export var fat_color: Color = Color(0.78, 0.82, 0.88)
@@ -173,6 +85,12 @@ extends Node2D
 ##   （实测：先剔 162 块 → 半径按 sqrt 补偿后放大 9 倍 → 第二轮剔掉 38556 块，棋盘归零）。
 ##   想收边只能改盘边（见 `_panel_round_key` 的向日葵分支），不能靠提门槛。
 @export_range(2, 4, 1) var nona_rim_min_deg: int = 2
+## 七曜盘边界门槛：邻接度 < 此值的瓷砖剔除（用户口令「13×13 边界 2 气点太多了」）。
+##   2 = 只剔挂不住的碎片（旧口径，盘沿留一圈 2 气块）；
+##   3 = **连"两条边朝外"的盘沿块也剔一轮** ⇒ 盘沿换成往里一层的块，2 气点大幅减少。
+## ⚠️ 必须走**单轮**剔除（`_hepta_drop_low_degree(min_deg, true)`）：迭代到稳定就是
+##   "一圈圈剥盘沿"，最终把整盘吃光。单轮剔完再放大半径由 `_hepta_build_fitted()` 补回格数。
+@export_range(2, 4, 1) var hepta_rim_min_deg: int = 3
 ## 向日葵圆窗口径的**精筛门槛**：瓷砖 4 个角里至少几个落在圆内才收。
 ##   4 = 现用（2026-11-26 改回）：**任何一块都不伸出圆外** ⇒ 外圈不会长出互不相连的尖矛。
 ##       代价是盘沿凹口处留白，但盘边同时改成贴轮廓（见 `_panel_round_key`）⇒ 留白被盘边吃掉。
@@ -233,6 +151,54 @@ extends Node2D
 @export var territory_black_color: Color = Color(0.30, 0.30, 0.33, 0.95)
 @export var territory_white_color: Color = Color(0.97, 0.97, 0.97, 0.95)
 
+# ====== 瓦片釉面（2026-12-02 本轮：让盘读成"木 + 釉"而不是扁平矢量图）======
+## **瓦片釉面明暗强度**：逐顶点上色，左上受光、右下压暗（Gouraud）。
+## ★ 0 = **完全关闭**，逐像素退回旧的单色平涂（`draw_colored_polygon` 快路径）。
+## ★ 上限只给 0.20：再大就不是"釉面受光"而是"每块砖上有盏灯"，相邻砖的明暗
+##   会在砖缝处对不上，整盘读成马赛克。实测 0.13 时砖内亮度跨度 ≈22/255，刚好读成釉面。
+## ★ 与顶点数**无关**（4 边 / 5 边 / 7 边的砖同一公式）。
+## ★⚠️ 不许引入任何**随时间变化**的分量：静止盘面上会闪。
+@export_range(0.0, 0.20, 0.005) var tile_glaze: float = 0.0
+## **浮雕砖**：不要渐变光照，要硬棱。底层整砖原色（露出的边 = 暗棱），面层朝砖心
+## 收缩 `inset × _min_tile_r`、再朝唯一光向平移 `inset × shift`，用提亮后的色铺上
+## ⇒ 左上棱窄、右下棱宽。`inset=0` 或 `lift=0` 时逐像素回到平涂（旋钮真能关）。
+@export_range(0.0, 0.35, 0.005) var tile_bevel_inset: float = 0.20
+@export_range(0.0, 0.60, 0.01) var tile_bevel_lift: float = 0.14
+@export_range(0.0, 0.80, 0.02) var tile_bevel_shift: float = 0.35
+## 砖缝加深倍率：只作用于瓷砖边线，不影响星位/领地/最后一手点。
+@export_range(1.0, 2.0, 0.05) var tile_seam_boost: float = 1.30
+## 每块砖的**缺口**个数（撞磕出来的小崩口）：0 = 关。位置按砖号哈希定死 ⇒ 不会闪。
+@export_range(0, 8, 1) var tile_chip_count: int = 3
+## 缺口深度（× 最小内切半径）。太深会读成"破洞"，0.10~0.16 是"磕过一下"。
+@export_range(0.0, 0.35, 0.01) var tile_chip_depth: float = 0.16
+## **眼**的标记：空点被单色围死时，用该方颜色淡淡铺一层 + 中心一块小实面。0 = 关。
+@export_range(0.0, 1.0, 0.05) var tile_eye_mark: float = 0.90
+## **棋子高光强度**（面模式：棋子 = 整块染色的砖）。0 = 关。
+## 高光是一颗软圆点，画在砖心的左上方向（与釉面光向同一个方向）。
+## ★ 白子本身是亮面 ⇒ 高光自动乘 `STONE_GLOSS_WHITE_GAIN`（0.35）压弱；黑子给足。
+## ★ 0.75 = 实测值（砖内切 ≈13px 时黑子高光峰值 ≈78/255，一眼看得出亮又不抢本色）。
+@export_range(0.0, 1.0, 0.05) var stone_gloss: float = 0.75
+## 棋子「价值纹样」：按所在块的**点数**画套叠三层（大块多环、孤子无内环）。
+## 读的是 `get_group()/get_liberties()`，不另算一套棋块（规则与美术不许各有一份块）。
+@export_range(0.0, 1.0, 0.05) var stone_value_pattern: float = 0.85
+## 打吃侵蚀：气越少，对方颜色从砖边咬进来越深（气 3 → 0，气 1 → 明显，气 0 → 满）。
+@export_range(0.0, 1.0, 0.05) var stone_erosion: float = 0.85
+## 同块连接带：同一块棋的相邻子之间盖同一层淡雾，让整块读成一体而不是散子。
+@export_range(0.0, 1.0, 0.05) var stone_group_band: float = 0.70
+## 提子**爆裂**强度：被提的子碎成几块小面片向外散开。0 = 关。
+@export_range(0.0, 1.0, 0.05) var capture_burst: float = 1.0
+## 碎成几块（3~10）。太多会读成噪点，6~8 刚好"碎成几片"。
+@export_range(3, 10, 1) var capture_shards: int = 7
+## 落定闪光强度（触地后 ~120ms 的一层极淡亮面）。0 = 关。
+@export_range(0.0, 0.5, 0.01) var place_flash: float = 0.14
+## **整盘的径向光照衰减强度**（B5）：盘心最亮、越靠盘边越暗。0 = 关闭（全盘等亮）。
+## ★ `tile_glaze` 只管**单块砖内部**的明暗；整盘尺度上没有明暗，眯眼看仍是一片均匀的
+##   金色、读成"一张圆饼"。补上这一层，盘才读成"一只被照亮的托盘"。
+## ★★ 与 `tile_glaze` **正交，不许互相折算**：那个是单砖尺度（相对砖心），
+##   这个是整盘尺度（相对盘心）。衰减走 `Color.darkened()`（纯标量乘 RGB，色相不变）。
+## ★ 平方项（`k²`）：盘心几乎不动、盘边才明显收暗。0.14 时盘沿比盘心暗 ≈19/255。
+@export_range(0.0, 0.30, 0.005) var board_vignette: float = 0.14
+
 # ====== 棋盘「盘」（2026-10-20 用户口令「给棋盘一个"盘"的效果（图与面共用），记得采用主题色」）======
 ## 开 = 棋盘底下垫一块**实体托盘**（凸包外扩 + 下方厚度 + 外轮廓），关 = 退回"直接铺在背景上"。
 ## ★ 两套画法**共用** `_draw_board_panel()`，同一块盘、同一套配色。
@@ -247,6 +213,11 @@ extends Node2D
 ##   看起来就是"盘要出窗口了"。减半 + 让 `_adapt_to_screen()` 把 pad 计入边距（见那里），
 ##   盘边距窗口恒为 `board_margin()`，与 pad 取值无关 —— 这是结构性的，不靠碰巧。
 @export_range(0.0, 80.0, 1.0) var board_panel_pad: float = 13.0
+## 棋盘在可视区里**额外平移**多少 px（运行期可调，默认 0 = 严格居中）。
+## 用户报「9*9 盘不在中心」时加的旋钮：实测 `board_area()` 中心、顶点盒中心、盘边盒中心
+## 三者偏差 ≤0.06px；若某个窗口尺寸 / 某种模式下**看着**偏，先用这根杠杆微调，
+## 不要回去改居中公式（那会把 12 套盘型、抽屉让位、点击区一起动）。
+@export var board_nudge: Vector2 = Vector2.ZERO
 ## 盘边是否贴合**棋盘真实外轮廓**（`BoardPanel.shape_from_ring()`）—— 全盘型共用。
 ## ★ 2026-11-08 用户口令「这种效果不错，推广到全部棋盘」：原先所有盘都取顶点**凸包**，
 ##   它会把边缘凹口填平成一大片没格子的实心底色（爱因斯坦盘左上角实测有 2 格深的空白块）。
@@ -263,9 +234,33 @@ extends Node2D
 @export_range(0.0, 30.0, 0.5) var board_panel_thickness: float = 7.0
 ## 盘面色 = **主题棋盘色 × 它**（默认白 = 原样跟随主题；想更暗/更偏色都在这里拧，不动主题）。
 @export var board_panel_tint: Color = Color(1, 1, 1, 1)
+## 盘的**投影**强度（0 = 关，回到"盘直接贴纸、没有影子"的旧观感）。
+## ★ 影子 = 盘面压暗 `BoardPanel.SHADOW_DARKEN` 后 3 层外扩递减的同心多边形，
+##   基线在"盘厚再往下 0.8 倍"处 ⇒ 盘读作**坐在**纸上。
+@export_range(0.0, 1.0, 0.05) var board_panel_shadow: float = 1.0
+## 盘的**内倒角受光**强度（盘面内缩 3px 画一圈提亮线；0 = 关）。
+@export_range(0.0, 1.0, 0.05) var board_panel_bevel: float = 1.0
 
 
 const PHI: float = (1.0 + sqrt(5.0)) / 2.0
+
+## 光向（左上）—— 釉面 / 浮雕砖 / 盘面内倒角 / 棋子高光共用**同一盏灯**（必须是同一个向量，
+## 否则盘面亮边与砖面受光方向对不上，读成"两块不同材质的板拼在一起"）。
+const TILE_GLAZE_LIGHT := Vector2(-0.45, -0.89)
+## 棋子高光的几何比例（都相对**全盘最小内切半径** `_min_tile_r` ⇒ 大盘小盘观感一致）：
+##   圆心离砖心 = `_min_tile_r × 0.30`；半径 = `_min_tile_r × 0.26`（下限 2px 保证看得见）。
+##   ★ 两者之和 = 0.56 < 1.0 ⇒ 高光圆**整颗落在内切圆之内** ⇒ 任何盘型的最窄砖都装得下。
+const STONE_GLOSS_OFFSET := 0.30
+const STONE_GLOSS_RADIUS := 0.26
+## 高光峰值不透明度 = `stone_gloss × 它 × 棋子 alpha`。再大会让黑子读成深灰。
+const STONE_GLOSS_ALPHA := 0.22
+## 白子（亮面）上的高光增益：亮面本来就吃光，白子上再压一层白只会糊成一片。
+const STONE_GLOSS_WHITE_GAIN := 0.35
+## 亮/暗分界：棋子亮度高于它按"白子"处理（用亮度判，不认 `piece_color_*` 的名字 ——
+## 主题可以换色，`piece_color_white` 在玄石那套里并不是纯白）。
+const STONE_GLOSS_LIGHT_SPLIT := 0.5
+## 软高光的层数（由大到小、由淡到浓叠出来，"边缘是软的"这个观感只能靠叠）。
+const STONE_GLOSS_SOFT_STEPS := 3
 
 enum Stone { EMPTY, BLACK, WHITE }
 
@@ -328,6 +323,17 @@ var tile_colors: Array[Color] = []
 var tile_centers: Array[Vector2] = []   # 瓷砖中心（落子/棋子绘制点）
 var tile_r: Array[float] = []           # 瓷砖内切圆半径（像素）
 var _min_tile_r := 0.0                  # 全盘最小内切半径 → 统一棋子基准
+## 整盘径向光照的尺度（`board_vignette` 用）：
+##   `_board_center` = 所有砖心**均值**（盘心）；`_board_r_max` = 最远砖心到盘心的距离。
+## ★ 与 `_min_tile_r` **同一处**（`_compute_tile_metrics()`）计算 —— 那是盘几何定稿的
+##   那一次，所有盘型 / 换盘 / 窗口变化都会经过它。
+## ★ 绝不能挪进 `_draw()`：`_fill_tile_glazed()` 每帧被每块砖调一次，现算就是 O(n²)。
+var _board_center: Vector2 = Vector2.ZERO
+var _board_r_max: float = 0.0
+## 棋子价值装饰的**每帧缓存**：`tile_id → {"n": 块点数, "lib": 气}`。
+## 一次 `_draw()` 只按 visited 扫一遍全盘（O(n)），绝不对每颗子各调一次 `get_group()`
+## —— 大盘一块连成 300 子时会退化成 O(n²)。
+var _stone_deco_cache: Dictionary = {}
 
 # 立方体棋盘（三菱形六边形蜂窝）状态
 var _is_cube: bool = false              # 当前棋盘是否为「立方体」棋盘（三面明暗 + 星位）
@@ -367,57 +373,9 @@ var _nona_target: int = 96
 ## 上一次生成被跳过的奇异交点数。
 var _nona_last_singular: int = 0
 
-# 爱因斯坦棋盘（帽子家族：帽子 / 海龟 / 幽灵）状态
-var _is_hat: bool = false               # 当前棋盘是否为「爱因斯坦（帽子家族）」棋盘
-var _hat_kind_used: int = 0             # 本次生成用的种类（GameConfig.HAT_*）——只进日志/自检
-## 本次目标落子格数：标准 hat_std_tiles / 加强 hat_big_tiles / 随机 random_target_tiles±jitter
-var _hat_target: int = 150
-var _hat_pool_size: int = 0             # 本次池的片数（日志 / 启动横幅 / 自检用）
-## 选区算法开关：0 = BFS 圆底 + 剔叶片修补（默认，保证最小邻接度 ≥2）；1 = **裸 BFS**。
-## ★ 只给自检 ⑤ 的**阴性对照**用 —— 切回 1 必须能重现「度数 1 的尖头」，否则说明探针是瞎的。
-var _hat_pick_mode: int = 0
-## 圆底档位：0 = **几何圆盘**（`_hat_radial_pick()`，按帽子档参考形心取最近 N 片，默认）；
-## 1 = 强制裸 BFS 球（2026-11-08 起只给自检 ⑤ 的「平滑器对照」用：平滑器要证明自己能把
-## BFS 圆底上那些走廊鼓包 / 凹口救平 —— 几何圆盘本来就圆，平滑器的增量会被噪声淹没）。
-var _hat_radial_mode: int = 0
-## 剔叶诊断（每次生成时重置）：「轮数」= 实际跑了几轮修补（上限 8）；「禁片数」= 累计剔掉几片；
-## 「撤回」= 1 表示某轮补不回 n_target、不得已把叶片放了回去（此时最小度可能仍为 1）。
-var _hat_trim_passes: int = 0
-var _hat_trim_banned: int = 0
-var _hat_trim_aborted: int = 0
-## 「选区平滑」换片次数（每次生成时重置）：等量换片把凹口填平 / 凸角削圆的次数。
-var _hat_round_swaps: int = 0
-## 选区平滑开关：0 = 开（默认）；1 = **关** —— 只给自检做阴性对照
-##（关掉后同种子填充率必须不变好，否则说明平滑器没在干活）。
-var _hat_round_mode: int = 0
-var _hat_seed_tile: int = -1            # 本次种子片（池索引；固定档恒为「离池形心最近」那片）
-## 本次最终选区的**池索引**（诊断用：`--dumppoly` 要把它导出去查"缺角是池的洞还是选区漏选"）。
-## 规则侧零读者 ⇒ 别拿它当状态读。
-var _hat_sel_pool_idx: Array = []
-var _hat_rot_deg: float = 0.0           # 本次整盘朝向（只有随机档会转，固定档恒 0）
-## 削峰（`hat_peak_trim`）的**临时挂起**标志 —— 只给自检 ⑤ 用。
-## ★ 理由：⑤ 那几条判据考的是「选盘 / 装配的形状与最小度」，而削峰是**装配后的后处理**，
-##   会在盘内留下凹坑 ⇒ 凸包填充率按抠点比例下降（9% 的洞 ≈ 0.84 → 0.76），
-##   开着测会把形状判据拉红，那是**判据被污染**，不是算法退化。
-##   削峰本身由 `--hatpeaktest` 独立验收（含阴性对照），不靠 ⑤ 的副作用顺带覆盖。
-var _hat_peak_suspend: bool = false
-var _hat_peak_removed: int = 0          # 本次削峰抠掉几格（日志 / 自检读数）
-## 上一次生成的**盘面总面积**（未缩放的原始坐标）。均分洞的验收判据要用它：
-## 均分只是把洞的空间重新划分给邻居 ⇒ 总面积必须与「不削峰同种子」那张盘**相等**（差 < 0.5%）。
-var _hat_area_last: float = 0.0
-## 均分洞时「Clipper 返回多块」的次数（诊断：正常应恒 0；>0 说明某块只和邻居共点、不共边）
-var _hat_peak_merge_bad: int = 0
-## 本次均分进邻居的块数（诊断 / 自检：正常应 ≈ 洞数 × 邻居数）
-var _hat_peak_filled: int = 0
-## 本次**均分动过的棋盘格号**（去重）。`_hat_adj_sync_filled()` 只用它们两两补边 ——
-## 均分新造出来的「辐条边」只可能出现在「都吃过洞面积的邻居」之间（2026-11-09）。
-var _hat_peak_filled_gs: Array = []
-## 上一次 `_hat_adj_sync_filled()` 补进去的邻居对数（日志 / 自检读数：应等于
-## `_adj_edge_reverse_missing()` 在补之前的计数）。
-var _hat_adj_sync_added: int = 0
-## 本次削峰留下的凹坑：每元素 = 一块被抠掉的瓦片的**顶点索引数组**（索引进 `vertices`）。
-## 只给绘制用（画成压暗的坑底）；不参与任何规则 / 邻接 / 数子 —— 那些集合里根本没有这些格子。
-var _hat_peak_holes: Array = []
+# 爱因斯坦棋盘（帽子家族）状态 —— ⚰️ 2026-12-02 整族删除
+## 用户裁决「这张盘不要了」⇒ `_is_hat` / `_hat_*`（池、选区、平滑、削峰、凹坑）全部消失。
+## 盘型 id 5 留作墓碑编号，旧配置/旧棋谱里的 `board=5` 由 `board_id_valid()` 判无效。
 
 # 随机棋盘（「随机」档）状态
 ## 随机棋盘的种子：整张盘面由它唯一决定。单机每局重掷；联机由房主下发（保证双方同一张盘）。
@@ -481,7 +439,8 @@ var _replay: GameReplay = null
 #
 # 一道题 = 内联手顺（前 N 手）+ 玩家执色 + 双方合计还能下几手 + 目标目差。
 # 开局做法与复盘**同一套路**：`reset_game(true)` + `_quiet_place` + 逐手 `place_stone()`，
-#   落到的局面就是题目起点；之后当**普通对局**下（AI 对面照常走它的引擎）。
+#   落到的局面就是题目起点；之后**默认**当普通对局下（AI 对面照常走它的引擎），
+#   而带 `strict` 字段的教程关走严格模式（见下面「严格关卡」那一段）。
 #
 # ★★ 为什么复用"静默重放"而不是新写一个盘面构造器：
 #   盘面构造要处理气/提子/劫/superko/贴目，任何一处自己算都必然与真实对局分叉
@@ -499,6 +458,27 @@ var _eg_plies: int = 0
 var _eg_label: Label = null
 ## 残局结算是否已经走过（防止"手数耗尽"与"双方停手"两条路各结算一次）。
 var _eg_done: bool = false
+
+# ====== 严格关卡模式（2026-12-07，教程关）======
+#
+# 用户口径「不能开放对局，尽量一步两步就能通关」。题库里的题可以是一盘 30 手的开放
+# 对局（AI 照常应手、可以随便落子）；**教程关**不是：它只问一句话 —— 这块棋怎么提。
+#   ⇒ 三个约束，全部由 `_eg_strict` 一处分叉（不另设第二个开关）：
+#     ① 开局把目标块的气收紧到 ≤ 2（`_eg_strict_arm()`）⇒ 一手或两手必能提净；
+#     ② 只有目标块的气可以落子（`_eg_strict_solution_tile()`）⇒ 点别处直接拒绝，不是下完才判错；
+#     ③ 防守方不应手、不能停一手 ⇒ 不会拖成拉锯，也不会出现"我下了 3 手还没见结果"。
+#
+# ★ 为什么"拦在落子之前"而不是"下完判错"：教程关要的是**学会那一手**，
+#   下错一手就判负会让人怀疑规则；而"点不动 + HUD 说明"是即时的、不消耗手数。
+# ★ 严格模式只由题目字典的 `strict` 字段打开（内置包 `levels.gd` 全开；玩家自存的题没有
+#   这个字段 ⇒ 一律走原来的开放口径，行为逐字不变）。
+var _eg_strict: bool = false
+## 收紧气的动作只做一次。`_endgame_setup()` 会被"重新开始"再调一遍，
+##   没有这道闸就会在已经收紧过的局面上继续填子（把题面越填越离谱）。
+var _eg_armed: bool = false
+## 已经讲过话的那一关 id。重做同一关（`reset_game()` 会重放题面）时不再重复刷屏 ——
+##   聊天记录是**跨局保留**的，重复说一遍只会把真正的历史挤掉。
+var _tutorial_said_id: String = ""
 
 ## 连续播放速率（手/秒）。用户口径「数值一律 @export，运行期可实时调」。
 @export_range(0.5, 60.0, 0.5) var replay_plays_per_sec: float = 10.0
@@ -595,6 +575,10 @@ var ai_liushui: LiushuiAI = null
 ##   `--jevdump` 导先验），若野马复用它，野马档下那些探针读到的就会是"被注入过外部先验的"
 ##   磐石 ⇒ 磐石的自检基线悄悄失效。多一个实例只多几千字节缓冲。
 var ai_yema: YemaAI = null
+## 「天工」档的引擎实例（2026-12-01）：图神经网络 TGN（`ai_engine_tgn.gd`）。
+## ★ 纯 GDScript 前向（权重 `res://ai/tgn_weights.bin|json`），零外部服务；
+##   本档每手只做一次前向（2~3 s），不做树搜索，`host = self` 用于规则裁决。
+var ai_tgn: TGNAI = null
 ## 骨架（疾风档）异步选点的线程句柄（2026-11-28）。
 ## ★ 与 `AIEngine._async_th` 同因：协程局部变量在"协程永不恢复"时不会释放 ⇒
 ##   线程活过场景销毁 ⇒ 原生崩溃。收尾在 `_exit_tree()` → `_xg_join_thread()`。
@@ -698,15 +682,9 @@ func _ready():
 			GameConfig.board_size = GameConfig.STANDARD
 		else:
 			GameConfig.board_size = GameConfig.STANDARD
-	elif "--hattest" in _args:
-		GameConfig.board_type = GameConfig.BOARD_HAT
-		if "--hatbig" in _args:
-			GameConfig.board_size = GameConfig.ENHANCED
-		else:
-			GameConfig.board_size = GameConfig.STANDARD
-	# 调试/截图用：--board=penrose|cube|kite|snow|hat|turtle|spectre|hepta|nona 覆盖棋盘类型
-	#（须放在 -- 之后，常与 --screenshot 搭配）。turtle/spectre 是「爱因斯坦」大类的后两种种类，
-	# 等价于 --board=hat --hatkind=turtle|spectre，只是打字更短。
+	# ⚰️ 2026-12-02：`--hattest` / `--hatbig` 已删除（爱因斯坦盘整族下线）。flag 名不许复用。
+	# 调试/截图用：--board=penrose|cube|kite|snow|hepta|nona 覆盖棋盘类型
+	#（须放在 -- 之后，常与 --screenshot 搭配）。
 	for ua in _argv():
 		if ua.begins_with("--board="):
 			match ua.substr(8):
@@ -715,43 +693,18 @@ func _ready():
 				"snow": GameConfig.board_type = GameConfig.BOARD_SNOWFLAKE
 				"hepta": GameConfig.board_type = GameConfig.BOARD_HEPTA
 				"nona": GameConfig.board_type = GameConfig.BOARD_NONA
-				"hat": GameConfig.board_type = GameConfig.BOARD_HAT
-				"turtle":
-					GameConfig.board_type = GameConfig.BOARD_HAT
-					GameConfig.hat_kind = GameConfig.HAT_TURTLE
-				"spectre":
-					GameConfig.board_type = GameConfig.BOARD_HAT
-					GameConfig.hat_kind = GameConfig.HAT_SPECTRE
+				# ⚰️ 2026-12-02：hat/turtle/spectre 三个盘名随爱因斯坦盘下线；
+				# 未知 / 已下线的盘名一律落到默认盘（彭罗斯）。
 				_: GameConfig.board_type = GameConfig.BOARD_PENROSE
-	# 调试：--hatkind=hat|turtle|spectre 选爱因斯坦大类的种类（只对 --board=hat 系列有意义）
-	for ua in _argv():
-		if ua.begins_with("--hatkind="):
-			match ua.substr(10):
-				"turtle": GameConfig.hat_kind = GameConfig.HAT_TURTLE
-				"spectre": GameConfig.hat_kind = GameConfig.HAT_SPECTRE
-				_: GameConfig.hat_kind = GameConfig.HAT_HAT
+	# ⚰️ 2026-12-02：`--hatkind=` 已删除（"种类"这个概念随爱因斯坦盘一起消失）。
 	# 调试：--boardseed=N 固定随机棋盘的种子（同种子必得同一张盘，用于复现与自检）
 	#       --sizerand / --sizesmall / --sizebig 直接切到「随机」/「小」/「加强」档
 	#       （截图与单盘核对用；2026-11-26 补 --sizesmall —— 此前只能截中/大两档，
 	#        向日葵三档压小之后必须能单独截小档）；
 	#       筝形盘无随机档，--sizerand 在筝形下即「迷你」固定盘（见 _apply_board_size）
-	# ★★ `--hatnofill`（2026-11-09）：目检专用 —— 关掉「均分洞」，看留洞那档的画面。
-	#   加它的原因：均分与留洞是**互斥**的两条路（见 `hat_peak_fill_holes` 的注释），
-	#   而"哪种更好看"只有看图能判（§11）。这是唯一能在不改编译期默认值的前提下出对比图的开关。
-	#   ★ 默认值 11-09 已改成留洞，本开关现在是**冗余的保险**（切回均分后仍需它拍留洞图），
-	#     保留不删：删了就得改默认值再回滚才能对比，那一刻的截图不可复现。
-	if "--hatnofill" in _argv():
-		hat_peak_fill_holes = false
-	# `--holestyle=N`（配 `--screenshot`）：换坑的画法出对比图（0 不画 / 1 平涂 / 2 漏斗 /
-	#   3 圆孔 / 4 镂空 / 5 瓦片坑）。同样是为了"不改默认值也能拍其它档"。
-	# ⚠️ 前缀不写等号：孤儿闸只认 `begins_with("--xxx")` 这种形态（`--dumppoly` 同款），
-	#   写成 `begins_with("--holestyle=")` 会让闸判成「登记是尸体」（源码里找不到入口）。
+	# ⚰️ 2026-12-02：`--hatnofill` / `--holestyle=N` / `--holedim=` 已删除（凹坑那段随盘下线）。
 	for ua in _argv():
-		if ua.begins_with("--holestyle"):
-			hat_peak_hole_style = int(ua.substr(12))
-		elif ua.begins_with("--holedim"):
-			hat_peak_hole_dim = float(ua.substr(10))
-		elif ua.begins_with("--theme"):
+		if ua.begins_with("--theme"):
 			# `--theme=<序号 0..11 或主题名>`：显式指定主题，只影响本次进程（**不写配置**）。
 			# ★ 为什么必须有：`--screenshot` 直接进 `game.tscn` 并**不套用** users://appearance.cfg 的
 			#   主题（实测盘面恒为 `00_宣纸`）⇒ 「凹坑在暗色主题下看不看得见」没法靠改用户配置验，
@@ -812,6 +765,13 @@ func _ready():
 		#   ⇒ 钉死基线，而不是重录 golden：这组判据要的是**可复现的固定盘**，不该跟着菜单
 		#     默认值跑（§116 干净基线不能是"当前盘面"）。真要换基线，请连 golden 一起重录。
 		GameConfig.board_size = GameConfig.STANDARD
+	# 自检：--tgntest 天工档（图神经网络 TGN，纯 GDScript 前向）在**真实盘**上接得上（2026-12-01）
+	#   ★ 与 `--yematest` **逐字同构**：`ai_tgn` 是 `_ready` 后面按 `tgn_play_mode` 建的，
+	#     所以标记必须在这一行之前摆好。自检没有菜单，只能自己摆。
+	if "--tgntest" in _args:
+		GameConfig.mode = VS_AI
+		GameConfig.tgn_opponent = true
+		GameConfig.board_size = GameConfig.STANDARD
 	var start_mode: int = GameConfig.mode
 	if start_mode != LOCAL and start_mode != VS_AI and start_mode != ONLINE:
 		start_mode = LOCAL
@@ -830,6 +790,9 @@ func _ready():
 	#   老档优先。理由与流水那条一样：新档不许改变老档的行为，哪怕在"不可能发生"的状态下。
 	yema_play_mode = GameConfig.yema_opponent and game_mode == VS_AI \
 		and not xg_play_mode and not liushui_play_mode
+	# ★ 天工档（2026-12-01）：与前三档**逐字同构**的派生式，优先级排在最后（老档优先）。
+	tgn_play_mode = GameConfig.tgn_opponent and game_mode == VS_AI \
+		and not xg_play_mode and not liushui_play_mode and not yema_play_mode
 	if GameConfig.ai_time_ms > 0:
 		ai_time_ms = GameConfig.ai_time_ms
 	_apply_board_size(GameConfig.board_size)   # 根据菜单选择的尺寸设定迭代次数/裁剪半径
@@ -918,7 +881,13 @@ func _ready():
 		if not a.begins_with("--endgame="):
 			continue
 		var _egid: String = a.substr(10)
-		var _egp: Dictionary = EndGame.load_by_id(_egid)
+		# ★ 2026-12-07：内置教程关不在 `user://` 题库里（它是 `levels.gd` 里的只读包）
+		#   ⇒ 先问 `Levels.find()`，再问题库。**顺序有语义**：内置 id 与题库里那 5 道同 id，
+		#   库里那份是旧口径（限 30 手、无 `strict`）—— 先读库的话，这条目检入口
+		#   永远测不到严格模式，而它正是最该被单独目检的那几道。
+		var _egp: Dictionary = Levels.find(_egid)
+		if _egp.is_empty():
+			_egp = EndGame.load_by_id(_egid)
 		if _egp.is_empty():
 			print("[endgame] ✗ 题库里找不到 %s（盘=%s）" % [_egid, EndGame.endgames_dir()])
 		else:
@@ -1025,6 +994,24 @@ func _ready():
 		ai_yema.time_budget_ms = ai_time_ms
 		ai_yema.root_width = GameConfig.ai_root_width
 		_sync_komi_to_engine()
+	# ★ 2026-12-01 天工档：`TGNAI` 是图神经网络 TGN（`ai_engine_tgn.gd`），纯 GDScript 前向。
+	#   ⚠️ `ai_engine` 照样建、不设 null —— 理由与前几档同（全工程 20+ 处 `if ai_engine:`）。
+	#   ⚠️ 与前三档不同的接入细节：
+	#     ① 要先把**多边形**交给它（`set_geometry(tiles, vertices)`）；
+	#     ② 要给它 `host = self`：规则裁决（`can_place_at` / `_superko_blocks`）由游戏侧真源给出。
+	if tgn_play_mode:
+		ai_tgn = TGNAI.new()
+		ai_tgn.setup(adjacency, AI_COLOR)
+		ai_tgn.time_budget_ms = ai_time_ms
+		ai_tgn.root_width = GameConfig.ai_root_width
+		ai_tgn.set_geometry(tiles, vertices)
+		ai_tgn.host = self
+		_sync_komi_to_engine()
+		# ★ 抢跑：只热权重（与盘无关）。GUI 下盘可能晚建，拓扑由 `choose_move_async` 惰性等盘。
+		ai_tgn.prewarm()
+		if "--tgntest" in _args:
+			print("[tgntest] 引擎已建：n=%d 权重=%s" % [
+				adjacency.size(), "✓" if ai_tgn._weights_ready() else "✗"])
 	# ⚰️ 2026-10-13 修一个**我自己刚犯的** bug（删 Ludii 留下的孤儿语句）：
 	#   这里原有 `if game_mode == LUDII and not _start_ludii_bridge(secs):` 以及缩进一层的
 	#   `return`。删桥时我把 `if` 那一行删掉了、**把 `return` 留下了** ⇒ 它变成了上面
@@ -1044,8 +1031,6 @@ func _ready():
 		board_name = "筝形(三角格)"
 	elif GameConfig.board_type == GameConfig.BOARD_SNOWFLAKE:
 		board_name = "雪花(A-B密铺)"
-	elif GameConfig.board_type == GameConfig.BOARD_HAT:
-		board_name = "爱因斯坦·" + _hat_kind_name(GameConfig.hat_kind) + "(帽子家族)"
 	var size_txt := "随机（%d 格 / 种子 %d）" % [tiles.size(), _rand_seed] if _is_random_board() \
 		else _board_size_name(GameConfig.board_size)
 	if not _is_random_board():     # 随机档一律用上面那行「随机（N 格 / 种子 S）」，不再叠环数/层数
@@ -1055,8 +1040,6 @@ func _ready():
 			size_txt = "%s（%d 环 / %d 格）" % [_board_size_name(GameConfig.board_size), _kite_r_actual, tiles.size()]
 		elif GameConfig.board_type == GameConfig.BOARD_SNOWFLAKE:
 			size_txt = "%s（%d 层 / %d 格）" % [_board_size_name(GameConfig.board_size), _snow_r_actual, tiles.size()]
-		elif GameConfig.board_type == GameConfig.BOARD_HAT:
-			size_txt = "%s（%d 格 / 池 %d 片）" % [_board_size_name(GameConfig.board_size), tiles.size(), _hat_pool_size]
 		elif GameConfig.board_type == GameConfig.BOARD_NONA:
 			# 向日葵三档 = 66/96/126 格（上限见 `nona_target_max`）⇒ 不挂 9×9/13×13/19×19 对标值
 			size_txt = "%s盘（%d 格）" % [MenuModel.size_label(GameConfig.board_size, GameConfig.BOARD_NONA), tiles.size()]
@@ -1337,6 +1320,9 @@ func _ready():
 	# 自检：--yematest 野马（神经网络先验 + 磐石搜索）接得上、关态逐位等价磐石（2026-10-23）
 	if "--yematest" in _argv():
 		_yema_smoke_test()
+	# 自检：--tgntest 天工（图神经网络 TGN，纯 GDScript 前向）接得上、走得出合法手（2026-12-01）
+	if "--tgntest" in _argv():
+		_tgn_smoke_test()
 	# 仪器：--nnprobe=权重.json,golden.json —— **引擎侧前向与训练侧逐位对拍**（2026-10-26）
 	# ★ 不是自检：路径由调用者给，**不碰线上 `ai/yema_weights.json`**。
 	#   存在的理由：`--yematest` 只认线上那一份，而换结构（gnn）之后必须能在
@@ -1527,12 +1513,7 @@ func _ready():
 	# 自检：--heptatest 七曜盘（七格网）几何健全性 + 三档格数 + 随机档
 	if "--heptatest" in _argv():
 		_hepta_self_test()
-	# 自检：--hattest 帽子盘（瓦片模板 + 8 块筝形分解 / 池阶梯 / 边到边 / 三档格数 / 随机档）
-	if "--hattest" in _argv():
-		_hat_self_test()
-	# 自检：--hatpeaktest 帽子盘「削峰」（抠高气数落子点 → 平均气数压向 4）
-	if "--hatpeaktest" in _argv():
-		_hat_peak_self_test()
+	# ⚰️ 2026-12-02：`--hattest` / `--hatpeaktest` 自检随爱因斯坦盘整族删除（flag 名不许复用）。
 	# 自检：--captest 提子计数与终局计分健全性回归
 	if "--captest" in _argv():
 		_capture_self_test()
@@ -1572,9 +1553,7 @@ func _ready():
 	# 自检：--esctest ESC 暂停面板（模拟按键事件，不碰真实输入设备、不联网）
 	if "--esctest" in _argv():
 		_esc_test()
-	# 自检：--hatdead 定位器 —— 用户 2026-09-21 报「帽子盘右侧边缘空格点不动」
-	if "--hatdead" in _argv():
-		_hat_dead_self_test()
+	# ⚰️ 2026-12-02：`--hatdead` 定位器随爱因斯坦盘整族删除。
 	# ⚰️ 2026-11-11 墓碑（名字不许回收）：这里原有 `--portraittest` 入口
 	#   （`_portrait_self_test()` = 竖屏形态自检：画布基座 / 棋盘边距 / 拾取框覆盖 / HUD 触摸目标）。
 	#   用户口令「帮我彻底删掉竖屏（手机模式）」⇒ 竖屏机制整族退役。
@@ -1593,579 +1572,6 @@ func _board_bbox() -> Rect2:
 		mx.y = maxf(mx.y, v.y)
 	return Rect2(mn, mx - mn)
 
-## 自检（--hatdead）：「右侧边缘空格点不动」的定位器（临时诊断）。
-##
-## 两条候选成因必须**分开量**，否则只能猜：
-##   ① **GUI 吃掉点击**：落子走 Area2D 物理拾取（`_on_area_input`），它排在 GUI 事件**之后**。
-##      只要有 `mouse_filter = STOP` 的 Control 盖在格子上，物理拾取根本收不到事件，
-##      而且**一声不响** —— 连 "该瓷砖内已有棋子" 都不会打（导出后用户也看不到 print，
-##      所以「到底是不是自杀判错」在界面上无法区分）。右边特别可疑：常驻 HUD
-##      （停一手 / 重新开始 / 认输 / 返回菜单）就钉在右下角，而 `_adapt_to_screen` 只留 40px 边距。
-##   ② **真的无气**：点被对方子围住 → `place_stone` 判自杀。
-##      关键看这些点的**邻接度**：度 1 = 几何缺陷（尖头，必须为 0）；度 2 = 正常棋理下的死点。
-func _hat_dead_self_test() -> void:
-	var ok := true
-	game_mode = VS_AI
-	GameConfig.board_type = GameConfig.BOARD_HAT
-	generate_hat()
-	_adapt_to_screen()          # ★ 必须补这一步：它才把顶点换算成像素坐标并重建 tile_centers
-	_update_hud()
-	await get_tree().process_frame
-	await get_tree().process_frame
-
-	# ---------- ① 棋盘 / 控件几何（顶点此时已是像素坐标：屏幕坐标 == 世界坐标）
-	var min_x := INF
-	var max_x := -INF
-	var min_y := INF
-	var max_y := -INF
-	for v in vertices:
-		min_x = minf(min_x, v.x)
-		max_x = maxf(max_x, v.x)
-		min_y = minf(min_y, v.y)
-		max_y = maxf(max_y, v.y)
-	print("[hatdead] 视口 %s | 棋盘盒 x∈[%.0f,%.0f] y∈[%.0f,%.0f] | 格 %d"
-		% [str(get_viewport_rect().size), min_x, max_x, min_y, max_y, tiles.size()])
-	# 环境快照：判定「用户配置是否落在会越界的那一档」靠它（窗口比例 ≠ 16:9 才会越界）。
-	print("[hatdead] 环境：Window.size=%s DisplayServer.window=%s 终变换=%s ｜屏幕=%s 缩放=%.2f ｜窗口模式=%d"
-		% [str(get_window().size), str(DisplayServer.window_get_size()),
-			str(get_viewport().get_final_transform()), str(DisplayServer.screen_get_size()),
-			DisplayServer.screen_get_scale(), DisplayServer.window_get_mode()])
-
-	var stops: Array = []
-	_collect_stop_controls(self, stops)
-	for e in stops:
-		var c: Control = e
-		print("[hatdead] STOP 控件 %s rect=%s" % [str(c.get_path()), str(c.get_global_rect())])
-	var blocked: Array[int] = []
-	for i in tiles.size():
-		for c in stops:
-			if (c as Control).get_global_rect().has_point(tile_centers[i]):
-				blocked.append(i)
-				break
-	print("[hatdead] ① 中心被 STOP 控件盖住的格子 = %d / %d" % [blocked.size(), tiles.size()])
-	if blocked.size() > 0:
-		var s1: Array = []
-		for i in mini(10, blocked.size()):
-			var t: int = blocked[i]
-			s1.append("t%d%s" % [t, str(tile_centers[t].round())])
-		print("[hatdead]    样例：", ", ".join(s1))
-
-	# ---------- ①b 「多边形遮挡」逐点采样。①只验**中心**，抓不到「格子中心空着、多边形
-	#    一角却伸到按钮底下」这一类；而用户报的恰恰是**边缘**点不动。做法：在格子多边形内
-	#    按 3px 网格采样，看采样点是否落在某个 STOP 控件矩形里 —— 是则事件被 GUI 吃掉，
-	#    物理拾取收不到，且**一声不响**（连「已有子 / 自杀」都不打，导出后无从分辨）。
-	var cov: Array = []
-	var holes := 0
-	for i in tiles.size():
-		var q: Dictionary = _hat_cover_frac(i, stops, true)
-		holes += int(q["holes"])
-		if board[i] != Stone.EMPTY or int(q["blk"]) == 0:
-			continue
-		cov.append({"t": i, "blk": q["blk"], "tot": q["tot"], "frac": q["frac"],
-			"c": tile_centers[i], "bp": q["bp"], "r": q["r"], "deg": adjacency[i].size()})
-	print("[hatdead] ①b 空点中「多边形被 STOP 控件压住」的格子 = %d（须 0）" % cov.size())
-	for e in cov:
-		var cc: Vector2 = e["c"]
-		var rr: Rect2 = e["r"]
-		print("[hatdead]     t%d 中心%s 度%d 被压%.0f%%（%d/%d 点）压区 x∈[%.0f,%.0f] y∈[%.0f,%.0f] 被压样点%s"
-			% [e["t"], str(cc.round()), e["deg"], float(e["frac"]) * 100.0, e["blk"], e["tot"],
-				rr.position.x, rr.end.x, rr.position.y, rr.end.y, str((e["bp"] as Vector2).round())])
-	# ⚠️ 上一版这里是「`_tile_at_point` 没返回本格」→ 实测报了 385 个，**全是假报**：
-	#    它返回的是第一个包含该点的片，采样点正好落在共享边上时返回邻居属于正常歧义。
-	#    真正该查的漏洞是它返回 **-1**（点在多边形内却说"没命中"）→ 点击静默无效。
-	print("[hatdead] ①b 多边形内却被 _tile_at_point 判为「未命中」(-1) 的采样点 = %d（须 0）" % holes)
-	if holes > 0:
-		ok = false
-
-	# ---------- ⑧ 「点看得见的地方能不能落子」：`tile_centers` 是棋子 / 空格提示的**绘制位置**，
-	#    用户就是照着它点的。若它落在自己多边形**外面**（帽子瓦片是非凸的，顶点形心完全可能
-	#    掉进凹口或掉到盘外），那么点"看得见的那个格子"就会：返回 -1（**什么都不发生，静默**）
-	#    或者落到**邻居**身上（更像"点了没反应 / 放错地方"）。这正是用户描述的症状形态。
-	var c_gap := 0
-	var c_nb := 0
-	var s8: Array = []
-	for i in tiles.size():
-		var hit2: int = _tile_at_point(tile_centers[i])
-		if hit2 == i:
-			continue
-		if hit2 == -1:
-			c_gap += 1
-		else:
-			c_nb += 1
-		if s8.size() < 14:
-			s8.append("t%d%s→%s" % [i, str(tile_centers[i].round()),
-				("空隙(-1)" if hit2 == -1 else "t%d" % hit2)])
-	print("[hatdead] ⑧ tile_centers 不在自己多边形内的格子 = %d / %d ｜ 其中落空隙(-1) %d、落邻居 %d"
-		% [c_gap + c_nb, tiles.size(), c_gap, c_nb])
-	if s8.size() > 0:
-		print("[hatdead]    样例：", ", ".join(s8))
-	if c_gap + c_nb > 0:
-		ok = false
-
-	# ---------- ⑨ 「可点区域」有多大：落子靠 `click_area`，它是一个 **2000×2000、原点居中**的
-	#    矩形 → 覆盖范围恒为 x,y ∈ [-1000,1000]，**不随棋盘或窗口变化**。窗口一变宽，棋盘被
-	#    重新居中放大，右边缘就跑到这个方框外面 → 那部分瓷砖的物理拾取根本收不到事件，
-	#    **静默无效**。这正是「右侧边缘空格点不动」的结构性来源
-	#    （棋盘盒右/下边界最大能到 视口.x-40 / 视口.y-40，只要 >1000 就越界）。
-	var ov: Dictionary = _hat_overflow()
-	print("[hatdead] ⑨ click_area 可点矩形 = %s ｜ 视口 %s ｜ 棋盘盒右/下 = (%.0f, %.0f)"
-		% [str(ov["rect"]), str(get_viewport_rect().size), max_x, max_y])
-	print("[hatdead] ⑨ 有部分落在可点矩形外的格子 = %d / %d（须 0）｜ 最重 t%s 越界 %.0fpx"
-		% [int(ov["n"]), tiles.size(), str(ov["t"]), float(ov["worst"])])
-	if int(ov["n"]) > 0:
-		ok = false
-		# 越界格上做 A/B：① **直接调处理函数**（绕过物理拾取）→ 应落子成功；
-		# ② **真实合成点击** → 应落子失败。两条合起来才证明「是拾取范围被框住了」，
-		# 而不是棋理/几何有问题 —— 这是给用户"点不动"定性最关键的一次对照。
-		var ot := int(ov["t"])
-		var oc: Vector2 = tile_centers[ot]
-		var evd2 := InputEventMouseButton.new()
-		evd2.button_index = MOUSE_BUTTON_LEFT
-		evd2.button_mask = MOUSE_BUTTON_MASK_LEFT
-		evd2.pressed = true
-		evd2.position = oc
-		evd2.global_position = oc
-		var sd2: Dictionary = board.duplicate()
-		var mode3: int = game_mode
-		var go3: bool = game_over
-		var at3: bool = is_ai_thinking
-		game_mode = LOCAL
-		game_over = false
-		is_ai_thinking = false
-		current_player = PLAYER_COLOR
-		_on_area_input(get_viewport(), evd2, -1)
-		var dir_ok: bool = board[ot] != sd2[ot]
-		board.clear()
-		for k in sd2.keys():
-			board[k] = sd2[k]
-		current_player = PLAYER_COLOR
-		var r9: Dictionary = await _hat_click_probe(ot, oc)
-		game_mode = mode3
-		game_over = go3
-		is_ai_thinking = at3
-		print("[hatdead] ⑨ 越界格 t%d 中心%s：直接调处理函数 → %s ｜ 真实合成点击 → %s"
-			% [ot, str(oc.round()), "落子 ✓" if dir_ok else "没落子 ✗",
-				"落子 ✓" if r9["ok"] else "没落子 ✗（与「拾取范围被框住」一致）"])
-
-	# ---------- ② 中盘空点可落性（复用引擎自己的着手体检，与对局同口径）
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 20260921
-	var col: int = Stone.BLACK
-	var placed := 0
-	var tries := 0
-	_quiet_place = true
-	while placed < 95 and tries < 20000:
-		tries += 1
-		var v: int = rng.randi_range(0, tiles.size() - 1)
-		if board[v] != Stone.EMPTY:
-			continue
-		current_player = col
-		if place_stone(v, false):
-			placed += 1
-			col = Stone.WHITE if col == Stone.BLACK else Stone.BLACK
-	_quiet_place = false
-	current_player = col
-	print("[hatdead] ② 造中盘：落 %d 子（试 %d 次）" % [placed, tries])
-	var deg_hist: Dictionary = {}
-	for i in tiles.size():
-		var d: int = adjacency[i].size()
-		deg_hist[d] = int(deg_hist.get(d, 0)) + 1
-	print("[hatdead] ② 邻接度直方图 ", str(deg_hist))
-	# ★ 独立审计（有牙齿的那一条）：`adjacency` 是从**池邻接**映射来的，这里按「共享边」纯几何
-	#   反查一遍 —— 两套口径**互相独立**。若几何邻居数 > 邻接度数，就是「邻接表丢了边」→
-	#   落子时气被少算 → **假自杀**（正是用户怀疑的那种错法）。
-	#   ⚠️ 不能用 `_edge_neighbor` 反推：它每条边**只登记一次**（后到的片直接 continue），
-	#      拿它数度数必然偏小（实测把 142/150 个格子判成不一致，全是这个假报）。
-	#      正确做法是拿边的两个端点，在**所有**片里找「同时含这两点且不是自己」的那一片。
-	var adj_bogus := 0
-	var adj_missing := 0
-	for i in tiles.size():
-		var s: Dictionary = {}
-		var tvs: Array = tiles[i]
-		for k in tvs.size():
-			var a: int = tvs[k]
-			var b: int = tvs[(k + 1) % tvs.size()]
-			# ★★ 2026-11-06 修判据（原写法 `ntvs.has(a) and ntvs.has(b)` 会**假报**）：
-			#   只要求"两片都含这两个顶点"，没要求它们在**顶点序列里相邻**。
-			#   削峰（`_hat_peak_trim`）扣掉一片之后，剩下的片之间会出现
-			#   "共顶点但**不共边**"的关系（原来那片把边分成了两段）⇒ 旧写法把它算成邻居，
-			#   于是 `--hatdead` ③ 在削峰上线后报「邻接 4 vs 几何 5」（实测 4 格，全在洞边）。
-			#   ⇒ 改成**真的找相邻顶点对**（含首尾闭合）。这样它量的还是"共享一整条边"，
-			#     与规则侧 `adjacency`（池邻接，= 整边配对）同一个语义。
-			for j in tiles.size():
-				if j == i:
-					continue
-				var ntvs: Array = tiles[j]
-				var nsz: int = ntvs.size()
-				var hit := false
-				for q in nsz:
-					var xa: int = int(ntvs[q])
-					var xb: int = int(ntvs[(q + 1) % nsz])
-					if (xa == a and xb == b) or (xa == b and xb == a):
-						hit = true
-						break
-				if hit:
-					s[j] = true
-					break
-		# ★★ 2026-11-06 拆成两个方向（原写法只要"几何 ≠ 邻接"就红，会把削峰的正常后果误判成 bug）：
-		#   · `adj_bogus`：邻接里有**几何上不相邻**的邻居 ⇒ 真问题（假相邻 = 隔着空处互相紧气）
-		#   · `adj_missing`：几何有、邻接没有 ⇒ **削峰"洞均分"的正常后果**
-		#     （`_hat_fill_holes()` 把洞的顶点并进相邻格的顶点集合 ⇒ 那一格的多边形变大了，
-		#      于是它与隔着洞的片"几何上共边"，但规则侧的 `adjacency` 是按**池邻接**映射的，
-		#      不会跟着变 —— 这是对的：视觉上没洞 ≠ 棋理上相邻）。
-		#   ⇒ 判据：`adj_bogus` 恒须 0；`adj_missing` 只在**没有洞均分**时才须 0。
-		if s.size() != adjacency[i].size():
-			var bogus := 0
-			for nb in adjacency[i]:
-				if not s.has(int(nb)):
-					bogus += 1
-			if bogus > 0:
-				adj_bogus += 1
-				print("[hatdead]    ✗ 邻接含几何外邻居 t%d：邻接 %d（其中假边 %d）vs 几何 %d 坐标%s"
-					% [i, adjacency[i].size(), bogus, s.size(), str(tile_centers[i].round())])
-			else:
-				adj_missing += 1
-				print("[hatdead]    · 几何多出邻居 t%d：邻接 %d vs 几何 %d 坐标%s（洞均分 %d 格）"
-					% [i, adjacency[i].size(), s.size(), str(tile_centers[i].round()), _hat_peak_filled])
-	print("[hatdead] ③ 邻接含几何外邻居 = %d / %d（须 0）｜几何多出邻居 = %d / %d（无洞均分时须 0；本盘洞均分 %d 格）"
-		% [adj_bogus, tiles.size(), adj_missing, tiles.size(), _hat_peak_filled])
-	if adj_bogus > 0:
-		ok = false
-	if adj_missing > 0 and _hat_peak_filled == 0:
-		ok = false
-	# 低度格子（度 ≤3）逐个点名：它们才是「边界上容易被围死」的候选。
-	# 判据：度 2 的格子只需要对方两手就能做死；度 ≤1 是几何缺陷。
-	var vsz: Vector2 = get_viewport_rect().size
-	for i in tiles.size():
-		if adjacency[i].size() > 3:
-			continue
-		var p: Vector2 = tile_centers[i]
-		var relx: float = p.x / maxf(vsz.x, 1.0)
-		var rely: float = p.y / maxf(vsz.y, 1.0)
-		var side := "中"
-		if relx > 0.72:
-			side = "右"
-		elif relx < 0.28:
-			side = "左"
-		print("[hatdead]    低度格 t%d 度%d 位置 %s (%.0f,%.0f) 相对(%.2f,%.2f) 坐标%s"
-			% [i, adjacency[i].size(), side, p.x, p.y, relx, rely, str(p.round())])
-	var dead: Array[int] = []
-	var dead_deg: Dictionary = {}
-	for i in tiles.size():
-		if board[i] != Stone.EMPTY:
-			continue
-		var g: Dictionary = _ai_move_gate(i, current_player)
-		if g["suicide"]:
-			dead.append(i)
-			var d2: int = adjacency[i].size()
-			dead_deg[d2] = int(dead_deg.get(d2, 0)) + 1
-	print("[hatdead] ② 空点里「无气（自杀）」的 = %d / %d，按邻接度分 %s"
-		% [dead.size(), tiles.size(), str(dead_deg)])
-	# 位置分解：用户报的是「右侧边缘」。若无气点集中在右侧，就是边界低度格被围死；
-	# 若左右对称分布，则更可能是 HUD 挡点击（HUD 只在右下）。
-	var side_n: Dictionary = {"左": 0, "中": 0, "右": 0}
-	for i in dead:
-		var rx: float = tile_centers[i].x / maxf(vsz.x, 1.0)
-		side_n["右" if rx > 0.72 else ("左" if rx < 0.28 else "中")] += 1
-	print("[hatdead] ② 无气点的左右分布 = %s" % str(side_n))
-	var s2: Array = []
-	for i in mini(10, dead.size()):
-		var t2: int = dead[i]
-		var own := 0
-		var en := 0
-		for nb in adjacency[t2]:
-			if board[nb] == current_player:
-				own += 1
-			elif board[nb] != Stone.EMPTY:
-				en += 1
-		s2.append("t%d(度%d 己%d 敌%d)" % [t2, adjacency[t2].size(), own, en])
-	print("[hatdead]    样例：", ", ".join(s2))
-	if int(dead_deg.get(1, 0)) > 0:
-		ok = false                       # 度 1 的格子 = 几何缺陷（尖头），必须为 0
-
-	# ---------- ④ 「有气必可落」：只要还剩一个空邻居，就**绝不能**判自杀 —— 专抓假自杀。
-	#    这是对用户那句「是不是自杀判错了」的正面回答。
-	var over_rej := 0
-	for i in tiles.size():
-		if board[i] != Stone.EMPTY:
-			continue
-		var has_empty := false
-		for nb in adjacency[i]:
-			if board[nb] == Stone.EMPTY:
-				has_empty = true
-				break
-		if has_empty and bool(_ai_move_gate(i, current_player)["suicide"]):
-			over_rej += 1
-			print("[hatdead]    ✗ 假自杀 t%d 度%d 坐标%s"
-				% [i, adjacency[i].size(), str(tile_centers[i].round())])
-	print("[hatdead] ④ 有空邻居却被判自杀的格子 = %d（须 0 = 无假自杀）" % over_rej)
-	if over_rej > 0:
-		ok = false
-
-	# ---------- ⑤ 「该判死的判得对不对」：人为把每个低度格（度 ≤3）的邻居全填成对方色，
-	#    然后**两条独立路径**比对：引擎的着手体检 vs 本函数里手写的「落子→提子→数气」最小复刻。
-	#    两者不一致 ⟹ 自杀判据本身有错。
-	var kill_n := 0
-	var kill_bad := 0
-	var kill_eg := ""
-	for i in tiles.size():
-		if adjacency[i].size() > 3:
-			continue
-		if board[i] != Stone.EMPTY:
-			continue      # ★ 已被占的低度格要跳过：`_ai_move_gate` 会正确报 illegal，
-						  #   若这里盲目覆盖求值就会造出「引擎说 illegal、独立复刻说死」的**假分歧**
-						  #   （第一版就是这么错的：20 个里报 2 个分歧，全是已被占的点）
-		var save: Dictionary = board.duplicate()
-		var opp_ct: int = Stone.WHITE if current_player == Stone.BLACK else Stone.BLACK
-		for nb in adjacency[i]:
-			board[nb] = opp_ct
-		var eng: Dictionary = _ai_move_gate(i, current_player)
-		var ind: Dictionary = _hat_indep_place_check(i, current_player)
-		board.clear()
-		for k in save.keys():
-			board[k] = save[k]
-		kill_n += 1
-		var eng_dead: bool = bool(eng["suicide"])
-		var ind_dead: bool = int(ind["libs"]) == 0 and int(ind["cap"]) == 0
-		if eng_dead != ind_dead:
-			kill_bad += 1
-			var nbs: Array = []
-			for nb in adjacency[i]:
-				nbs.append("%d=%d" % [nb, board[nb]])
-			print("[hatdead]    ✗ 判据分歧 t%d 度%d 邻居[%s] 引擎%s 独立%s"
-				% [i, adjacency[i].size(), ", ".join(nbs), str(eng), str(ind)])
-		if kill_eg == "" and ind_dead:
-			kill_eg = "t%d 度%d 填满 %d 个邻居后被做死（引擎判自杀=%s）" % [
-				i, adjacency[i].size(), adjacency[i].size(), str(eng_dead)]
-	print("[hatdead] ⑤ 低度格做死实验：%d 个，判据分歧 %d 个（须 0）｜样例：%s"
-		% [kill_n, kill_bad, kill_eg])
-	if kill_bad > 0:
-		ok = false
-
-	# ---------- ⑥ 端到端**真点击**：合成鼠标左键走「_input → GUI → 物理拾取」的真实管线，
-	#    看棋盘是否真的落子。①②④⑤ 全是离线算的，只有这条能复现用户的症状。
-	#    每个候选格取两点做**对照**：A 安全点（多边形内、离所有 STOP 控件最远）、
-	#    B 被压点（多边形内、确实落在 STOP 矩形里）。预期 A 落得上、B 落不上。
-	#    ★ 阳性对照：先点一个中心空点；它都落不上就说明拾取管线整体没生效 → 本项作废，
-	#      否则会把「全都没落上」当成「没遮挡」的假绿（正是"修 bug 前就是绿的"那种探针）。
-	var mode_save: int = game_mode
-	game_mode = LOCAL          # 免 AI 抢手 / 免联机分支，只看拾取本身
-	game_over = false
-	is_ai_thinking = false
-	current_player = PLAYER_COLOR
-	_update_hud()
-	await get_tree().process_frame
-	print("[hatdead] ⑥ 物理拾取开关 physics_object_picking=%s（false 则合成点击永不可能生效）"
-		% str(get_viewport().physics_object_picking))
-	var vc2 := Vector2(get_viewport_rect().size) * 0.5
-	var mid_t := -1
-	var mid_d := INF
-	# ★★ 2026-11-24：挑"最靠中心的空格"时要**同时要求这一手合法**（`can_place_at()`）。
-	#   不是放宽判据，是**修夹具**：判据要问的是"处理函数这条路通不通"，而原来那个"空格"
-	#   在任何盘上都可能是**自杀点** ⇒ `_on_area_input` 正确地拒绝落子（日志里那行
-	#   「自杀，落子无效」），探针却据此判"落子这条路有问题"。
-	#   ⚠️ 触发是**随盘面变的**：2026-11-06 那次这块盘的中心空格正好不是自杀点（绿），
-	#     10-14 与 11-24 这两次是（红）—— 一条会因棋盘形状而翻脸的判据，等于没有判据。
-	#   ★ 断言一个字都没动（仍然要求"必须落下"）：只是把**被测的那一手**换成合法的一手。
-	for i in tiles.size():
-		if board[i] != Stone.EMPTY:
-			continue
-		if not can_place_at(i):
-			continue
-		var dm: float = tile_centers[i].distance_to(vc2)
-		if dm < mid_d:
-			mid_d = dm
-			mid_t = i
-	if mid_t < 0:
-		# 一个合法空点都挑不到 = 盘面本身可疑（刚开局不该发生）⇒ 必须说出来，别静默跳过
-		print("[hatdead] ⑥ 找不到「合法且靠中心」的空点（空=%d 格）⇒ ⑥a/⑥b 无法进行"
-			% board.size())
-	# ★ 阳性对照必须**分两层**量（上一轮把两层混成一条，才误判成「拾取管线坏了」）：
-	#   ⑥a **直接调** `_on_area_input`（绕过物理拾取）→ 验处理函数 + `place_stone`；
-	#   ⑥b **合成事件** `push_input` → 验引擎能把事件派发到 Area2D 的 `input_event`。
-	#   判据（base_ok）只取 ⑥a —— 它反映的是**游戏逻辑**；⑥b 只是"我的探针能不能合成点击"。
-	var seen := [0]
-	var cb := func(_vp, ev2, _si):
-		seen[0] = int(seen[0]) + 1
-		if ev2 is InputEventMouseButton:
-			print("[hatdead]      input_event 内容：pos=%s global=%s pressed=%s button=%d ｜ 按该 pos 查拾取器 → t%s"
-				% [str((ev2 as InputEventMouseButton).position),
-					str((ev2 as InputEventMouseButton).global_position),
-					str((ev2 as InputEventMouseButton).pressed),
-					(ev2 as InputEventMouseButton).button_index,
-					str(_tile_at_point((ev2 as InputEventMouseButton).position))])
-		else:
-			print("[hatdead]      input_event 内容：非鼠标键 %s" % str(ev2))
-	var p_in := Vector2(-1, -1)
-	var direct_ok := false
-	var direct_ids: Array = []
-	if mid_t >= 0:
-		p_in = _hat_safe_point(mid_t, stops)
-	if p_in.x >= 0.0:
-		var evd := InputEventMouseButton.new()
-		evd.button_index = MOUSE_BUTTON_LEFT
-		evd.button_mask = MOUSE_BUTTON_MASK_LEFT
-		evd.pressed = true
-		evd.position = p_in
-		evd.global_position = p_in
-		var sd: Dictionary = board.duplicate()
-		_on_area_input(get_viewport(), evd, -1)
-		for k in board.keys():
-			if int(sd.get(k, Stone.EMPTY)) == Stone.EMPTY and board[k] != Stone.EMPTY:
-				direct_ids.append(k)
-		direct_ok = direct_ids.size() > 0
-		board.clear()
-		for k in sd.keys():
-			board[k] = sd[k]
-		current_player = PLAYER_COLOR
-	print("[hatdead] ⑥a 直接调 _on_area_input（绕过拾取）：空点 t%d 多边形内点%s → %s%s"
-		% [mid_t, str(p_in.round()), "落子 ✓" if direct_ok else "没落子 ✗",
-			("；落在 t%s（拾取器判 t%s）" % [str(direct_ids), str(_tile_at_point(p_in))])
-				if direct_ok else ""])
-	click_area.input_event.connect(cb)
-	var r0: Dictionary = await _hat_click_probe(mid_t, p_in)
-	click_area.input_event.disconnect(cb)
-	print("[hatdead] ⑥b 合成事件 push_input → input_event 触发 %d 次、落子 %s（拾取器判 t%s）"
-		% [seen[0], "✓" if r0["ok"] else "✗", str(r0["picked"])])
-	var base_ok: bool = direct_ok
-	var n_ab := 0
-	var n_a_ok := 0
-	var n_b_ok := 0
-	for e in cov:
-		var ab: Dictionary = await _hat_click_ab(int(e["t"]), stops)
-		n_ab += 1
-		if bool(ab["a_ok"]):
-			n_a_ok += 1
-		if bool(ab["b_ok"]):
-			n_b_ok += 1
-		print("[hatdead]     t%d 被压%.0f%% ｜ A安全点%s 拾取t%s → %s ｜ B被压点%s 拾取t%s → %s"
-			% [e["t"], float(e["frac"]) * 100.0,
-				str((ab["pa"] as Vector2).round()), str(ab["pa_pick"]),
-				"落✓" if ab["a_ok"] else "落✗",
-				str((ab["pb"] as Vector2).round()), str(ab["pb_pick"]),
-				"落✓" if ab["b_ok"] else "落✗"])
-	print("[hatdead] ⑥ 对照 %d 格：安全点落子 %d、被压点落子 %d" % [n_ab, n_a_ok, n_b_ok])
-	if not base_ok:
-		print("[hatdead]    ✗ ⑥a 失败 → 处理函数 / place_stone 这条路上有问题")
-		ok = false
-	elif not bool(r0["ok"]):
-		print("[hatdead]    ⚠ ⑥a 通过但 ⑥b 派发不通 → 合成点击不可用（探针限制，非游戏问题）；⑥/⑦ 的 A|B 对照不作结论")
-	elif n_ab > 0 and n_a_ok == n_ab and n_b_ok < n_ab:
-		print("[hatdead]    ✗ 已复现：被 HUD 压住的格子点不动、安全处可落 —— 与用户症状一致")
-		ok = false
-	elif n_ab > 0 and n_b_ok == n_ab:
-		print("[hatdead]    → STOP 控件**没有**吃掉点击（物理拾取与 GUI 互不阻塞）")
-	game_mode = mode_save
-
-	# ---------- ⑦ 窗口尺寸扫描：`_build_game_hud` 把 HUD 钉在 (vs.x-320, vs.y-110)，
-	#    而 `_adapt_to_screen` 只留 40px 边距 —— 两者的相对位置**随窗口尺寸/宽高比变化**。
-	#    本机 1152×720 下 ①b 是 0，所以「右侧点不动」若与 HUD 有关，只可能出现在别的尺寸下。
-	var sizes: Array = [Vector2i(1152, 720), Vector2i(1280, 720), Vector2i(1366, 768),
-		Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(1152, 1152), Vector2i(2560, 1080)]
-	var winsz: Vector2i = get_window().size
-	for s in sizes:
-		get_window().size = s
-		await get_tree().process_frame
-		await get_tree().process_frame
-		_adapt_to_screen()
-		_update_hud()
-		await get_tree().process_frame
-		var stops2: Array = []
-		_collect_stop_controls(self, stops2)
-		var hit := 0
-		var worst := 0.0
-		var worst_t := -1
-		for i in tiles.size():
-			if board[i] != Stone.EMPTY:
-				continue
-			var fr2: float = float(_hat_cover_frac(i, stops2, false)["frac"])
-			if fr2 > 0.0:
-				hit += 1
-				if fr2 > worst:
-					worst = fr2
-					worst_t = i
-		var ov2: Dictionary = _hat_overflow()
-		print("[hatdead] ⑦ 窗口%s 视口%s ｜HUD %s｜ 被压空点 %d（最重 t%d %.0f%%）｜可点框 %s 越界格 %d（最重 t%s %.0fpx）"
-			% [str(s), str(get_viewport_rect().size), _hat_rects_str(stops2),
-				hit, worst_t, worst * 100.0, str(ov2["rect"]), int(ov2["n"]),
-				str(ov2["t"]), float(ov2["worst"])])
-		if hit > 0:
-			ok = false
-			# 被压格子**就地**做 A/B 真点击：这是「GUI 会不会吃掉点击」的直接证据，
-			# 比"矩形相交"更硬 —— 相交不等于事件真的被吞掉。
-			var mode2: int = game_mode
-			game_mode = LOCAL
-			game_over = false
-			is_ai_thinking = false
-			current_player = PLAYER_COLOR
-			var ab2: Dictionary = await _hat_click_ab(worst_t, stops2)
-			game_mode = mode2
-			print("[hatdead] ⑦   A安全点%s 拾取t%s → %s ｜ B被压点%s 拾取t%s → %s"
-				% [str((ab2["pa"] as Vector2).round()), str(ab2["pa_pick"]),
-					"落✓" if ab2["a_ok"] else "落✗",
-					str((ab2["pb"] as Vector2).round()), str(ab2["pb_pick"]),
-					"落✓" if ab2["b_ok"] else "落✗"])
-	get_window().size = winsz
-	await get_tree().process_frame
-	await get_tree().process_frame
-	_adapt_to_screen()
-	_update_hud()
-
-	print("[hatdead] 结论：%s" % ("通过 ✓" if ok else "失败 ✗"))
-	get_tree().quit()
-
-## 独立复刻「落子 → 提掉死串 → 数自己新块的气」，**只读 adjacency / board**，
-## 不调用 get_group / get_liberties —— 用来跟引擎的着手体检对拍（⑤ 的两条独立路径）。
-func _hat_indep_place_check(p: int, color: int) -> Dictionary:
-	var opp: int = Stone.WHITE if color == Stone.BLACK else Stone.BLACK
-	var save: Dictionary = board.duplicate()
-	board[p] = color
-	var seen: Dictionary = {}
-	var captured: Array[int] = []
-	for nb in adjacency[p]:
-		if board[nb] != opp or seen.has(nb):
-			continue
-		var grp: Array[int] = [nb]
-		seen[nb] = true
-		var qi := 0
-		while qi < grp.size():
-			var cur: int = grp[qi]
-			qi += 1
-			for x in adjacency[cur]:
-				if board[x] == opp and not seen.has(x):
-					seen[x] = true
-					grp.append(x)
-		var lp: Dictionary = {}
-		for m in grp:
-			for x in adjacency[m]:
-				if board[x] == Stone.EMPTY:
-					lp[x] = true
-		if lp.is_empty():
-			captured.append_array(grp)
-	for v in captured:
-		board[v] = Stone.EMPTY
-	var mine: Array[int] = [p]
-	var seen2: Dictionary = {p: true}
-	var qi2 := 0
-	while qi2 < mine.size():
-		var cur2: int = mine[qi2]
-		qi2 += 1
-		for x in adjacency[cur2]:
-			if board[x] == color and not seen2.has(x):
-				seen2[x] = true
-				mine.append(x)
-	var lp2: Dictionary = {}
-	for m in mine:
-		for x in adjacency[m]:
-			if board[x] == Stone.EMPTY:
-				lp2[x] = true
-	board.clear()
-	for k in save.keys():
-		board[k] = save[k]
-	return {"libs": lp2.size(), "cap": captured.size()}
-
-## 递归收集**可见**且 `mouse_filter = STOP` 的 Control。
-## CanvasLayer 自身没有 rect，只递归它的子节点（控件坐标即屏幕坐标）。
 func _collect_stop_controls(node: Node, out: Array) -> void:
 	for ch in node.get_children():
 		if ch is CanvasLayer:
@@ -2182,181 +1588,6 @@ func _collect_stop_controls(node: Node, out: Array) -> void:
 			continue
 		_collect_stop_controls(ch, out)
 
-## 在格子多边形内找一个「离所有 STOP 控件最远」的采样点，用作 ⑥ 的 **A 安全点**。
-## 返回 Vector2(-1, -1) 表示该格多边形被完全压住（找不到安全点）。
-func _hat_safe_point(tile_id: int, stops: Array) -> Vector2:
-	var poly := PackedVector2Array()
-	for idx in tiles[tile_id]:
-		poly.append(vertices[idx])
-	var bb := Rect2(poly[0], Vector2.ZERO)
-	for vv in poly:
-		bb = bb.expand(vv)
-	var best := Vector2(-1, -1)
-	var best_d := -1.0
-	var sx := bb.position.x
-	while sx <= bb.end.x:
-		var sy := bb.position.y
-		while sy <= bb.end.y:
-			var p := Vector2(sx, sy)
-			sy += 3.0
-			if Geometry2D.is_point_in_polygon(p, poly):
-				var d := INF
-				for c in stops:
-					var r: Rect2 = (c as Control).get_global_rect()
-					var q := Vector2(clampf(p.x, r.position.x, r.end.x),
-						clampf(p.y, r.position.y, r.end.y))
-					d = minf(d, p.distance_to(q))
-				if d > best_d:
-					best_d = d
-					best = p
-		sx += 3.0
-	return best
-
-## 在格子多边形内按 3px 网格采样，统计被 STOP 控件矩形压住的采样点。
-## 返回 {"tot","blk","frac","bp","r","holes"}。`with_pick_check` 为真时额外统计
-## 「点在多边形内、`_tile_at_point` 却返回 -1」的**拾取漏洞**点数（这才是该为 0 的那一项）。
-func _hat_cover_frac(tile_id: int, stops: Array, with_pick_check := true) -> Dictionary:
-	var poly := PackedVector2Array()
-	for idx in tiles[tile_id]:
-		poly.append(vertices[idx])
-	var bb := Rect2(poly[0], Vector2.ZERO)
-	for vv in poly:
-		bb = bb.expand(vv)
-	var tot := 0
-	var blk := 0
-	var holes := 0
-	var bp := Vector2.ZERO
-	var r := Rect2()
-	var bx0 := INF
-	var bx1 := -INF
-	var by0 := INF
-	var by1 := -INF
-	var sx := bb.position.x
-	while sx <= bb.end.x:
-		var sy := bb.position.y
-		while sy <= bb.end.y:
-			var p := Vector2(sx, sy)
-			sy += 3.0
-			if not Geometry2D.is_point_in_polygon(p, poly):
-				continue
-			tot += 1
-			if with_pick_check and _tile_at_point(p) == -1:
-				holes += 1
-			for c in stops:
-				if (c as Control).get_global_rect().has_point(p):
-					if blk == 0:
-						bp = p
-					blk += 1
-					bx0 = minf(bx0, p.x)
-					bx1 = maxf(bx1, p.x)
-					by0 = minf(by0, p.y)
-					by1 = maxf(by1, p.y)
-					break
-		sx += 3.0
-	if blk > 0:
-		r = Rect2(bx0, by0, bx1 - bx0, by1 - by0)
-	var fr := 0.0
-	if tot > 0:
-		fr = float(blk) / float(tot)
-	return {"tot": tot, "blk": blk, "frac": fr, "bp": bp, "r": r, "holes": holes}
-
-## 统计有多少格子的多边形**有一部分落在 `click_area` 可点矩形之外** —— 那部分区域物理拾取
-## 收不到事件，点了**静默无效**（既不落子、也不报"已有子/自杀"）。
-## 返回 {"n": 越界格数, "worst": 最大越界像素, "t": 最重格 id, "rect": 可点矩形}。
-func _hat_overflow() -> Dictionary:
-	var ar := Rect2()
-	if click_area != null:
-		for ch in click_area.get_children():
-			if ch is CollisionShape2D and (ch as CollisionShape2D).shape is RectangleShape2D:
-				var sz: Vector2 = ((ch as CollisionShape2D).shape as RectangleShape2D).size
-				ar = Rect2(click_area.global_position - sz * 0.5, sz)
-	var n := 0
-	var worst := 0.0
-	var wt := -1
-	for i in tiles.size():
-		var mn := Vector2(INF, INF)
-		var mx := Vector2(-INF, -INF)
-		for idx in tiles[i]:
-			var v: Vector2 = vertices[idx]
-			mn.x = minf(mn.x, v.x)
-			mn.y = minf(mn.y, v.y)
-			mx.x = maxf(mx.x, v.x)
-			mx.y = maxf(mx.y, v.y)
-		if not ar.encloses(Rect2(mn, mx - mn)):
-			n += 1
-			var od: float = maxf(maxf(ar.position.x - mn.x, mx.x - ar.end.x),
-				maxf(ar.position.y - mn.y, mx.y - ar.end.y))
-			if od > worst:
-				worst = od
-				wt = i
-	return {"n": n, "worst": worst, "t": wt, "rect": ar}
-
-## 把 STOP 控件矩形拼成一行（只记位置/尺寸，不记节点路径，免得日志太长）。
-func _hat_rects_str(stops: Array) -> String:
-	var out: Array = []
-	for c in stops:
-		var r: Rect2 = (c as Control).get_global_rect()
-		out.append("(%.0f,%.0f,%.0f,%.0f)" % [r.position.x, r.position.y, r.size.x, r.size.y])
-	return " ".join(out)
-
-## 合成一次**真实**左键按下，走 viewport 的「GUI → 物理拾取」真实管线。
-## 返回 {"ok": 是否真的落了子, "ids": 新子所在格, "picked": 拾取器认为点到了哪一格}。
-## 无论成败都还原棋盘（避免污染后面的候选）。
-## ⚠️ 必须等**物理帧**：Godot 4 的物体拾取不在 `push_input` 里当场派发，而是把鼠标事件排进
-##    队列，在 `_process_picking()`（物理帧）里才做 `intersect_point` 并回调 `input_event`。
-##    只等 `process_frame` 会**永远**拿到「没落子」的假结论。
-## ⚠️ 判「是否落子」不能只看 `tile_id`：拾取器可能把点判给**邻居**，那时 tile_id 没变、
-##    邻居变了 —— 只看 tile_id 会得到"没落子"的假红（上一轮就是这么错的两层）。
-func _hat_click_probe(tile_id: int, p: Vector2) -> Dictionary:
-	var save: Dictionary = board.duplicate()
-	var ev := InputEventMouseButton.new()
-	ev.button_index = MOUSE_BUTTON_LEFT
-	ev.button_mask = MOUSE_BUTTON_MASK_LEFT
-	ev.pressed = true
-	# ⚠️ 坐标系：`push_input` 收的是**窗口像素坐标**，而 `_tile_at_point`/`vertices` 用的是
-	#    **视口逻辑坐标**；引擎在物理拾取时会把事件位置按 `get_final_transform()` 的**逆**变换
-	#    压到逻辑空间（实测：我给 (491,338)，处理函数收到 (327,225)，正好 ×0.666 = 1/1.5）。
-	#    所以先乘上 `get_final_transform()` 抵消掉，探针才落在与棋盘同一套坐标里。
-	var xf: Transform2D = get_viewport().get_final_transform()
-	var pw: Vector2 = xf * p
-	ev.position = pw
-	ev.global_position = pw
-	var picked: int = _tile_at_point(p)
-	get_viewport().push_input(ev)
-	await get_tree().physics_frame
-	await get_tree().physics_frame
-	var ids: Array = []
-	for k in board.keys():
-		if int(save.get(k, Stone.EMPTY)) == Stone.EMPTY and board[k] != Stone.EMPTY:
-			ids.append(k)
-	board.clear()
-	for k in save.keys():
-		board[k] = save[k]
-	current_player = PLAYER_COLOR
-	return {"ok": ids.size() > 0, "ids": ids, "picked": picked, "tile": tile_id}
-
-## 对指定格子做 A（安全点）/ B（被压点）**真实点击对照**。
-## 返回 {"pa","pa_pick","a_ok","pb","pb_pick","b_ok"}；无被压区时 b_* 恒为 false。
-func _hat_click_ab(tile_id: int, stops: Array) -> Dictionary:
-	var pa: Vector2 = _hat_safe_point(tile_id, stops)
-	var q: Dictionary = _hat_cover_frac(tile_id, stops, false)
-	var pa_pick := -1
-	var a_ok := false
-	if pa.x >= 0.0:
-		pa_pick = _tile_at_point(pa)
-		var r: Dictionary = await _hat_click_probe(tile_id, pa)
-		a_ok = bool(r["ok"])
-	var pb: Vector2 = q["bp"]
-	var pb_pick := -1
-	var b_ok := false
-	if int(q["blk"]) > 0:
-		pb_pick = _tile_at_point(pb)
-		var r2: Dictionary = await _hat_click_probe(tile_id, pb)
-		b_ok = bool(r2["ok"])
-	return {"pa": pa, "pa_pick": pa_pick, "a_ok": a_ok,
-		"pb": pb, "pb_pick": pb_pick, "b_ok": b_ok}
-
-## 自检（--esctest）：ESC 暂停面板。模拟按键事件走真实 `_input` 路径（不发真实键）。
 func _esc_test() -> void:
 	var ok := true
 	var ev := InputEventKey.new()
@@ -2705,8 +1936,6 @@ func _bt_token_id(tok: String) -> int:
 			return GameConfig.BOARD_KITE
 		"snow":
 			return GameConfig.BOARD_SNOWFLAKE
-		"hat":
-			return GameConfig.BOARD_HAT
 	return -1
 
 ## 逗号连写盘型（如 "pen,snow,hat"）：**全部**是合法盘型才接管（加进 bts 并返回
@@ -2735,7 +1964,6 @@ func _bt_name(bt: int) -> String:
 		GameConfig.BOARD_CUBE: return "立方体"
 		GameConfig.BOARD_KITE: return "筝形"
 		GameConfig.BOARD_SNOWFLAKE: return "雪花"
-		GameConfig.BOARD_HAT: return "爱因斯坦"
 		GameConfig.BOARD_HEPTA: return "七曜"
 		GameConfig.BOARD_NONA: return "向日葵"
 		_: return "彭罗斯"
@@ -2748,7 +1976,6 @@ func _generate_selected_board() -> void:
 		GameConfig.BOARD_CUBE: generate_cube()
 		GameConfig.BOARD_KITE: generate_kite()
 		GameConfig.BOARD_SNOWFLAKE: generate_snowflake()
-		GameConfig.BOARD_HAT: generate_hat()
 		GameConfig.BOARD_HEPTA: generate_hepta()
 		GameConfig.BOARD_NONA: generate_nona()
 		_: generate_penrose()
@@ -2904,7 +2131,6 @@ func _board_type_from_token(tok: String) -> int:
 		"snow": return GameConfig.BOARD_SNOWFLAKE
 		"hepta": return GameConfig.BOARD_HEPTA
 		"nona": return GameConfig.BOARD_NONA
-		"hat": return GameConfig.BOARD_HAT
 		_: return GameConfig.BOARD_PENROSE
 
 ## 把**真实邻接表**打到 stdout，供工作区的死活真源（`死活真源/` 里的通用图求解器）读。
@@ -2962,7 +2188,7 @@ func _dump_polys(arg: String) -> void:
 	if s.begins_with("="):
 		s = s.substr(1)
 	var parts := s.split(":", false)
-	var bt: int = _board_type_from_token(parts[0] if parts.size() > 0 else "hat")
+	var bt: int = _board_type_from_token(parts[0] if parts.size() > 0 else "pen")
 	var sz: int = GameConfig.STANDARD
 	if parts.size() > 1:
 		match parts[1]:
@@ -2973,41 +2199,15 @@ func _dump_polys(arg: String) -> void:
 	GameConfig.board_type = bt
 	GameConfig.board_size = sz
 	_apply_board_size(sz)
-	# 第 2 段写 "pool" ⇒ 直接导出**整个池**（查池自己有没有空洞/裂缝，与"选区"无关）
-	if parts.size() > 1 and parts[1] == "pool":
-		var lvl: int = _hat_pool_level
-		if parts.size() > 2:
-			lvl = int(parts[2])
-		var pool: Array = _hat_pool(lvl, GameConfig.hat_kind)
-		print("[polydump] board %d pool level %d n %d" % [bt, lvl, pool.size()])
-		for i in pool.size():
-			var acc2: Array[String] = []
-			for p in (pool[i] as Array):
-				acc2.append("%.4f,%.4f" % [(p as Vector2).x, (p as Vector2).y])
-			print("[polydump] t %d %s" % [i, " ".join(acc2)])
-		print("[polydump] done")
-		get_tree().quit()
-		return
+	# ⚰️ 2026-12-02：第 2 段的 "pool" 档随爱因斯坦盘（池/选区）整族删除。
 	if parts.size() > 2:
 		_rand_seed = int(parts[2])
 	elif sz == GameConfig.RANDOM:
 		_rand_seed = 20260919
-	# 诊断旋钮（第 4 段，逗号分隔）：nr = 关换片平滑 / ng = 走 BFS 球（不用几何圆盘）
-	#   / nt = 关削峰。只给"缺角"定位用，游戏路径常量仍为 0/true。
-	if parts.size() > 3:
-		for f in parts[3].split(",", false):
-			match f:
-				"nr": _hat_round_mode = 1
-				"ng": _hat_radial_mode = 1
-				"nt": hat_peak_trim = false
+	# ⚰️ 2026-12-02：第 4 段的诊断旋钮（nr/ng/nt）随爱因斯坦盘整族删除。
 	_generate_selected_board()
 	print("[polydump] board %d size %d seed %d" % [bt, sz, _rand_seed])
 	print("[polydump] n %d" % tiles.size())
-	# 选区对应的**池索引**（缺角定位用：这些片之外的池片 = 没被选上，不是池的洞）
-	var sel_tok: Array[String] = []
-	for v in _hat_sel_pool_idx:
-		sel_tok.append(str(int(v)))
-	print("[polydump] sel %s" % " ".join(sel_tok))
 	for i in tiles.size():
 		var acc: Array[String] = []
 		for vi in (tiles[i] as Array):
@@ -3173,7 +2373,6 @@ func _ai_budget_test() -> void:
 				"cube": _aibud_add_board(bts, GameConfig.BOARD_CUBE)
 				"kite": _aibud_add_board(bts, GameConfig.BOARD_KITE)
 				"snow": _aibud_add_board(bts, GameConfig.BOARD_SNOWFLAKE)
-				"hat": _aibud_add_board(bts, GameConfig.BOARD_HAT)
 				"big": sizes = [GameConfig.STANDARD, GameConfig.ENHANCED]
 				"enh": sizes = [GameConfig.ENHANCED]
 				"std": sizes = [GameConfig.STANDARD]
@@ -3442,7 +2641,6 @@ func _cap_factor_test() -> void:
 				"cube": _aibud_add_board(bts, GameConfig.BOARD_CUBE)
 				"kite": _aibud_add_board(bts, GameConfig.BOARD_KITE)
 				"snow": _aibud_add_board(bts, GameConfig.BOARD_SNOWFLAKE)
-				"hat": _aibud_add_board(bts, GameConfig.BOARD_HAT)
 				_:
 					if _aibud_try_board_list(tok, bts):
 						continue
@@ -5660,7 +4858,7 @@ func _sealhard_test() -> void:
 	var cands_min_off := 1 << 30
 	var fail: Array[String] = []
 
-	var bt_list: Array[int] = [GameConfig.BOARD_PENROSE, GameConfig.BOARD_HAT]
+	var bt_list: Array[int] = [GameConfig.BOARD_PENROSE]  # 2026-12-02：帽子盘下线
 	var cps: Array[int] = [60, 90, 115]
 	var pw := 24
 	for bt: int in bt_list:
@@ -6913,7 +6111,6 @@ func _ai_eye_fill_probe() -> void:
 				"cube": _aibud_add_board(bts, GameConfig.BOARD_CUBE)
 				"kite": _aibud_add_board(bts, GameConfig.BOARD_KITE)
 				"snow": _aibud_add_board(bts, GameConfig.BOARD_SNOWFLAKE)
-				"hat": _aibud_add_board(bts, GameConfig.BOARD_HAT)
 				_:
 					# ⚠️ 盘型 token 必须走上面的**精确分支**：`snow` 若落到这里，
 					#    会被 `g/m/b` 前缀分支当数值解析掉（--aibud 踩过这个坑）
@@ -7083,6 +6280,9 @@ func _sync_komi_to_engine() -> void:
 		ai_yema.komi = float(komi)
 		if ai_yema.inner != null:
 			ai_yema.inner.komi = float(komi)
+	# ★ 2026-12-01：天工档同理 —— 它的 komi 会随每手请求进特征。
+	if ai_tgn:
+		ai_tgn.komi = float(komi)
 
 ## 自检（--komitest，2026-10-02）：白方贴目必须在引擎终局评估里生效。
 ##
@@ -10043,7 +9243,6 @@ func _ai_tune_match() -> void:
 				"cube": _aibud_add_board(bts, GameConfig.BOARD_CUBE)
 				"kite": _aibud_add_board(bts, GameConfig.BOARD_KITE)
 				"snow": _aibud_add_board(bts, GameConfig.BOARD_SNOWFLAKE)
-				"hat": _aibud_add_board(bts, GameConfig.BOARD_HAT)
 				_:
 					# ⚠️ ms 必须排在 m 前面：ms150 同样 begins_with("m")；pw 排在 m 前面同理
 					if tok.begins_with("r"):
@@ -10061,14 +9260,13 @@ func _ai_tune_match() -> void:
 					elif tok.begins_with("B="):
 						pb = tok.substr(2)
 					elif "," in tok:
-						# 容错：`pen,snow,hat` 也收（--aibud 风格是冒号分隔，这里顺手兼容逗号）
+						# 容错：`pen,snow` 也收（--aibud 风格是冒号分隔，这里顺手兼容逗号）
 						for bt in tok.split(",", false):
 							match bt:
 								"pen": _aibud_add_board(bts, GameConfig.BOARD_PENROSE)
 								"cube": _aibud_add_board(bts, GameConfig.BOARD_CUBE)
 								"kite": _aibud_add_board(bts, GameConfig.BOARD_KITE)
 								"snow": _aibud_add_board(bts, GameConfig.BOARD_SNOWFLAKE)
-								"hat": _aibud_add_board(bts, GameConfig.BOARD_HAT)
 								_:
 									print("[aitune] ✗ 未知盘型：「%s」" % bt)
 									get_tree().quit(1)
@@ -10220,7 +9418,6 @@ func _ai_data_dump() -> void:
 				"cube": _aibud_add_board(bts, GameConfig.BOARD_CUBE)
 				"kite": _aibud_add_board(bts, GameConfig.BOARD_KITE)
 				"snow": _aibud_add_board(bts, GameConfig.BOARD_SNOWFLAKE)
-				"hat": _aibud_add_board(bts, GameConfig.BOARD_HAT)
 				_:
 					# 逗号连写盘型必须排在 p 前缀分支**前面**：否则 "pen,snow,hat"
 					# 被 begins_with("p") 当走子参数吞掉（int("en,snow,hat")=0），
@@ -10613,7 +9810,6 @@ func _aigraph_bt(nm: String) -> int:
 		"snow": return GameConfig.BOARD_SNOWFLAKE
 		"hepta": return GameConfig.BOARD_HEPTA
 		"nona": return GameConfig.BOARD_NONA
-		"hat": return GameConfig.BOARD_HAT
 		_: return -1
 
 
@@ -11071,15 +10267,7 @@ func _apply_board_size(size_id: int) -> void:
 		GameConfig.ENHANCED: _nona_target = 126     # 旧配置可能带大档进来 ⇒ 夹到中档（菜单已无此项）
 		_: _nona_target = 126                       # 实测命中 126（半径 5.67）
 	_nona_target = mini(_nona_target, nona_target_max)
-	# 爱因斯坦盘（帽子家族）：**没有可连续调节的几何参数**（盘 = 池 + BFS 收 N 片），所以「尺寸档」
-	# 直接就是目标落子格数：小 hat_small_tiles / 中 hat_std_tiles / 大 hat_big_tiles；
-	# 随机档用爱因斯坦专用的 hat_rand_tiles ± random_tile_jitter。
-	# ★ 削峰会再抠掉约 8~9% 的高气数落子点 ⇒ 目标 81/169/361 实测 77/159/331（这就是"就近"的余量）。
-	match size_id:
-		GameConfig.RANDOM: _hat_target = hat_rand_tiles
-		GameConfig.SMALL: _hat_target = hat_small_tiles
-		GameConfig.ENHANCED: _hat_target = hat_big_tiles
-		_: _hat_target = hat_std_tiles
+	# ⚰️ 2026-12-02：爱因斯坦盘（帽子家族）的格数档随整族删除。
 	# 彭罗斯：迭代次数 × 裁剪半径（iterations 决定最小菱形边长，clip 决定圆窗大小 → 格数）
 	match size_id:
 		GameConfig.RANDOM:
@@ -11120,14 +10308,6 @@ func _apply_board_size(size_id: int) -> void:
 		head_txt = ("向日葵 随机" if size_id == GameConfig.RANDOM
 			else "向日葵 " + str(_nona_target) + " 格（"
 				+ MenuModel.size_label(size_id, GameConfig.BOARD_NONA) + "盘）")
-	elif GameConfig.board_type == GameConfig.BOARD_HAT:
-		# 「爱因斯坦」大类 = 帽子家族三档（帽子 / 海龟 / 幽灵）→ 横幅必须带上种类名，
-		# 否则「同一张盘换个种类」在日志里完全看不出来。
-		# 随机档的格数由 random_target_tiles 现算 → 直接写目标值，不写死格数。
-		var hk: String = _hat_kind_name(GameConfig.hat_kind)
-		head_txt = ("爱因斯坦·" + hk + " 随机 ~" + str(hat_rand_tiles) + " 格"
-			if size_id == GameConfig.RANDOM
-			else "爱因斯坦·" + hk + " " + str(_hat_target) + " 格（" + _board_size_name(size_id) + "）")
 	print("棋盘：", head_txt, " | 迭代：", iterations, " | 裁剪半径：", clip_radius)
 
 ## 尺寸档 → 显示名。★ 2026-11-06 起前两档叫「9×9 / 13×13 / 19×19」的对标值，
@@ -11554,7 +10734,7 @@ func _adapt_to_screen():
 	var area: Rect2 = board_area()
 	var scale_factor: float = min(area.size.x / size_x, area.size.y / size_y)
 	var center: Vector2 = Vector2((min_x + max_x) / 2, (min_y + max_y) / 2)
-	var target: Vector2 = area.get_center()
+	var target: Vector2 = area.get_center() + board_nudge
 	for i in range(vertices.size()):
 		vertices[i] = (vertices[i] - center) * scale_factor + target
 	_compute_tile_metrics()
@@ -11623,6 +10803,17 @@ func _compute_tile_metrics() -> void:
 		tile_r[i] = r
 		if r < _min_tile_r:
 			_min_tile_r = r
+	# 整盘径向光照的尺度（`board_vignette`）：盘心 = 所有砖心的均值，r_max = 最远砖心的距离。
+	# ★ 放在这里、与 `_min_tile_r` 同一处：本函数是**盘几何定稿**的那一次
+	#   （`_adapt_to_screen()` 是所有生成 / 换盘 / 窗口变化路径的唯一漏斗）⇒ 所有盘型都会经过。
+	# ★ 两次 O(n) 循环，一次算完就不再动；`_draw()` 里只查表（见 `_vignette_tile_color()`）。
+	var board_sum := Vector2.ZERO
+	for i in range(tile_centers.size()):
+		board_sum += tile_centers[i]
+	_board_center = board_sum / float(maxi(tile_centers.size(), 1))
+	_board_r_max = 0.0
+	for i in range(tile_centers.size()):
+		_board_r_max = maxf(_board_r_max, tile_centers[i].distance_to(_board_center))
 	# 盘的多边形与 tile_centers **同生命周期**（都由顶点像素坐标派生）——
 	# ★ 但**不在这里**算：爱因斯坦盘的盘边要读 `_edge_neighbor`，而它在 `_adapt_to_screen()`
 	#   里排在本函数**之后**。调用方 `_adapt_to_screen()` 会在 `_rebuild_edge_map()` 之后
@@ -11691,8 +10882,6 @@ func generate_board() -> void:
 			generate_kite()
 		GameConfig.BOARD_SNOWFLAKE:
 			generate_snowflake()
-		GameConfig.BOARD_HAT:
-			generate_hat()
 		GameConfig.BOARD_HEPTA:
 			generate_hepta()
 		GameConfig.BOARD_NONA:
@@ -11748,7 +10937,6 @@ func generate_penrose() -> void:
 	_is_cube = false
 	_is_kite = false
 	_is_snow = false
-	_is_hat = false
 	_is_hepta = false
 	_is_nona = false
 	adjacency.clear()
@@ -11826,7 +11014,6 @@ func _generate_penrose_random() -> void:
 	_is_cube = false
 	_is_kite = false
 	_is_snow = false
-	_is_hat = false
 	_is_hepta = false
 	_is_nona = false
 	adjacency.clear()
@@ -12127,7 +11314,6 @@ func _test_build_square_grid(n: int) -> void:
 	_is_cube = false
 	_is_kite = false
 	_is_snow = false
-	_is_hat = false
 	_is_hepta = false
 	_is_nona = false
 	_cube_star_tiles.clear()
@@ -12190,7 +11376,6 @@ func generate_cube() -> void:
 	_is_cube = true
 	_is_kite = false
 	_is_snow = false
-	_is_hat = false
 	_is_hepta = false
 	_is_nona = false
 
@@ -12217,7 +11402,6 @@ func _generate_cube_random() -> void:
 	_is_cube = true
 	_is_kite = false
 	_is_snow = false
-	_is_hat = false
 	_is_hepta = false
 	_is_nona = false
 
@@ -13080,7 +12264,6 @@ func _snow_clear() -> void:
 	_is_cube = false
 	_is_kite = false
 	_is_snow = true
-	_is_hat = false
 	_is_hepta = false
 	_is_nona = false
 
@@ -13483,7 +12666,6 @@ func _ngrid_clear(dim: int) -> void:
 	_is_cube = false
 	_is_kite = false
 	_is_snow = false
-	_is_hat = false
 	_is_hepta = dim == 7
 	_is_nona = dim == 9
 
@@ -13583,9 +12765,12 @@ func _ngrid_build(dim: int, gammas: Array, wc: Vector2, radius: float,
 	#   齐边档（box > 0）**不提高门槛**：那里的边界是一段直线，边上的格子天然只有 2~3 条边，
 	#   剔掉反而会在直线边上啃出缺口。
 	var min_deg: int = 2
-	if box <= 0 and dim == 9:
-		min_deg = nona_rim_min_deg
-	var dropped: int = _hepta_drop_low_degree(min_deg)
+	if box <= 0:
+		if dim == 9:
+			min_deg = nona_rim_min_deg
+		elif dim == 7:
+			min_deg = hepta_rim_min_deg
+	var dropped: int = _hepta_drop_low_degree(min_deg, min_deg > 2)
 	if dropped > 0:
 		print("[ngrid] 边界角料剔除 ", dropped, " 块（度 < ", min_deg, "）")
 
@@ -13603,47 +12788,87 @@ func _nona_build(gammas: Array, wc: Vector2, radius: float, rot: float = 0.0,
 	_ngrid_build(9, gammas, wc, radius, rot, _NONA_GAMMA, box, nona_window_min_corners)
 
 ## 迭代剔除度数 < `min_deg` 的瓷砖（边界碎片），同步重排 tiles/adjacency/tile_colors。
-## 返回被剔除的总块数。循环到稳定：剔掉一块会让它的邻居掉度 ⇒ 边界碎片会连锁。
-## `vertices` 不重排（留着孤立点是安全的：绘制/命中都只按 `tiles` 里的索引取）。
-func _hepta_drop_low_degree(min_deg: int) -> int:
+## 返回被剔除的总块数。
+## @param once true = **只剔一轮**（七曜用）：剔完只再清「完全孤立」的块。
+##   迭代到稳定会把整圈盘沿一圈圈剥光 —— 因为盘沿块天然只有 2 条边朝内，
+##   剔掉一层，新露出的盘沿同样如此。
+## @param once false = 循环到稳定（旧口径，min_deg=2 时的行为，逐字未变）。
+func _hepta_drop_low_degree(min_deg: int, once: bool = false) -> int:
+	if once:
+		var t: int = _hepta_drop_below(min_deg)
+		# 之后按「度 < 2」循环到稳定：0 度块画不出来、1 度块落一子就被提，必须清干净。
+		# 这一轮不会连锁吃光盘面（度 0/1 的是孤枝，剔掉不会让度 3 的块变成度 1）。
+		while true:
+			var d2: int = _hepta_drop_below(2)
+			if d2 == 0:
+				return t
+			t += d2
 	var total := 0
 	while true:
-		var keep: Array[int] = []
-		for i in tiles.size():
-			if adjacency[i].size() >= min_deg:
-				keep.append(i)
-		if keep.size() == tiles.size():
+		var d: int = _hepta_drop_below(min_deg)
+		if d == 0:
 			return total
-		total += tiles.size() - keep.size()
-		var remap: Dictionary = {}
-		for ni in keep.size():
-			remap[keep[ni]] = ni
-		var new_tiles: Array = []
-		var new_colors: Array[Color] = []
-		var new_adj: Array = []
-		for oi in keep:
-			new_tiles.append(tiles[oi])
-			new_colors.append(tile_colors[oi])
-			var lst: Array = []
-			for nb in adjacency[oi]:
-				if remap.has(nb):
-					lst.append(int(remap[nb]))
-			new_adj.append(lst)
-		tiles = new_tiles
-		tile_colors = new_colors
-		adjacency = new_adj
+		total += d
 	return total
 
+
+## 单轮：删掉度 < `deg` 的块并重排三个数组，返回删除数（不再回头检查新边界）。
+func _hepta_drop_below(deg: int) -> int:
+	var keep: Array[int] = []
+	for i in tiles.size():
+		if adjacency[i].size() >= deg:
+			keep.append(i)
+	if keep.size() == tiles.size():
+		return 0
+	var removed: int = tiles.size() - keep.size()
+	var remap: Dictionary = {}
+	for ni in keep.size():
+		remap[keep[ni]] = ni
+	var new_tiles: Array = []
+	var new_colors: Array[Color] = []
+	var new_adj: Array = []
+	for oi in keep:
+		new_tiles.append(tiles[oi])
+		new_colors.append(tile_colors[oi])
+		var lst: Array = []
+		for nb in adjacency[oi]:
+			if remap.has(nb):
+				lst.append(int(remap[nb]))
+		new_adj.append(lst)
+	tiles = new_tiles
+	tile_colors = new_colors
+	adjacency = new_adj
+	# ★ 顶点压缩（2026-12-02）：被剔掉的块会把它们的顶点**留在 `vertices` 里变成孤立点**，
+	#   而 `_board_bbox()` / `_adapt_to_screen` 的缩放与布局、盘边 `_rebuild_board_panel`
+	#   都是遍历**整个 vertices 数组**的 ⇒ 孤立点会把包围盒撑到盘外、把缩放基准与
+	#   视觉中心一起拽偏。小档（9×9）剔得比例最大，偏移就最明显
+	#   —— 这正是用户报的「9*9 盘不在中心」。这里重新编号、丢弃孤立点，保证 vertices ⊆ 盘面。
+	var vmap: Dictionary = {}
+	var nv: Array[Vector2] = []
+	for i in tiles.size():
+		var ids: Array = tiles[i]
+		var nids: Array[int] = []
+		for vid in ids:
+			if not vmap.has(vid):
+				vmap[vid] = nv.size()
+				nv.append(vertices[vid])
+			nids.append(int(vmap[vid]))
+		tiles[i] = nids
+	vertices = nv
+	return removed
+
 ## 七曜盘生成：固定档 = 等相位 γ=0.35（7 重对称；**没有**盘心七角星，见 `_HEPTA_GAMMA`），
-## 半径由 `_fit_heptagrid_radius()` 二分到 `_hepta_target` 格。
+## 半径由 `_hepta_build_fitted()` 二分开环 + 闭环修正到 `_hepta_target` 格。
 ## 随机档（尺寸槽位 = RANDOM，或菜单「七曜随机」）改走 `_generate_hepta_random()`。
 func generate_hepta() -> void:
 	if _is_random_board():
 		_generate_hepta_random()
 		return
-	_hepta_clear()
-	var radius: float = _fit_heptagrid_radius([], Vector2.ZERO, _hepta_target, 0.0)
-	_hepta_build([], Vector2.ZERO, radius, 0.0)
+	# ★ 2026-12-02：必须走 fitted（剔盘沿块之后格数会少一截），且**居中**。
+	#   居中：γ=0.35 时原点不是中央胞的对称中心 ⇒ 圆窗以原点为心裁出来的盘，重心偏离原点；
+	#   大档看不出，小档（9×9）半径小，透出来的偏心就很明显（用户口令「9*9 盘不在中心」）。
+	var radius: float = _hepta_build_fitted([], Vector2.ZERO, 0.0, _hepta_target)
+	_center_board_on_origin()
 	_cube_star_tiles = _hepta_star_current()
 	print("生成七曜棋盘(七格网) 目标 ", _hepta_target, " 实际 ", tiles.size(), " 落子格（半径 ",
 		snappedf(radius, 0.001), "，奇异交点 ", _hepta_last_singular,
@@ -13670,10 +12895,9 @@ func _generate_hepta_random() -> void:
 	if dir.length_squared() < 1e-9:
 		dir = Vector2(1.0, 0.0)
 	var wc: Vector2 = dir.normalized() * (random_window_offset * radius)
-	radius = _fit_heptagrid_radius(gammas, wc, target, rot)
+	# 带偏心重估半径，并用闭环把「剔盘沿块之后少掉的那一截」补回来（同固定档）
+	radius = _hepta_build_fitted(gammas, wc, rot, target)
 
-	_hepta_clear()
-	_hepta_build(gammas, wc, radius, rot)
 	var dropped := _prune_to_largest_component()
 	_center_board_on_origin()          # 随机 γ 会把整盘平移走，星位/判据都以原点为准
 	_cube_star_tiles = _hepta_star_current()
@@ -13769,6 +12993,32 @@ func _nona_build_fitted(gammas: Array, wc: Vector2, rot: float, target: int) -> 
 	if best_err < absi(tiles.size() - target):
 		_nona_clear()
 		_nona_build(gammas, wc, best_r, rot)
+		return best_r
+	return radius
+
+
+## 造七曜盘 + **格数闭环修正**（与 `_nona_build_fitted()` 同法，2026-12-02 新增）。
+## 为什么需要：`_ngrid_build()` 末尾会剔掉盘沿块（`hepta_rim_min_deg = 3` 时一轮剔掉整整一圈），
+## 而 `_fit_heptagrid_radius()` 数的是**剔之前**的块数 ⇒ 不闭环就会长期少几十格。
+## ★ 与向日葵同一纪律：必须记住"最接近的那一轮"，格数是阶梯函数，末轮按 sqrt 修正可能反而更远。
+func _hepta_build_fitted(gammas: Array, wc: Vector2, rot: float, target: int) -> float:
+	var radius: float = _fit_heptagrid_radius(gammas, wc, target, rot)
+	var best_r: float = radius
+	var best_err: int = 1 << 30
+	var tol: int = maxi(3, int(roundf(float(target) * 0.03)))
+	for _pass in 5:
+		_hepta_clear()
+		_hepta_build(gammas, wc, radius, rot)
+		var err: int = absi(tiles.size() - target)
+		if err < best_err:
+			best_err = err
+			best_r = radius
+		if err <= tol:
+			return radius
+		radius *= sqrt(float(target) / float(maxi(tiles.size(), 1)))
+	if best_err < absi(tiles.size() - target):
+		_hepta_clear()
+		_hepta_build(gammas, wc, best_r, rot)
 		return best_r
 	return radius
 
@@ -14287,1632 +13537,10 @@ func _snow_symmetry_defects() -> int:
 	return asym
 
 
-# ==================== 帽子棋盘（爱因斯坦瓦片 / the hat，非周期单瓦片） ====================
-##
-## 每个落子格 = **一整块帽子瓦片**（aperiodic monotile；Smith / Myers / Kaplan / Goodman-Strauss, 2023）。
-## 形状：顶点表 14 点，其中一个是共线点 → **13 条有效边**；边长只有两种 —— 8 条 1 与 6 条 √3；
-## 内角只有 90° 与 120°（含 2 个 240°、2 个 270° 的**反角**，所以它是凹多边形）。面积 = 8√3。
-## 等价说法：它恰好由 **8 块筝形**拼成 —— 正是「筝形棋盘」用的那种筝形（边长比 1 : √3）。
-##
-## **生成 = H7/H8 替换系统**（论文图 2.11 的 6 条规则，见 `_hat_supers`）：
-##   两个原型 —— 单块帽（记 H8）、帽＋其镜像（记 H7）；每层「膨胀」一次：
-##     H8' = H8 + 5×H8 + H7        H7' = H8 + 4×H8 + H7
-##   实测池规模（取 H8 支）：level 1 → 8 / 2 → 55 / 3 → 377 / 4 → 2584 片。
-##
-## **取盘 = 池 + BFS 圆底 + 剔叶片修补**（与其它盘的「圆窗裁剪」不同：这里没有可连续调节的参数）：
-##   迭代到 level 4（池 2584 片）→ 按**共享边**建池内邻接 → 从种子片 BFS 收 N 片，再把
-##   「度数 ≤1 的叶片」反复剔掉并从凹处补回（`_hat_grow_pick()`）。好处：
-##     ① 格数**精确可控**（标准 150 / 随机 ≈200 / 加强 310），且**最小邻接度 ≥2**；
-##     ② 选区天然连通，不需要 _prune_to_largest_component()；
-##     ③ 换种子片 + 整盘朝向 → 随机档每局拿到的是**这张无穷密铺里另一块补丁**。
-##   ⚠️ **不能退回「裸 BFS」**（2026-09-19 用户报「边界有一个格子只有一口气」）：BFS 是「按离种子
-##      几步切一刀」，而池是 H8 树展平出来的、带**细长触手** → 球的最外那层正好切在触手尖上，
-##      触手尖在这张密铺里本来就只有 1 个邻居 → 收进盘的那片**度数 = 1**（初始一口气，
-##      唯一邻居一落子它就无气被提）。详见 `_hat_grow_pick()`，自检 ⑤ 带阴性对照把这条钉死。
-##   ⚠️ 池必须比目标大出一圈：选区贴着池边界会被削平。实测 level 3 池（377 片）取 310 片时
-##      填充率掉到 0.51 < 0.55 门槛，所以默认 level 4（--hattest ⑤ 钉死这一条）。
-##
-## **几何精度**：坐标用裸 float，但旋转角恒为 30° 的整数倍，且拼接靠「对齐边界点」
-## （平移量 = 两个逐位相同的 float 之差 → 拼接点精确重合）。实测 float 版与 ℤ[√3] 精确版
-## 逐顶点最大偏差 3.9e-15，远小于顶点去重容差 _KITE_EPS=1e-5（--hattest ① 复核）。
-##
-## **★★ 踩过的坑（勿回退）：参考实现里有两种旋转约定，方向相反，必须各就各位。**
-##   · 造基底瓦片的**边长方向**用 `M^p @ r`（矩阵 × 列向量）= 转 **−30°·p**；
-##   · 转**整个多边形**用 `p @ M`（行向量 × 矩阵）= 转 **+30°·p**。
-##   若「统一成同一种约定」（看起来更干净），基底瓦片会变成**镜像**，与替换规则的旋转手性
-##   不一致 → level 2 起整盘开始重叠（实测：47 片里 69 条边被 3 块共享、134 个 T 型接点）。
-##   对应到本文件：`_hat_base()` 用 `rotated(−ANG30·p)`，`_hat_xform()` 用 `rotated(+ANG30·p)`。
-const _HAT_ANG30: float = PI / 6.0
+# ==================== 帽子棋盘（爱因斯坦瓦片）—— ⚰️ 2026-12-02 整族删除 ====================
+## 用户裁决「这张盘不要了」⇒ 替换系统 / 池 / 选区 / 削峰 / 凹坑 / 自检全部消失。
+## 盘型 id 5 留作墓碑编号；旧配置/旧棋谱里的 `board=5` 由 `board_id_valid()` 判无效 ⇒ 整份作废。
 
-## 顶点**合并容差**（见 `_hat_vertex_ids()`）。两头夹出来的实测值（技能脚本 `tiling_diag.py` 可复算）：
-## · 同一顶点的两份拷贝**最大偏差**：level 3 = 7.76e-6，**level 4 = 2.39e-5**（量程 ±160 的 float32，几个 ulp）；
-## · 合并后**不同**代表点的**最小间距** > 1e-2（在 1e-2 尺度的 3×3 邻域里找不到第二个代表点）。
-## → 1e-3 比偏差大 **41.8 倍**（level 4），比代表点间距小 **10 倍以上**，稳落在安全区中间。
-## ⚠️ 量「拷贝偏差」时桶径就是量程上限：用 1e-6 的桶去量只能得到 ≤1e-6 的假数（我踩过，别再用
-##    「同桶最大点距」当偏差 —— 桶径必须 ≥ 待测量的上界）。
-const _HAT_MERGE_TOL: float = 1e-3
-
-## level 3 / level 4 池的**真**顶点数（容差判据下的去重结果）——自检 ③ 拿它当廉价探针。
-## 偏大 = 同一顶点被拆开（共享边会丢）；偏小 = 不同顶点被并成一个。改动合并容差/几何必复核。
-const _HAT_EXPECT_VERTS: Array = [2530, 16496]
-
-## 种子片「实心度」及格线（`_hat_solidity()`）：理想圆盘半径内数到的池片数 ÷ 目标格数。
-## 1.0 = 圆盘范围内池里**一片不缺**（盘面是实心圆）；0.73~0.87 = 圆盘压在池的凹湾/空腔上
-## ⇒ 盘面会被咬掉一大口（这就是用户反复报的「棋盘缺角」）。实测 level 4 池里存在大量 1.0 的
-## 位置，所以这条闸不会把盘逼进死角；达标就提前收工，省掉第二轮候选。
-const _HAT_SOLID_OK: float = 0.985
-## 固定档挑中心片时只看「离池形心最近的 K 片」（够覆盖一大片实心区，成本可忽略：
-## K=64 → 64×池片数 次距离比较，约几毫秒）。
-const _HAT_SOLID_K: int = 64
-
-## 帽子的边长序列：(是否走长边 a=1 / 否则短边 b=√3, 角号 p)。方向 = 转 −30°·p（见上面的坑）。
-## 前 13 条里 8 条 a、5 条 b，且 **a 边的矢量和恰为 0** → 余量 (0,−b) 正好由「回到起点」那条
-## 闭合边（也是 b）补上 → 14 个顶点构成闭合多边形，边长谱 = 8×1 + 6×√3。
-const _HAT_EDGES: Array = [
-	[true, 12], [true, 10], [false, 1], [false, 11], [true, 8], [true, 10], [false, 7],
-	[false, 9], [true, 6], [true, 4], [true, 4], [true, 2], [false, 5],
-]
-
-## 替换系统的 6 条规则（论文图 2.11）：[转 30°·p, 子块上用来对齐的点号, 已放块上的点号, 取哪个原型]。
-## 每层：以「单帽」起手，依次把 6 块原型块按「子块第 pivot 点 ↦ 上一块第 anchor 点」摆上去。
-## 全部 7 块 = H8'；去掉最后摆的那块（tiles[:-1]）= H7'。
-const _HAT_RULES: Array = [
-	[2, 2, 0, 0], [4, 2, 0, 0], [12, 1, 1, 1],
-	[8, 2, 2, 0], [10, 2, 0, 0], [12, 2, 0, 0],
-]
-
-
-## ★★ 爱因斯坦（帽子家族）三档 —— 同一个 `Tile(a, b)` 连续族，**方向序列 / 角谱 / 替换系统全同**，
-##   只差两组边长（长边 La 共 8 条、短边 Lb 共 6 条）：
-##     · 帽子 Hat     = (1, √3)：面积 8√3        —— 原始论文的 the hat
-##     · 海龟 Turtle  = (√3, 1)：面积 10√3       —— 长短边对调（同一族的另一个成员）
-##     · 幽灵 Spectre = (1, 1) ：面积 (3+√3)√3 ≈ 8.196 —— 等边 14 边形
-##       （论文的 chiral spectre 的**直线版**：它必须靠「只许旋转、不许镜像」才非周期，
-##        而我们这套 H7/H8 替换是带镜像的 —— 所以它在这里不是「非周期单瓦片」的严格成员，
-##        但**照样是一张合法的边到边密铺**，见下一条的实测结论。）
-##
-## 「只换边长就能换种类」这条不是推测，已用**独立于本文件的精确算术实现**验证过
-##（工作区脚本 `爱因斯坦瓦片参考/_family_kinds.py`，坐标用 ℚ(√3) 精确表示）：
-##   · 三档 level 1~4 池全部「无缝无叠 + 无 T 型接点」（边配对直方图里没有 ≥3 次的边）；
-##   · 三档的**瓦片数与精确顶点数逐位相同**：level 3 = 377 片 / 2530 点，
-##     level 4 = 2584 片 / 16496 点 —— 也就是说拓扑只由**组合粘合**决定、与边长无关；
-##   · 三档「不同顶点最小间距」= 1.0 / 1.0 / 0.897 → 对 `_HAT_MERGE_TOL = 1e-3` 都有 ~900 倍余量。
-## ⇒ 结论：池生成 / 装配 / 邻接 / 自检**只写一份**，靠这个函数把 (La, Lb) 参数化就够，
-##   **绝不要**给每种种类复制一套生成器（那是三份会各自漂移的几何真源）。
-func _hat_kind_lengths(kind: int) -> Array[float]:
-	var sq3: float = sqrt(3.0)
-	match kind:
-		GameConfig.HAT_TURTLE:
-			return [sq3, 1.0] as Array[float]
-		GameConfig.HAT_SPECTRE:
-			return [1.0, 1.0] as Array[float]
-		_:
-			return [1.0, sq3] as Array[float]
-
-
-## 种类显示名（启动横幅 / 自检输出共用一处，别在各处硬编码字符串）
-func _hat_kind_name(kind: int) -> String:
-	match kind:
-		GameConfig.HAT_TURTLE:
-			return "海龟"
-		GameConfig.HAT_SPECTRE:
-			return "幽灵"
-		_:
-			return "帽子"
-
-
-## 三档瓦片的**理论面积**（自检当期望值用）。由两组边长与 14 个顶点唯一确定：
-##   帽子 (1,√3)  = 8√3；海龟 (√3,1) = 10√3；幽灵 (1,1) = (3+√3)√3 = 3√3 + 3。
-## 三档互不相同 —— 这正是自检 ① 的阴性对照所依赖的（种类参数必须真的进到几何里）。
-func _hat_kind_area(kind: int) -> float:
-	var sq3: float = sqrt(3.0)
-	match kind:
-		GameConfig.HAT_TURTLE:
-			return 10.0 * sq3
-		GameConfig.HAT_SPECTRE:
-			return 3.0 * sq3 + 3.0
-		_:
-			return 8.0 * sq3
-
-
-## 基础瓦片模板：{pts: 14 点（环序）, bnd: 4 个「准边界点」}。
-## bnd 是替换系统用来对齐子块的 4 个关键角（沿用原码取的索引 1/3/9/13）。
-## `kind` 只改两组边长（见 `_hat_kind_lengths()`）；方向序列 `_HAT_EDGES` 三档共用 → 角谱恒等。
-func _hat_base(kind: int = 0) -> Dictionary:
-	var Ls: Array[float] = _hat_kind_lengths(kind)
-	var pts: Array[Vector2] = [Vector2.ZERO]
-	var cur := Vector2.ZERO
-	for e in _HAT_EDGES:
-		var L: float = Ls[0] if bool(e[0]) else Ls[1]
-		cur += Vector2(L, 0.0).rotated(-_HAT_ANG30 * float(int(e[1]) % 12))
-		pts.append(cur)
-	var bnd: Array[Vector2] = [pts[1], pts[3], pts[9], pts[13]]
-	return {"pts": pts, "bnd": bnd}
-
-
-## 两个原型：单块瓦片（H8）与「瓦片 + 其镜像」（H7）。
-## 镜像 = 沿 x 轴翻转再平移到与原瓦片贴合（原码 `bases()` 的 y/x[0]−y[5] 平移）。
-## ⚠️ 这里用的索引 5、以及 `bnd` 的 1/3/9/13 都是**组合口径**，与边长无关 ——
-##    三档能共用同一套替换系统正是因为这个（已用精确算术验证，见 `_hat_kind_lengths()` 上方）。
-func _hat_bases(kind: int = 0) -> Array:
-	var x: Dictionary = _hat_base(kind)
-	var xs: Array[Vector2] = x["pts"]
-	var y: Array[Vector2] = []
-	for i in range(xs.size() - 1, -1, -1):
-		y.append(Vector2(xs[i].x, -xs[i].y))
-	var d: Vector2 = xs[0] - y[5]
-	for i in y.size():
-		y[i] += d
-	var bnd: Array[Vector2] = [xs[1], xs[3], xs[9], xs[13]]
-	var yb: Array[Vector2] = [y[1], y[3], y[9], y[13]]
-	return [
-		{"pts": xs, "bnd": bnd},
-		{"subs": [{"pts": xs.duplicate(), "bnd": bnd}, {"pts": y, "bnd": yb}], "bnd": bnd},
-	]
-
-
-## 把一块子块整体「转 +30°·p 再平移 dx」，返回**全新**节点（绝不改原节点）。
-## 叶子（单帽，有 "pts"）与内部节点（复合块，有 "subs"）都走这里 —— 相当于原码的 copy()+mul()+add()。
-func _hat_xform(node: Dictionary, p: int, dx: Vector2) -> Dictionary:
-	var ang: float = _HAT_ANG30 * float(p % 12)
-	var sb: Array = node["bnd"]
-	var ob: Array[Vector2] = []
-	ob.resize(sb.size())
-	for i in sb.size():
-		ob[i] = (sb[i] as Vector2).rotated(ang) + dx
-	if node.has("pts"):
-		var src: Array = node["pts"]
-		var out: Array[Vector2] = []
-		out.resize(src.size())
-		for i in src.size():
-			out[i] = (src[i] as Vector2).rotated(ang) + dx
-		return {"pts": out, "bnd": ob}
-	var subs: Array = node["subs"]
-	var ns: Array = []
-	ns.resize(subs.size())
-	for i in subs.size():
-		ns[i] = _hat_xform(subs[i], p, dx)
-	return {"subs": ns, "bnd": ob}
-
-
-## 膨胀一层：返回 [H8', H7']（H7' = H8' 去掉最后摆的那一块）。
-func _hat_supers(subs: Array) -> Array:
-	var tiles: Array = [subs[0]]
-	for r in _HAT_RULES:
-		var src: Dictionary = subs[int(r[3])]
-		var p: int = int(r[0])
-		# 对齐点：把「子块转好之后的 pivot 点」搬到「已摆好的上一块的 anchor 点」上
-		var anchor_pt: Vector2 = tiles[tiles.size() - 1]["bnd"][int(r[2])]
-		var pivot_pt: Vector2 = (src["bnd"][int(r[1])] as Vector2).rotated(_HAT_ANG30 * float(p % 12))
-		tiles.append(_hat_xform(src, p, anchor_pt - pivot_pt))
-	# 新块的 4 个准边界点，沿用原码取的「第 1/2/4/6 块的边界点」
-	var bnd: Array[Vector2] = [
-		tiles[1]["bnd"][3], tiles[2]["bnd"][0], tiles[4]["bnd"][3], tiles[6]["bnd"][0]]
-	return [
-		{"subs": tiles, "bnd": bnd},
-		{"subs": tiles.slice(0, tiles.size() - 1), "bnd": bnd},
-	]
-
-
-func _hat_flatten(node: Dictionary, out: Array) -> void:
-	if node.has("pts"):
-		out.append(node["pts"])
-		return
-	for c in node["subs"]:
-		_hat_flatten(c, out)
-
-
-## 迭代 level 层后取 H8 支展平 → 池（每元素 = 一块瓦片的 14 点数组）。
-## `kind` 只影响边长，**不影响片数与顶点数**（精确算术已验证，见 `_hat_kind_lengths()` 上方）
-## → 池规模阶梯 8 / 55 / 377 / 2584 是三档共用的常数。
-func _hat_pool(level: int, kind: int = 0) -> Array:
-	var subs: Array = _hat_bases(kind)
-	for _i in level:
-		subs = _hat_supers(subs)
-	var out: Array = []
-	_hat_flatten(subs[0], out)
-	return out
-
-
-## ★★ 顶点合并（**容差判据，不是量化键**）。返回 {"ids": 每片一行全局顶点号, "reps": 代表点}。
-##
-## 为什么不能用「坐标量化成整数键」（2026-09-19 修掉的真 bug —— 用户报的「帽子盘有时候同色
-## 相邻棋子判为不连」就是它）：量化键要求同一个顶点的**两份拷贝落进同一个格子**。
-## 「步长 ≫ 误差」**并不够** —— 只要顶点真实位置压在格线附近，两份拷贝就会分别四舍五入到相邻
-## 两个格子 → 键不等 → 那条共享边从邻接里**静默消失**。而「压在格线附近」的概率恰好是
-## **偏差 / 步长**：level 4 偏差 2.39e-5、旧步长 5e-4 → **4.8% 每顶点**，2584 片 × 14 = 3.6 万个
-## 顶点里约 1700 个踩线 → 实测「未配对边」量化键报 2126 条、容差判据下真边界只有 1982 条
-## → **丢了 132 条内部边**。旧注释写的「16 倍余量」听着很安全，实际错误率接近 5%。
-## 池里丢掉的边是**固定的**，可每局的选区落在池的哪一块是随机的 → 有时落在盘内、有时落到选区
-## 外 → 表现成「**有时候**出现同色相邻棋子不连」。
-##
-## 治法和 `_kite_vid()` 一致：先按桶定位，再在 **3×3 邻桶**里做**距离判据**。这样与格线位置
-## 无关，不再依赖「误差有多大」这种运气。
-##
-## 桶号编码：偏移 2^20、进制 2^21 → 坐标量程 ±400（level 4 池约 ±160，bucket 索引 ±4e5）内
-## 不会撞键，键值 < 2^42。
-func _hat_vertex_ids(pool: Array, tol: float = _HAT_MERGE_TOL) -> Dictionary:
-	var inv: float = 1.0 / tol
-	var tol2: float = tol * tol
-	var reps: Array[Vector2] = []
-	var buckets: Dictionary = {}
-	var ids: Array = []
-	ids.resize(pool.size())
-	for i in pool.size():
-		var t: Array = pool[i]
-		var row: Array[int] = []
-		row.resize(t.size())
-		for k in t.size():
-			var v: Vector2 = t[k]
-			var bx: int = int(floor(v.x * inv))
-			var by: int = int(floor(v.y * inv))
-			var found := -1
-			for dx in [-1, 0, 1]:
-				if found >= 0:
-					break
-				for dy in [-1, 0, 1]:
-					var bk: int = (bx + dx + 1048576) * 2097152 + (by + dy + 1048576)
-					for rid in buckets.get(bk, []):
-						if (reps[int(rid)] as Vector2).distance_squared_to(v) <= tol2:
-							found = int(rid)
-							break
-					if found >= 0:
-						break
-			if found < 0:
-				found = reps.size()
-				reps.append(v)
-				buckets[(bx + 1048576) * 2097152 + (by + 1048576)] = [found]
-			row[k] = found
-		ids[i] = row
-	return {"ids": ids, "reps": reps}
-
-
-## 池内邻接：共享一条边（两端顶点**合并后同号**）的两片互为邻居。
-## 顶点合并走 `_hat_vertex_ids()`（容差判据，与格线无关）。这里是整个帽子盘邻接的**唯一真源**，
-## `generate_hat()` 只把池索引重映射到棋盘格号，绝不按坐标再算一遍（见那边的注释）。
-## `vd` 可由调用方传入（`generate_hat` 里「邻接」与「装配」要共用同一份合并结果，避免重复计算）。
-func _hat_pool_adj(pool: Array, vd: Dictionary = {}) -> Array:
-	var vids: Dictionary = vd if not vd.is_empty() else _hat_vertex_ids(pool)
-	var vid: Array = vids["ids"]
-	var em: Dictionary = {}
-	for i in pool.size():
-		var t: Array = vid[i]
-		var n: int = t.size()
-		for k in n:
-			var ka: int = int(t[k])
-			var kb: int = int(t[(k + 1) % n])
-			var key: String = "%d,%d" % [mini(ka, kb), maxi(ka, kb)]
-			if not em.has(key):
-				em[key] = []
-			(em[key] as Array).append(i)
-	var adj: Array = []
-	adj.resize(pool.size())
-	for i in pool.size():
-		adj[i] = []
-	for key in em:
-		var own: Array = em[key]
-		if own.size() == 2:      # 内部边恰好两片共享；边界边只有一片 → 不构成邻接
-			(adj[own[0]] as Array).append(own[1])
-			(adj[own[1]] as Array).append(own[0])
-	return adj
-
-
-func _hat_poly_center(pts: Array) -> Vector2:
-	var c := Vector2.ZERO
-	for p in pts:
-		c += p
-	return c / float(maxi(pts.size(), 1))
-
-
-## 种子试选用的**参考几何**：池的每片形心，**固定用帽子档（Tile(1,√3)）算**，与当前种类无关。
-##
-## ★ 为什么必须与种类无关：种子试选要按「几何紧致度」挑，而几何量本身随种类变（三种类边长不同）
-##   → 若用**当前种类**的形心，三档会各自挑出不同的种子片，自检 ⑥「同种子三档同构」随即变红
-##   （2026-09-19 实测）。改成「一律用帽子档的参考形心当评分几何」后，评分对所有种类**逐位相同**，
-##   而判据仍是真几何 → 既恢复盘面圆度、又守住 ⑥。
-##   池的片数与片序与种类无关（族体检 `hat_family_probe.py` 已证），所以池索引可直接对应。
-##   只在池层数变化时重建一次，之后缓存复用（首帧多花一次 _hat_pool，可忽略）。
-var _hat_ref_level: int = -1
-var _hat_ref_cents: Array[Vector2] = []
-
-
-func _hat_ref_centers(level: int) -> Array[Vector2]:
-	if _hat_ref_level != level or _hat_ref_cents.size() == 0:
-		var ref_pool: Array = _hat_pool(level, GameConfig.HAT_HAT)
-		var out: Array[Vector2] = []
-		out.resize(ref_pool.size())
-		for i in ref_pool.size():
-			out[i] = _hat_poly_center(ref_pool[i])
-		_hat_ref_cents = out
-		_hat_ref_level = level
-	return _hat_ref_cents
-
-
-## 参考瓦片面积 = **帽子档** 8√3（`_hat_kind_lengths()` 那族的面积真源）。
-## ★ 为什么固定读帽子档、不读 `GameConfig.hat_kind`：三种类的边长不同 ⇒ 同一个目标格数在
-##   三档下会量出不同的实心度 ⇒ 三档挑出**不同的种子片** ⇒ ⑥「同种子三档同构」当场红
-##   （与 `_hat_ref_centers()` 是同一个理由、同一条纪律）。
-func _hat_ref_tile_area() -> float:
-	return _hat_kind_area(GameConfig.HAT_HAT)
-
-
-## 种子片的**实心度**：以该片形心为心、面积恰为 `target × 参考瓦片面积` 的圆盘里，
-## 数一数池里有几片（形心落盘内）→ 除以 target。
-##   1.0 = 这个圆盘范围内池片一片不缺 ⇒ 长出来的盘面是**实心圆**；
-##   0.7~0.9 = 圆盘压在池的凹湾 / 内部空腔上 ⇒ 盘面被咬掉一口（用户的「缺角」）。
-## ★ 只用**参考形心**（`_hat_ref_centers()`）+ 参考面积 ⇒ 纯几何量但对三档逐位相同。
-## ★ 它是「种子评分」而不是「盘面判据」：`_hat_radial_pick()` 取的就是最近 target 片，
-##   与这个圆盘同源，所以种子实心度 ≈ 最终盘面的实心度（实测差 < 2%）。
-func _hat_solidity(rcents: Array, seed: int, target: int) -> float:
-	var n: int = rcents.size()
-	if target <= 0 or seed < 0 or seed >= n:
-		return 0.0
-	var r2: float = float(target) * _hat_ref_tile_area() / PI
-	var c: Vector2 = rcents[seed]
-	var cnt := 0
-	for i in n:
-		if (rcents[i] as Vector2).distance_squared_to(c) <= r2:
-			cnt += 1
-	return clampf(float(cnt) / float(target), 0.0, 1.0)
-
-
-## 固定档的「盘心片」：在离池形心最近的 `_HAT_SOLID_K` 片里挑**实心度最高**的那片
-## （并列取离形心更近的 ⇒ 完全确定、三档同构、两次生成逐位一致）。
-## ★ 为什么不再恒取「离形心最近那片」：池自身带空腔，池形心恰好骑在空腔边上 ⇒ 每局都是同一张
-##   被咬掉一口的盘。实测该池 64 片候选里实心度最高 100%、池心那片只有 ~82%。
-func _hat_solid_seed(rcents: Array, gc: Vector2, fallback: int, target: int) -> int:
-	var n: int = rcents.size()
-	if n <= 0:
-		return fallback
-	var order: Array[int] = []
-	order.resize(n)
-	for i in n:
-		order[i] = i
-	var d2: Array[float] = []
-	d2.resize(n)
-	for i in n:
-		d2[i] = (rcents[i] as Vector2).distance_squared_to(gc)
-	order.sort_custom(func(a: int, b: int) -> bool:
-		if not is_equal_approx(d2[a], d2[b]):
-			return d2[a] < d2[b]
-		return a < b)
-	var k: int = mini(_HAT_SOLID_K, n)
-	var best: int = int(order[0])
-	var best_s: float = -1.0
-	for j in k:
-		var cand: int = int(order[j])
-		var s: float = _hat_solidity(rcents, cand, target)
-		if s > best_s + 1e-6:
-			best_s = s
-			best = cand
-	return best
-
-
-## 从种子片 BFS 收 n_target 片（按共享边邻接）。返回池索引数组（恰好 n_target 个，除非池不够）。
-func _hat_bfs_pick(adj: Array, seed: int, n_target: int) -> Array:
-	var out: Array = [seed]
-	var seen: Dictionary = {seed: true}
-	var head := 0
-	while head < out.size() and out.size() < n_target:
-		var cur: int = out[head]
-		head += 1
-		for nb in adj[cur]:
-			if seen.has(nb):
-				continue
-			seen[nb] = true
-			out.append(nb)
-			if out.size() >= n_target:
-				break
-	return out
-
-
-## 池邻接的**去重版**：同一条直边被拆成两段时，同一对邻居会被记多次
-##（`_hat_pool_adj()` 是按「共享边」逐条记的，**故意不去重**，因为池的「每条边恰 2 片」审计
-##  要看原始配对）。但盘面邻接表是用 `.has(j)` 去重的 → **盘面度数是去重口径**。
-## ★ 任何「数邻居」的地方都必须用这一版：2026-09-19 实测，剔叶判定按原始条目数，
-##   把池里 14 号片的度 1 叶片（真邻居 {8,13,15} 只有 13 在选区内）误算成度 3
-##   （13 被记了 3 遍）→ 判定「没有叶片」→ 一次都没剔 → 那片「只有一口气」的格子留在盘面上。
-func _hat_adj_dedup(adj: Array) -> Array:
-	var out: Array = []
-	out.resize(adj.size())
-	for i in adj.size():
-		var seen: Dictionary = {}
-		var row: Array = []
-		for nb in adj[i]:
-			var u: int = int(nb)
-			if seen.has(u):
-				continue
-			seen[u] = true
-			row.append(u)
-		out[i] = row
-	return out
-
-
-## 选区圆底（**几何版**，2026-11-08 修「爱因斯坦盘的裁切不规整」）：
-## 按「瓦片形心到种子形心的距离」取最近 `n_target` 片 —— 这就是**离散圆盘**，
-## 各方向的边界半径一致 ⇒ 顶点凸包自然接近正圆，盘边不会再读成「歪多边形」。
-##
-## ★ 为什么不用 BFS 步数当圆底（原做法）：非周期密铺里**图距离 ≠ 几何距离**。
-##   帽子的池是 H8 树展平出来的、带细长触手与走廊 —— 顺着走廊走一步的几何长度可能是
-##   别处的两倍，于是「离种子 k 步」的等距线是个**歪掉的闭合圈**：走廊方向鼓出去、
-##   垂直方向缩进来。这正是用户看到的那块「不规整的裁切」（凹口 + 鼓包交替）。
-## ★ 距离一律用**帽子档参考形心**（`_hat_ref_centers()`）：与当前种类无关 ⇒ ⑥ 三档同构不破。
-## ★ 连通性：形心最近的 N 片在实操里几乎恒连通，但不做保证 —— 拿完立刻验一次
-##   「含种子的连通块是否 = N」，不足就从**贴着选区的前沿**按距离补（补出的仍是最近的那批）。
-func _hat_radial_pick(adj: Array, cents: Array, seed: int, n_target: int) -> Array:
-	var n: int = adj.size()
-	if n <= 0 or cents.size() != n or seed < 0 or seed >= n:
-		return []
-	var want: int = mini(n_target, n)
-	var c0: Vector2 = cents[seed]
-	# 按距离升序（并列用池索引 ⇒ 同种子逐位复现）
-	var order: Array[int] = []
-	order.resize(n)
-	for i in n:
-		order[i] = i
-	var dist2: Array[float] = []
-	dist2.resize(n)
-	for i in n:
-		dist2[i] = (cents[i] as Vector2).distance_squared_to(c0)
-	order.sort_custom(func(a: int, b: int) -> bool:
-		if not is_equal_approx(dist2[a], dist2[b]):
-			return dist2[a] < dist2[b]
-		return a < b)
-	var picked: PackedByteArray = PackedByteArray()
-	picked.resize(n)
-	picked.fill(0)
-	var out: Array = []
-	for k in want:
-		var v: int = order[k]
-		picked[v] = 1
-		out.append(v)
-	# 连通修补：只留含种子的块，然后从「贴着选区的未选片」里按距离补回同样多的片。
-	if _connected_block(adj, picked, seed) != want:
-		var reach: PackedByteArray = _reach_mask(adj, picked, seed)
-		out.clear()
-		for v in n:
-			if reach[v] == 1:
-				out.append(v)
-		picked.fill(0)
-		for v in out:
-			picked[int(v)] = 1
-		var head := 0
-		while out.size() < want:
-			var u: int = order[head]
-			head += 1
-			if head >= n:
-				break
-			if picked[u] == 1:
-				continue
-			var touch := false
-			for nb in adj[u]:
-				if picked[int(nb)] == 1:
-					touch = true
-					break
-			if not touch:
-				continue
-			picked[u] = 1
-			out.append(u)
-	return out
-
-
-## `picked` 里含 `seed` 的连通块大小（种子本身不在 `picked` 里时返回 0）。
-func _connected_block(adj: Array, picked: PackedByteArray, seed: int) -> int:
-	var seen: PackedByteArray = _reach_mask(adj, picked, seed)
-	var c := 0
-	for v in seen.size():
-		if seen[v] == 1:
-			c += 1
-	return c
-
-
-## `picked` 里从 `seed` 出发可达的掩码（BFS，只走 `picked == 1` 的片）。
-func _reach_mask(adj: Array, picked: PackedByteArray, seed: int) -> PackedByteArray:
-	var seen: PackedByteArray = PackedByteArray()
-	seen.resize(picked.size())
-	seen.fill(0)
-	if seed < 0 or seed >= picked.size() or picked[seed] == 0:
-		return seen
-	seen[seed] = 1
-	var q: Array[int] = [seed]
-	var head := 0
-	while head < q.size():
-		var cur: int = q[head]
-		head += 1
-		for nb in adj[cur]:
-			var u: int = int(nb)
-			if picked[u] == 1 and seen[u] == 0:
-				seen[u] = 1
-				q.append(u)
-	return seen
-
-
-## 池内「离 seed 几步」的距离场。随机档按**图的步数**限幅要用它 ——
-## 不能按坐标比例限：池形状不规则，坐标上的「半径内」可能已经在池外了。
-func _hat_dist_field(adj: Array, seed: int) -> Array[int]:
-	var dist: Array[int] = []
-	dist.resize(adj.size())
-	dist.fill(-1)
-	dist[seed] = 0
-	var q: Array[int] = [seed]
-	var head := 0
-	while head < q.size():
-		var cur: int = q[head]
-		head += 1
-		for nb in adj[cur]:
-			if dist[nb] < 0:
-				dist[nb] = dist[cur] + 1
-				q.append(nb)
-	return dist
-
-
-## 从已有的 `sel` 继续**贪婪补片**到 n_target 片：每步取「已在选区内邻居数最多」的前沿片；
-## 并列时离种子近者优先，再并列取「进入前沿更早」者（→ 同种子逐位复现，**全程无 rng 参与**）。
-## `banned` 里的池索引永不入选。
-##
-## ★ 补片为什么不接着 BFS 走：BFS 会顺着细长触手继续往外，等于把叶片换到更远处 —— 越修越糟。
-##   按「最被包围」补，补上来的片天然贴在已选区的凹处，既消掉叶片、又不把盘面拉长。
-func _hat_refill(adj: Array, sel: Array, n_target: int, dist: Array[int], banned: Dictionary) -> Array:
-	var n: int = adj.size()
-	if n <= 0:
-		return sel
-	var need: int = mini(n_target, n)
-	var picked: PackedByteArray = PackedByteArray()
-	picked.resize(n)
-	picked.fill(0)
-	var inflag: PackedByteArray = PackedByteArray()
-	inflag.resize(n)
-	inflag.fill(0)
-	# cnt[v] = v 在选区内已有几个邻居；ord[v] = v 进入前沿的序号（并列判据，避免用池索引）
-	var cnt: Array[int] = []
-	cnt.resize(n)
-	cnt.fill(0)
-	var ord: Array[int] = []
-	ord.resize(n)
-	ord.fill(0)
-	var ord_next := 0
-	var frontier: Array[int] = []
-	var out: Array = []
-	for v in sel:
-		var iv: int = int(v)
-		if iv < 0 or iv >= n or picked[iv] == 1:
-			continue
-		picked[iv] = 1
-		out.append(iv)
-	if out.is_empty():
-		return out
-	for v in out:
-		for nb in adj[int(v)]:
-			var u: int = int(nb)
-			if picked[u] == 1:
-				continue
-			cnt[u] += 1
-			if inflag[u] == 0 and not banned.has(u):
-				inflag[u] = 1
-				ord[u] = ord_next
-				ord_next += 1
-				frontier.append(u)
-	while out.size() < need and not frontier.is_empty():
-		var best_fi := -1
-		var best_v := -1
-		var bc := -1
-		var bd := 0x7FFFFFFF
-		var bo := 0x7FFFFFFF
-		for fi in frontier.size():
-			var v: int = frontier[fi]
-			if picked[v] == 1 or cnt[v] <= 0:
-				continue          # 已入选 / 被剔除后降到 0（跟选区连都连不上，绝不能收）
-			var c: int = cnt[v]
-			var dd: int = dist[v] if dist.size() > 0 else 0
-			var better := false
-			if c > bc:
-				better = true
-			elif c == bc:
-				if dd < bd:
-					better = true
-				elif dd == bd and ord[v] < bo:
-					better = true
-			if better:
-				bc = c
-				bd = dd
-				bo = ord[v]
-				best_v = v
-				best_fi = fi
-		if best_fi < 0:
-			break                 # 前沿全是「连不上」的 → 池被 banned 切断了，收工
-		# 从 frontier 换位删除（顺序不影响结果：排序键与下标无关，确定性由键保证）
-		frontier[best_fi] = frontier[frontier.size() - 1]
-		frontier.pop_back()
-		inflag[best_v] = 0
-		picked[best_v] = 1
-		out.append(best_v)
-		for nb in adj[best_v]:
-			var u: int = int(nb)
-			if picked[u] == 1:
-				continue
-			cnt[u] += 1
-			if inflag[u] == 0 and not banned.has(u):
-				inflag[u] = 1
-				ord[u] = ord_next
-				ord_next += 1
-				frontier.append(u)
-	return out
-
-
-## 收 n_target 片：**BFS 圆底 + 剔叶片修补**。
-##
-## ★ 为什么要修补（2026-09-19 用户报「边界有一个格子只有一口气」）：
-##   普通 BFS 是「按离种子几步切一刀」，而池是 H8 树展平出来的、带**细长触手** → 球的最外那层
-##   正好切在触手尖上，触手尖在这张密铺里本来就只有 1 个邻居 → 收进盘的那片**度数 = 1**：
-##   初始只有一口气，唯一邻居一落子它就无气被提（等于白送一手，盘面还长毛刺很难看）。
-##   ⇒ 反复「剔掉度数 ≤1 的叶片 → 从凹处补回同样多的片」，直到最小度 ≥2（最多 8 轮）。
-##
-## ★ 为什么不整盘改用「贪婪长胖」（试过，实测更差）：
-##   贪婪长胖（每步取邻居最多的前沿片）确实能消灭叶片，但它的并列判据落在池索引上，而池索引
-##   （H8 展平序）在空间上有方向性偏置 → 选区长成扇形：实测长宽比峰 1.13 → **1.37**、
-##   填充谷 0.69 → 0.65。BFS 圆底 + 只修补叶片才能两全（叶片消掉、圆度保留）。
-##
-## ★ 传进来的 `adj` 必须是**去重版**（`_hat_adj_dedup()`）—— 否则「同一条直边被拆成两段」
-##   会让同一对邻居被数多次，度 1 的叶片被误算成度 3，剔叶判定直接致盲（2026-09-19 实测）。
-## ★ 只用**纯组合量**（图距离 / 邻居计数 / 前沿进入序），一律不碰坐标 ——
-##   否则三种类会因几何不同而挑出不同的种子片/选区，自检 ⑥「同种子三档同构」就站不住。
-## 若某轮补不回 n_target（banned 把池切小了），**撤回该轮**并收工 —— 宁可留一片叶片，
-## 也不让盘面凭空缺一块（缺块会让格数断言与形状体检双双失真）。
-func _hat_grow_pick(adj: Array, seed: int, n_target: int, dist: Array[int], cents: Array = []) -> Array:
-	var banned: Dictionary = {}
-	# 圆底走**几何圆盘**（`_hat_radial_pick()`）；拿不到参考形心或自检要求 BFS 档时退回 BFS 球。
-	var sel: Array = _hat_bfs_pick(adj, seed, n_target) \
-		if (cents.size() != adj.size() or _hat_radial_mode == 1) \
-		else _hat_radial_pick(adj, cents, seed, n_target)
-	if sel.size() < n_target:
-		sel = _hat_bfs_pick(adj, seed, n_target)
-	for _pass in 8:
-		var in_sel: PackedByteArray = PackedByteArray()
-		in_sel.resize(adj.size())
-		in_sel.fill(0)
-		for v in sel:
-			in_sel[int(v)] = 1
-		var leaves: Array = []
-		for v in sel:
-			var iv: int = int(v)
-			# ★ 种子片**不豁免**：它若恰好也是叶片（种子落在池的触手尖上），照样要剔 ——
-			#   `_hat_refill()` 能从剩下的选区接着补，不需要种子在最终选区里。
-			var d := 0
-			for nb in adj[iv]:
-				if in_sel[int(nb)] == 1:
-					d += 1
-			if d <= 1:
-				leaves.append(iv)
-		if leaves.is_empty():
-			break
-		var kept: Array = []
-		for v in sel:
-			if not leaves.has(int(v)):
-				kept.append(int(v))
-		if kept.is_empty():
-			break                        # 全盘都是叶片（盘太小）→ 没得剔，收工
-		for lv in leaves:
-			banned[int(lv)] = true
-		_hat_trim_passes += 1
-		_hat_trim_banned += leaves.size()
-		var trial: Array = _hat_refill(adj, kept, n_target, dist, banned)
-		if trial.size() < n_target:
-			for lv in leaves:
-				banned.erase(int(lv))
-			_hat_trim_aborted = 1
-			break
-		sel = trial
-	# 选区平滑（2026-09-20 用户报「随机盘不圆、有的缺个口子」）：等量换片填凹口 / 削凸角。
-	# 只用图量、格数不变；关掉必须变差 —— 阴性对照见 --hattest ⑤。
-	if _hat_round_mode == 0:
-		sel = _hat_round_sel(adj, sel, banned)
-	return sel
-
-
-## 等量换片**最小化周长**的局部搜索 —— 每轮全池找一对「换入 u / 换出 b」，
-## 要求「换完之后选区的边界边数（= 周长）**严格减少**」：凹口被逐层填平、凸角被削圆，
-## **格数始终不变**，且不求助于任何坐标量。
-##
-## ★★ 判据必须带**总度数**（2026-11-08 修「爱因斯坦盘偶发被咬掉一口」）：
-##   设选区 S 的周长（边界边数）B，则 ∑_{v∈S} deg(v) = 2·E_in + B。换出 b 换入 u 后
-##      ΔB = (deg(u) − deg(b)) − 2·(deg_in(u) − deg_in(b))
-##   旧判据只看后一项（deg_in 差 ≥ 1）⇒ 把一个 **6 气的外圈空点**换进来、把一个
-##   **2 气的边界片**换出去时，ΔB = (6−2) − 2·(3−2) = **+2**：判据说"赚了"，周长反而涨了。
-##   于是循环永远"有净赚"、一路换到 guard 耗尽（实测中等档 8×169 = 1352 次全用光，
-##   而大档只换 8 次就收敛）—— 停下来的形状是这堆无意义换片的随机中间态：
-##   盘面边缘被啃掉一块、整体明显不均匀。这正是那个"偶发"症状。
-##   现在用 score(v) = 2·deg_in(v) − deg_tot(v)，ΔB = −(score(u) − score(b))，
-##   要求 score(u) > score(b) ⇒ 周长**单调**下降 ⇒ 必然收敛到局部最优。
-## ★ 连通性保护：换出前 BFS 验证「选区 − {b} + {u}」仍连通，不行就把 b 拉进保护名单重找。
-## ★ 三档同构：只用去重邻接表 / 邻居计数 / 池索引 —— 池拓扑与种类无关，
-##   同种子三档换出的片逐位相同（--hattest ⑥ 不受影响）。
-func _hat_round_sel(adj: Array, sel: Array, banned: Dictionary) -> Array:
-	var n: int = adj.size()
-	if n <= 0 or sel.size() < 7:
-		return sel
-	var picked: PackedByteArray = PackedByteArray()
-	picked.resize(n)
-	picked.fill(0)
-	var out: Array = []
-	for v in sel:
-		var iv: int = int(v)
-		if iv >= 0 and iv < n and picked[iv] == 0:
-			picked[iv] = 1
-			out.append(iv)
-	if out.size() < 7:
-		return out
-	# deg_in[v] = v 的邻居里在选区内的个数（换片时增量维护）
-	var deg_in: PackedInt32Array = PackedInt32Array()
-	deg_in.resize(n)
-	deg_in.fill(0)
-	for v in n:
-		var d := 0
-		for nb in adj[v]:
-			if picked[int(nb)] == 1:
-				d += 1
-		deg_in[v] = d
-	var protect: Dictionary = {}
-	# deg_tot[v] = v 的总度数（= 池内邻居数，恒定）—— 判据必须带上它，见下面那段长注释。
-	var deg_tot: PackedInt32Array = PackedInt32Array()
-	deg_tot.resize(n)
-	for v in n:
-		deg_tot[v] = (adj[v] as Array).size()
-	var guard := 8 * out.size()
-	while guard > 0:
-		guard -= 1
-		var bu := -1
-		var su := -2147483648
-		var bb := -1
-		var sb := 2147483647
-		for v in n:
-			# 周长变化 ΔB = 【(deg(u) − deg(b)) − 2·(deg_in(u) − deg_in(b))】=−(score(u) − score(b))，
-			# 其中 score(v) = 2·deg_in(v) − deg_tot(v)。要周长**严格下降**（ΔB ≤ −1）⇔ score(u) > score(b)。
-			var s: int = 2 * deg_in[v] - deg_tot[v]
-			if picked[v] == 1:
-				if s < sb and not protect.has(v):
-					sb = s
-					bb = v
-			elif not banned.has(v) and s > su:
-				su = s
-				bu = v
-		if bu < 0 or bb < 0 or su - sb < 1:
-			break                      # 没有净赚的配对 → 已到局部最优（紧致形）
-		# 试换：先验连通（b 是割点的话这颗 b 不能换出）
-		picked[bb] = 0
-		picked[bu] = 1
-		var seen: Dictionary = {bu: true}
-		var st: Array[int] = [bu]
-		var head := 0
-		while head < st.size():
-			var cur: int = st[head]
-			head += 1
-			for nb in adj[cur]:
-				var u2 := int(nb)
-				if picked[u2] == 1 and not seen.has(u2):
-					seen[u2] = true
-					st.append(u2)
-		if seen.size() < out.size():
-			picked[bb] = 1             # 换出会切断 → 撤回，这颗 b 本轮保护
-			picked[bu] = 0
-			protect[bb] = true
-			if protect.size() >= 16:
-				break
-			continue
-		# 提交：增量维护 deg_in
-		for nb in adj[bb]:
-			deg_in[int(nb)] -= 1
-		for nb in adj[bu]:
-			deg_in[int(nb)] += 1
-		for i in out.size():
-			if int(out[i]) == bb:
-				out[i] = bu
-				break
-		_hat_round_swaps += 1
-		protect.clear()
-	return out
-
-
-## 选区总入口：正常走「BFS 圆底 + 剔叶片」；`_hat_pick_mode == 1` 时走**裸 BFS**（只给自检做阴性对照）。
-func _hat_pick(adj: Array, seed: int, n_target: int, dist: Array[int], cents: Array = []) -> Array:
-	if _hat_pick_mode == 1:
-		return _hat_bfs_pick(adj, seed, n_target)
-	return _hat_grow_pick(adj, seed, n_target, dist, cents)
-
-
-## `in_sel` 标记的池子集有几个连通块（削峰的连通闸用；只数被标记的那些片）。
-func _hat_sel_components(adj: Array, in_sel: PackedByteArray) -> int:
-	var seen: PackedByteArray = PackedByteArray()
-	seen.resize(in_sel.size())
-	seen.fill(0)
-	var comps: int = 0
-	var stack: Array[int] = []
-	for v in in_sel.size():
-		if in_sel[v] == 0 or seen[v] == 1:
-			continue
-		comps += 1
-		seen[v] = 1
-		stack.append(v)
-		while stack.size() > 0:
-			var x: int = stack.pop_back()
-			for nb in adj[x]:
-				var u: int = int(nb)
-				if in_sel[u] == 1 and seen[u] == 0:
-					seen[u] = 1
-					stack.append(u)
-	return comps
-
-
-## 削峰：抠掉「气数最多、且抠完不会让**任何**邻居跌破 `floor_deg`」的落子点。
-##
-## 输入输出都是**池索引数组**，`adj` 必须是去重版池邻接（`_hat_adj_dedup()`）。
-## 只用组合量（度数 / 池索引 / 图 BFS）⇒ 三档抠出的洞**逐位相同**（与 ②⑥ 同一条纪律）。
-##
-## 为什么这样抠（实测见 `hat_peak_trim` 那组 @export 注释 + 工作区脚本 `_trim_tradeoff.py`）：
-##   · 贪心「先抠当前度数最大的」⇒ 抠掉的全是 6 气点（盘里占 42%，就是四方盘的「十字路口」）；
-##   · 每抠一个，它的邻居各 -1 气 ⇒ 后抠的会自然散开；**外加硬约束「洞不许相邻」**
-##     （2026-11-09，见下面 `trimmed` 那段：相邻的两个洞没法被「均分」补干净，会留细缝）；
-##   · 一旦某个 6 气点周围贴着 4 气点，抠它就把邻居压成 3 气 ⇒ 被 `floor_deg` 挡掉。
-##     这正是「6 气点清不干净」的原因：85 个里只有 33 个静态可抠，最终抠掉约 15 个（剩 10%）。
-## ★ 末尾自带连通闸：抠完若裂成多块就**整体回退** —— 宁可这盘没削峰，也不给一盘碎棋
-##   （实测 5 颗种子 18/18 次抠点后连通块恒 1、且原盘本来没有割点，闸几乎不会响）。
-func _hat_peak_trim(adj: Array, sel: Array, floor_deg: int, min_deg: int, max_frac: float) -> Array:
-	var n_in: int = sel.size()
-	if n_in <= 8 or max_frac <= 0.0:
-		return sel
-	var in_sel: PackedByteArray = PackedByteArray()
-	in_sel.resize(adj.size())
-	in_sel.fill(0)
-	for v in sel:
-		in_sel[int(v)] = 1
-	var deg: PackedInt32Array = PackedInt32Array()
-	deg.resize(adj.size())
-	deg.fill(0)
-	for v in sel:
-		var iv: int = int(v)
-		var d := 0
-		for nb in adj[iv]:
-			if in_sel[int(nb)] == 1:
-				d += 1
-		deg[iv] = d
-	var cap: int = int(floor(float(n_in) * max_frac))
-	var removed: int = 0
-	# ★★ 2026-11-09：「洞**不许相邻**」—— 这一条是「均分」能补干净的前提。
-	#   为什么（用栅格探针抓到的细缝）：`_hat_fill_holes()` 的把戏是「把邻居顶点环上那段
-	#   洞边界换成洞的形心」⇒ 只有当洞的**每个**邻居都还在选区里时，扇形们才恰好把洞铺满。
-	#   两个洞相邻 ⇒ 它们之间的那段边界谁也不认领 ⇒ 原地留一条**细长缝**（实测 0.2 片面积，
-	#   截图放大才看得见，但正是用户会盯着看的那种"棋盘上有道缝"）。
-	#   旧注释里「后抠的会自然散开（实测最近两洞相距 2 步）」只是 floor_deg 的副作用，
-	#   没有硬保证；这里改成硬约束：邻居里只要有一个已经被抠，就不再抠它。
-	var trimmed: PackedByteArray = PackedByteArray()
-	trimmed.resize(adj.size())
-	trimmed.fill(0)
-	while removed < cap:
-		var best: int = -1
-		var best_d: int = -1
-		for k in sel.size():
-			var v: int = int(sel[k])
-			if in_sel[v] == 0:
-				continue
-			var dv: int = deg[v]
-			if dv < min_deg:
-				continue
-			var safe: bool = true
-			for nb in adj[v]:
-				var u: int = int(nb)
-				if trimmed[u] == 1:
-					safe = false
-					break
-				if in_sel[u] == 1 and deg[u] - 1 < floor_deg:
-					safe = false
-					break
-			if not safe:
-				continue
-			if dv > best_d:          # 并列取先到的（sel 顺序确定 ⇒ 同种子逐位可复现）
-				best_d = dv
-				best = v
-		if best < 0:
-			break                    # 没有安全候选 → 削到顶了
-		in_sel[best] = 0
-		trimmed[best] = 1
-		removed += 1
-		for nb in adj[best]:
-			var u: int = int(nb)
-			if in_sel[u] == 1:
-				deg[u] -= 1
-	if removed <= 0:
-		return sel
-	if _hat_sel_components(adj, in_sel) != 1:
-		return sel                   # 裂了 → 整体回退
-	var out: Array = []
-	for v in sel:
-		if in_sel[int(v)] == 1:
-			out.append(int(v))
-	return out
-
-
-# ---------------- 削峰洞「均分给相邻格」（Voronoi 切分 + 布尔并集）----------------
-##
-## 为什么要有这一步（2026-11-05 用户「洞都不算好看」）：只要洞还在，它就一定难看 ——
-## 洞的形状就是帽子瓦片本身（不规则、尖角多、细腰），平涂 / 淡色 / 镂空 / 分层渐隐只是
-## 换成另一种难看（五版目检记录见 `hat_peak_hole_style` 的注释）。
-## 用户提的办法（均分给邻居）在几何上完全成立，已用独立原型验证（工作区
-## `爱因斯坦瓦片参考/_均分原型.py`、`_均分预览2.py`）：
-##   ① 帽子瓦片对**顶点平均形心是星形** ⇒ 扇形/中垂线切分都不会伸到瓦片外；
-##   ② 切出来的块与邻居做并集后**全部是简单多边形**（无自交）；
-##   ③ 面积守恒：块面积合计 == 洞面积（实测 26 个 5/6 度洞，逐位相等）。
-## 结果：盘面上**没有洞**，原地只留下像细胞边界的接缝（两侧同色棋子时接缝自动不画）。
-## 代价：被并的邻居格子面积 +8%~26%（一块瓦片的面积被 5~6 个邻居按中垂线分掉）。
-##
-## 切法选 Voronoi（离哪个邻居格心最近归谁）而不是「扇形汇聚到洞心」：扇形会让 5~6 条线
-## 交于一点，目检是个明显的「星芒」焦点；Voronoi 的边界是邻居格心连线的中垂线，不汇聚，像细胞。
-
-func _poly_abs_area(poly: PackedVector2Array) -> float:
-	var s := 0.0
-	var n: int = poly.size()
-	for i in n:
-		s += poly[i].cross(poly[(i + 1) % n])
-	return absf(s) * 0.5
-
-
-## 当前盘面所有格子的面积之和（原始坐标，含均分后的膨胀）。
-func _hat_area_sum() -> float:
-	var acc := 0.0
-	for i in tiles.size():
-		var poly := PackedVector2Array()
-		for vi in tiles[i]:
-			poly.push_back(vertices[int(vi)])
-		acc += _poly_abs_area(poly)
-	return acc
-
-
-## 顶点索引 upsert（容差判据，照 `_hat_vertex_ids()` 的做法：量化桶 + 3×3 邻域距离）。
-## ★ 为什么必须去重：`_rebuild_edge_map()` 靠「两端顶点索引对」认共享边 ——
-##   同一个几何点若在两个多边形里拿到两个不同索引，那条边就配不上 ⇒
-##   「同色相邻棋子不画共享边」静默失效，`_adj_edge_consistency()` 也会红。
-func _peak_vertex_id(p: Vector2, buckets: Dictionary, inv: float, tol2: float) -> int:
-	var bx: int = int(floor(p.x * inv))
-	var by: int = int(floor(p.y * inv))
-	for dx in [-1, 0, 1]:
-		for dy in [-1, 0, 1]:
-			for rid in buckets.get(str(bx + dx) + "," + str(by + dy), []):
-				if (vertices[int(rid)] as Vector2).distance_squared_to(p) <= tol2:
-					return int(rid)
-	var nid: int = vertices.size()
-	vertices.append(p)
-	var bk: String = str(bx) + "," + str(by)
-	if not buckets.has(bk):
-		buckets[bk] = []
-	(buckets[bk] as Array).append(nid)
-	return nid
-
-
-
-## 把每个洞切成扇形，并进各自的邻居 —— **直接在顶点环里替换**，不经过任何布尔运算。
-##
-## 做法（一步到位，且顶点索引天然一致）：
-##   1. 先把洞的顶点索引做成集合 `hset`；
-##   2. 对每个邻居格，把它自己环上的顶点按「是否落在洞边界上」标记（就是 `hset.has(索引)`）；
-##   3. 环上连续的一段 true = 它与洞共享的那条边界；把**段内部**的顶点整段换成洞的形心 c，
-##      两端保留（保留端点才面积守恒：p→a→c→b→q 比 p→a→…→b→q 多出来的正是扇形 (a,c,b)）；
-##   4. 段长 1 就不用动（那个点只是与洞相切，没有面积可分）。
-##
-## 结果：盘面上**没有洞**，原地只留下从洞的形心放射出去的几条分割线
-## （相邻两格同色棋子时那条线不画 —— 由 `_drawn_edge_segments()` 的同色规则自动处理）。
-##
-## ★ 为什么不用 Clipper 布尔并集（那版面积 0.000% 守恒、但索引对不上）：`Geometry2D.merge_polygons()`
-##   会把**共线点精简掉**，于是并过的那几格变成 12 点、邻居仍是 14 点 ⇒ 共享边的端点索引对不上 ⇒
-##   `_edge_shared_between()` 报「邻接却不共边」（实测 7 对；整盘统一去共线反而变 37 对，
-##   因为「某个点算不算共线」本身就是局部判据，两侧看法不同）。
-##   手工替换只用**已有索引**、不产生新坐标，两侧必然一致。
-## ★ 也不用 Voronoi 切分：它不保证每块贴住自己那条边（边的一端可能更靠近别的邻居格心）。
-func _hat_fill_holes(padj_u: Array, sel: Array, holes: Array) -> int:
-	if holes.is_empty() or holes.size() != _hat_peak_holes.size():
-		return 0
-	var gidx: Dictionary = {}
-	for k in sel.size():
-		gidx[int(sel[k])] = k
-	var inv: float = 1.0 / _HAT_MERGE_TOL
-	var tol2: float = _HAT_MERGE_TOL * _HAT_MERGE_TOL
-	var buckets: Dictionary = {}
-	for i in vertices.size():
-		var p: Vector2 = vertices[i]
-		var bk: String = str(int(floor(p.x * inv))) + "," + str(int(floor(p.y * inv)))
-		if not buckets.has(bk):
-			buckets[bk] = []
-		(buckets[bk] as Array).append(i)
-	var filled: int = 0
-	for hi in holes.size():
-		var ih: int = int(holes[hi])
-		var hids: Array = _hat_peak_holes[hi]
-		var n: int = hids.size()
-		if n < 3:
-			continue
-		var hc := Vector2.ZERO
-		var hset: Dictionary = {}
-		for vi in hids:
-			hset[int(vi)] = true
-			hc += vertices[int(vi)]
-		hc /= float(n)
-		var c_id: int = _peak_vertex_id(hc, buckets, inv, tol2)
-		for nb in padj_u[ih]:
-			if not gidx.has(int(nb)):
-				continue
-			var g: int = int(gidx[int(nb)])
-			var tv: Array = tiles[g]
-			var m: int = tv.size()
-			var onb: Array = []
-			var any_on := false
-			for k in m:
-				var is_on: bool = hset.has(int(tv[k]))
-				onb.append(is_on)
-				any_on = any_on or is_on
-			if not any_on:
-				continue
-			# 找一个不在洞边界上的起点，好把环"拉直"处理（段就不会跨环首尾）
-			var start0 := -1
-			for k in m:
-				if not bool(onb[k]):
-					start0 = k
-					break
-			if start0 < 0:
-				_hat_peak_merge_bad += 1     # 整个环都贴在洞上（退化）
-				continue
-			var res: Array[int] = []
-			var q: int = 0
-			while q < m:
-				var idx: int = posmod(start0 + q, m)
-				if not bool(onb[idx]):
-					res.append(int(tv[idx]))
-					q += 1
-					continue
-				var s2: int = q
-				while q < m and bool(onb[posmod(start0 + q, m)]):
-					q += 1
-				if q - s2 >= 2:
-					# 段内部换成形心，两端保留
-					res.append(int(tv[posmod(start0 + s2, m)]))
-					res.append(c_id)
-					res.append(int(tv[posmod(start0 + q - 1, m)]))
-					filled += 1
-				else:
-					res.append(int(tv[posmod(start0 + s2, m)]))
-					_hat_peak_merge_bad += 1  # 只与洞相切（段长 1），没有面积可分
-			if res.size() >= 3:
-				tiles[g] = res
-				if not _hat_peak_filled_gs.has(g):
-					_hat_peak_filled_gs.append(g)
-	return filled
-
-
-## ★★ 均分洞之后**把邻接补齐**（2026-11-09 用户报障的修复）。
-##
-## 问题（实测 258 格 / 抠 20 格）：`adjacency` 是第 4 步按**池邻接**建的，而那一步在均分**之前**
-## ⇒ 均分给每个邻居往洞形心伸的辐条（`_hat_fill_holes()` 的 `[first, 形心, last]`）让洞周围
-## 两两邻居**在几何上真的共边了**，但邻接里没有它们 —— 实测 **15 对**。
-## 后果有两个方向，都很脏：
-##   · 玩家看到两块同色棋子在洞周围连成一片，规则却不认（不共气、不吃子）；
-##   · `_rebuild_edge_map()` 按 `adjacency` 反查「对面是谁」⇒ 这批新边查不到 ⇒ 被当**外边界描边**
-##     ⇒ 同一批位置又变成「同色相邻之间一道缝」（2026-09-19 那个症状）。
-##
-## 修法：只对**均分动过的格**两两做几何判定（`_edge_shared_between`，与 `_rebuild_edge_map` 同源的
-## 顶点号口径），缺的补进 `adjacency`。**不重算全盘邻接** —— 那样会重新踩「按坐标重算邻接 ⇒
-## 容差踩格线 ⇒ 丢边」的老坑（`generate_hat` 第 4 步那段注释）。两两上限 |G|²（实测 G ≤ 洞数×6），
-## 判定本身是整型顶点对比，生成期一次性开销可忽略。
-##
-## 返回补进去的对数（= 补之前 `_adj_edge_reverse_missing()` 的值 ⇒ 补完它必须为 0）。
-func _hat_adj_sync_filled() -> int:
-	var added := 0
-	var gs: Array = _hat_peak_filled_gs
-	for a in gs.size():
-		var i: int = int(gs[a])
-		for b in range(a + 1, gs.size()):
-			var j: int = int(gs[b])
-			if (adjacency[i] as Array).has(j):
-				continue
-			if not _edge_shared_between(tiles[i], tiles[j]):
-				continue
-			(adjacency[i] as Array).append(j)
-			(adjacency[j] as Array).append(i)
-			added += 1
-	_hat_adj_sync_added = added
-	return added
-
-
-## 清空 + 置「当前是帽子盘」标志（固定档与随机档共用，保证两条路径状态完全一致）
-func _hat_clear() -> void:
-	vertices.clear()
-	adjacency.clear()
-	board.clear()
-	tiles.clear()
-	tile_colors.clear()
-	_hat_peak_holes.clear()
-	_hat_sel_pool_idx.clear()
-	_hat_peak_filled_gs.clear()
-	_hat_adj_sync_added = 0
-	_cube_star_tiles.clear()
-	_is_cube = false
-	_is_kite = false
-	_is_snow = false
-	_is_hat = true
-
-
-## 爱因斯坦盘（帽子家族：帽子 / 海龟 / 幽灵）生成。三种类共用同一套装配，只差两组边长
-##（见 `_hat_kind_lengths()`）；同一档内固定盘与随机盘再差两点：
-##   ① **种子片**：固定档恒取「离池形心最近那片」（→ 同一档每次一模一样）；
-##      随机档在「离形心 t 步」的环上随机取一片（t 由池半径与目标格数算出，保证 BFS 球放得下）。
-##   ② **整盘朝向**：随机档再转一个随机角（<30°，密铺 12 重对称 → 转 30° 即覆盖全部不同朝向）。
-func generate_hat() -> void:
-	var t0: int = Time.get_ticks_msec()
-	_hat_clear()
-	var kind: int = GameConfig.hat_kind
-	_hat_kind_used = kind
-	var is_rand: bool = _is_random_board()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = _rand_seed
-	var target: int = _hat_target
-	if is_rand:
-		# ★ 2026-11-07：菜单已删「爱因斯坦随机」项；下面这档只服务旧 RANDOM / CLI / AI 仪器
-		#   旧 RANDOM 档仍用爱因斯坦专用窗口（hat_rand_tiles 240~300）——
-		#   **旧口径一个字不动**（`--randtest` 的帽子区间判据就是按它写的）。
-		target = _random_shape_target(rng) if _rand_target_override > 0 \
-			else maxi(20, hat_rand_tiles + rng.randi_range(-random_tile_jitter, random_tile_jitter))
-		_rand_target = target
-
-	# 1) 池 + 池内邻接 + 池形心（池的**片数与拓扑与种类无关**，只有坐标被边长线性缩放）
-	var pool: Array = _hat_pool(_hat_pool_level, kind)
-	_hat_pool_size = pool.size()
-	# 顶点合并只做一次，「邻接」与「装配」共用同一份结果（两份口径 = 当年那个 bug 的温床）
-	var vd: Dictionary = _hat_vertex_ids(pool)
-	var padj: Array = _hat_pool_adj(pool, vd)
-	# ★ 选区侧一律用**去重版**：盘面邻接表是去重口径（`.has(j)`），若选区侧数原始条目，
-	#   两套口径就会在「同一条直边被拆成两段」的片上分叉 → 度数判定失效（见 `_hat_adj_dedup()`）。
-	var padj_u: Array = _hat_adj_dedup(padj)
-	# ★ 形心一律取自**帽子档的参考几何**（`_hat_ref_centers()`）：与当前种类无关 →
-	#   「中心片 + 环 + 种子评分」对三档逐位相同，这正是 ⑥ 的根据。
-	#   （族体检已证池的片数与片序与种类无关，故池索引可直接对应；尺寸不符时退回本盘形心兜底。）
-	var rcents: Array[Vector2] = _hat_ref_centers(_hat_pool_level)
-	if rcents.size() != pool.size():
-		var fb: Array[Vector2] = []
-		fb.resize(pool.size())
-		for i in pool.size():
-			fb[i] = _hat_poly_center(pool[i])
-		rcents = fb
-	var gc := Vector2.ZERO
-	for i in pool.size():
-		gc += rcents[i]
-	gc /= float(maxi(pool.size(), 1))
-	var center_tile := 0
-	var best := INF
-	for i in rcents.size():
-		var d: float = (rcents[i] as Vector2).distance_squared_to(gc)
-		if d < best:
-			best = d
-			center_tile = i
-	# ★★ 2026-11-09：中心片改由**实心度**挑（`_hat_solid_seed()`），不再恒取「离池形心最近那片」。
-	#   根因（用户从 9 月起反复报的「棋盘缺角 / 左上角空了一块」）：
-	#   池是 H8 替换树的展平，**它自己带深凹湾**（实测 level 4 池有一条空腔从边界一直伸到离形心
-	#   几十个单位处）。旧口径恒把盘心放在池形心上 ⇒ 每张盘都恰好骑在那条空腔上 ⇒ 盘面被咬掉
-	#   一大口，而且**固定档每一局都一模一样**（主菜单背景盘也是同一颗种子长出来的，所以最显眼）。
-	#   实测（工作区栅格探针 `_poly_probe.py` + `_overlay.py`）：池心 12 片的实心度只有 73~87%，
-	#   而池里存在 100% 的实心种子（离形心排名 1 / 14 / 47，三档各自都有）。
-	center_tile = _hat_solid_seed(rcents, gc, center_tile, target)
-
-	# 2) 种子片
-	var seed_tile: int = center_tile
-	# 「离中心片几步」的距离场：贪婪长胖的并列判据要用它；随机档的内环候选也按它限幅。
-	# ★ 必须在 `if is_rand` 之外先算好 —— 固定档不消耗 rng，两条路径的随机数流仍然一致。
-	var dc: Array[int] = _hat_dist_field(padj_u, center_tile)
-	# ★★ 2026-11-09：「圆」不够，还得「实」—— 见 `_hat_solidity()` / `_hat_solid_seed()`。
-	#   评分 = 实心度 − 0.25×长宽比超量 ⇒ 实心优先、同实心时取更圆的。
-	# ★★★ 2026-11-09（`--randtest` 抓捕）：候选池从「内环一小撮」放宽到
-	#   「池内 dc ≤ 0.6·最远距离」，抽数 12+12 两轮 → 16 抽一轮。
-	#   为什么必须改 —— 旧口径算出来的环是 `dc ∈ [cap2/2, cap2]`，而 cap2 = 0.45·max_d − r_est，
-	#   池 2584 片时 max_d≈35、r_est≈13 ⇒ **cap2≈2**，环只剩 `dc ∈ [1,2]`（十几片）。
-	#   12 颗种子各抽 12 次，必有重复 ⇒ 实测 `--randtest`「互不相同 11/12」（两颗种子抽到同一片
-	#   种子片 ⇒ 拓扑完全相同；朝向不同不进指纹）。放宽后候选池 ≈ 池的 6~7 成，碰撞概率降到 ~1%。
-	#   实心度评分本身已包含「离池边/空腔远」这层信息，不需要再用几何环去限幅。
-	#   ★ 随机数消耗：恒 16 抽、达标（≥ `_HAT_SOLID_OK`）即停 —— 同种子仍逐位复现。
-	var solid_got: float = 1.0
-	if is_rand:
-		var best_seed2: int = seed_tile
-		var best_score := -INF
-		var solid_best := 0.0
-		var max_d2 := 0
-		for v in dc:
-			max_d2 = maxi(max_d2, int(v))
-		var cut_d: int = int(float(max_d2) * 0.6)
-		var cand_pool: Array = []
-		for i in dc.size():
-			if int(dc[i]) >= 0 and int(dc[i]) <= cut_d:
-				cand_pool.append(i)
-		if cand_pool.is_empty():
-			for i in pool.size():
-				cand_pool.append(i)
-		for _t in 16:
-			var cand2: int = int(cand_pool[rng.randi_range(0, cand_pool.size() - 1)])
-			var trial2: Array = _hat_bfs_pick(padj_u, cand2, target)
-			if trial2.size() < target:
-				continue
-			var pts2: Array[Vector2] = []
-			for ti2 in trial2:
-				pts2.append(rcents[int(ti2)])
-			var asp2: float = (_min_area_rect(pts2) as Array[float])[0]
-			var solid2: float = _hat_solidity(rcents, cand2, target)
-			var score2: float = solid2 - 0.25 * maxf(0.0, asp2 - 1.0)
-			if score2 > best_score:
-				best_score = score2
-				best_seed2 = cand2
-				solid_best = solid2
-			if best_score >= _HAT_SOLID_OK:
-				break                # 已经实心且够圆 ⇒ 再抽也不会有实质提升
-		seed_tile = best_seed2
-		solid_got = solid_best
-	else:
-		solid_got = _hat_solidity(rcents, seed_tile, target)
-	_hat_trim_passes = 0
-	_hat_trim_banned = 0
-	_hat_trim_aborted = 0
-	_hat_round_swaps = 0
-	var sel: Array = _hat_pick(padj_u, seed_tile, target, _hat_dist_field(padj_u, seed_tile), rcents)
-	if sel.size() < target:                 # 种子贴边 → 池不够，退回中心片重来
-		seed_tile = center_tile
-		sel = _hat_pick(padj_u, center_tile, target, dc, rcents)
-	_hat_seed_tile = seed_tile
-
-	# 2.5) 削峰（可关，见 `hat_peak_trim` / `_hat_peak_trim()`）：抠掉一部分高气数落子点，
-	#   把平均气数从 ~4.9 压向四方盘的 4。
-	#   ★ 必须放在**装配之前**（`adjacency` 是装配产物），且只用池邻接的组合量 ⇒ 不消耗 rng
-	#     （随机档的随机数流与关掉本功能时逐位一致）、三档抠出的洞逐位相同。
-	var trim_n: int = 0
-	var peak_holes: Array = []
-	if hat_peak_trim and not _hat_peak_suspend:
-		var sel_before: Array = sel.duplicate()
-		sel = _hat_peak_trim(padj_u, sel, hat_peak_floor_deg, hat_peak_min_deg, hat_peak_max_frac)
-		trim_n = sel_before.size() - sel.size()
-		if trim_n > 0:
-			# 被抠掉的那些池索引 —— 只给绘制用（画成压暗的坑底），规则侧一概不认它们
-			var kept: Dictionary = {}
-			for v in sel:
-				kept[int(v)] = true
-			for v in sel_before:
-				if not kept.has(int(v)):
-					peak_holes.append(int(v))
-	_hat_peak_removed = trim_n
-
-	# 3) 装配（随机档再整体转一个随机朝向）
-	_hat_sel_pool_idx = sel.duplicate()
-	# ★ 顶点号**沿用池的合并结果**（上面那份 `vd`），不在这里用 `_kite_vid` 重按坐标合一遍。
-	#   理由：① 与邻接**同源** → 「邻接说这条边配对」与「几何上是同一个顶点」永不打架；
-	#   ② 两套容差（池 1e-3 vs `_kite_vid` 2e-5）混用就是当年那个丢边 bug 的同型隐患 ——
-	#   实测 150 片标准盘：池口径约 957 个真顶点，而 `_kite_vid` 只合到 1050，多出 ~93 个
-	#   相距 1e-7 的重复点（当前无害，但没必要留）。
-	var rot: float = rng.randf() * _HAT_ANG30 if is_rand else 0.0
-	_hat_rot_deg = rad_to_deg(rot)
-	var vid_all: Array = vd["ids"]
-	var reps_all: Array = vd["reps"]
-	var vmap: Dictionary = {}
-	var vlist: Array[Vector2] = []
-	for idx in sel:
-		var row: Array = vid_all[int(idx)]
-		var ids: Array[int] = []
-		for pv in row:
-			var pvid: int = int(pv)
-			if not vmap.has(pvid):
-				vmap[pvid] = vlist.size()
-				vlist.append((reps_all[pvid] as Vector2).rotated(rot))
-			ids.append(int(vmap[pvid]))
-		tiles.append(ids)
-		tile_colors.append(fat_color)
-	# 削峰凹坑：把被抠掉的瓦片也映射成**顶点索引**（只给绘制用）。
-	# ★ 这些顶点一定已由相邻瓦片登记过（洞的每条边都被邻居共享）⇒ `vmap.has()` 恒真、
-	#   `vlist` 不会多出点 ⇒ 不影响任何几何量（最小内切半径 / 最近点间距 / 星位）。
-	#   `else` 分支纯属保险：宁可多一个只给坑用的顶点，也不要在绘制时越界。
-	for h in peak_holes:
-		var hrow: Array = vid_all[int(h)]
-		var hids: Array[int] = []
-		for pv in hrow:
-			var hpv: int = int(pv)
-			if not vmap.has(hpv):
-				vmap[hpv] = vlist.size()
-				vlist.append((reps_all[hpv] as Vector2).rotated(rot))
-			hids.append(int(vmap[hpv]))
-		_hat_peak_holes.append(hids)
-	vertices = vlist
-
-	# 3.5) 洞**均分给相邻格**（可关，见 `hat_peak_fill_holes`）：盘面上彻底没有洞。
-	#   ★ 位置必须在装配之后（要 tiles/vertices 的真实索引）、`_adapt_to_screen()` 之前
-	#     （`_rebuild_edge_map()` / `_compute_tile_metrics()` 都在那里按最终几何重建）。
-	#   ★ 成功并进之后清空 `_hat_peak_holes` —— 画面上已经没有要画的东西了。
-	_hat_peak_merge_bad = 0
-	_hat_peak_filled = 0
-	if hat_peak_trim and not _hat_peak_suspend and hat_peak_fill_holes and not peak_holes.is_empty():
-		var filled: int = _hat_fill_holes(padj_u, sel, peak_holes)
-		if filled > 0:
-			_hat_peak_holes.clear()
-			_hat_peak_filled = filled
-
-	# 4) 邻接：**直接把「池邻接」映射成棋盘格号**，不再自己按顶点 id 重算一遍。
-	#
-	# ⚠️ 为什么不能重算（2026-09-19 实测踩坑）：按坐标在棋盘上重算邻接，容差取小了（`_kite_vid` 的 2e-5）
-	# 就会「有的顶点合上了、有的没合上」→ 共享边键时有时无 → 150 片的标准盘实测**丢 17 条边、裂成 2 块**，
-	# 而且「同一对邻居沿直边两段各记一次」还会把度数刷到 14（帽子只有 13 条有效边，14 度不可能）。
-	# 池邻接是**唯一真源**（`_hat_vertex_ids()` 的容差判据 + 「池内共享边恰两片」的整型判据），
-	# 且池的边到边性与「丢边 = 0」已由自检 ③ 钉死 → 这里只做「索引重映射 + 去重」。
-	var pos: Dictionary = {}
-	for k in sel.size():
-		pos[int(sel[k])] = k
-	adjacency.resize(tiles.size())
-	for i in tiles.size():
-		adjacency[i] = []
-	for k in sel.size():
-		for nb in padj_u[int(sel[k])]:  # 去重口径（与选区判定同源；`.has(j)` 只作双保险）
-			if not pos.has(int(nb)):
-				continue          # 邻居不在选区内（选区外边界）
-			var j: int = int(pos[int(nb)])
-			if (adjacency[k] as Array).has(j):
-				continue          # 直边两段会让同一对邻居被记两次 → 去重
-			(adjacency[k] as Array).append(j)
-			(adjacency[j] as Array).append(k)
-	board.clear()
-	for i in tiles.size():
-		board[i] = Stone.EMPTY
-
-	# 4.5) ★★ 均分洞之后**把邻接补齐**（2026-11-09 用户报障）。
-	#   上面第 4 步的邻接来自**池邻接**（均分之前的拓扑），而 3.5) 的均分让洞周围的邻居
-	#   在几何上真的互相接上了（辐条 / 共享洞形心）⇒ 不补就会出现「看得见的地界、规则不认」：
-	#   实测 258 格抠 20 格时 **15 对**。不补的后果见 `_hat_adj_sync_filled()` 的注释。
-	#   ⚠️ 顺序不能挪到 3.5) 之前（那时几何还是洞的形状，判定不出新边），也不能省 ——
-	#   `_rebuild_edge_map()` 随后就按这份 `adjacency` 给每条边认「对面是谁」。
-	if _hat_peak_filled > 0:
-		_hat_adj_sync_filled()
-
-	# 5) 归心 → 星位（顺序不能反：星位是绕**原点**分 6 扇区取的，选区形心不在原点会有扇区踩空）
-	_center_board_on_origin()
-	_cube_star_tiles = _snow_star_current()
-	_hat_area_last = _hat_area_sum()
-	var rot_txt: String = (" | 朝向=" + str(snappedf(_hat_rot_deg, 1)) + "°") if is_rand else ""
-	var trim_txt: String = (" | 削峰=" + str(trim_n) + " 格") if hat_peak_trim else ""
-	if _hat_peak_filled > 0:
-		trim_txt += " | 均分=" + str(_hat_peak_filled) + "块" + ("（多块 " + str(_hat_peak_merge_bad) + "）" if _hat_peak_merge_bad > 0 else "")
-		# 补了多少对邻接必须打在横幅上：它是"几何接了、规则也接了"的唯一现场读数。
-		trim_txt += " | 补邻接=" + str(_hat_adj_sync_added) + " 对"
-	# ★ 横幅里带上「连通块数」必须恒为 1：用户报的「同色相邻棋子判为不连」正是它不等于 1 的症状 ——
-	#   以后再出这类问题，看一行日志就能定位，不用猜。O(N)，开销可忽略。
-	print("生成爱因斯坦棋盘（", _hat_kind_name(kind), "）池=", _hat_pool_level, " 层（", _hat_pool_size, " 片）| 种子片=", seed_tile,
-		" | 实心=", snappedf(solid_got * 100.0, 1), "%",
-		" | 目标=", target, " 实际=", tiles.size(), " 落子格", trim_txt, rot_txt,
-		" | 顶点=", vertices.size(), " | 星位=", _cube_star_tiles.size(),
-		" | 换片=", _hat_round_swaps,
-		" | 连通=", _component_count(),
-		" | 耗时=", Time.get_ticks_msec() - t0, "ms")
-	# 削峰后的气数直方图（诊断一行；抠掉高气点后 6 气占比应明显下降，见 `_hat_peak_trim()`）
-	if hat_peak_trim and trim_n > 0:
-		print("[hat] 削峰后气数直方图：", _adj_histogram())
-
-
-## 「8 块筝形」判定（--hattest ①，**定义级**判据）：帽子按定义是筝形 polykite。
-## 用反射法生成一张筝形网格（筝形 = 边长 1 与 √3 的 60/90/120/90，与「筝形棋盘」同族），
-## 数「形心落在帽子内部」的筝形块数并要求**恰好 8、面积比 1.0**。
-## 这条能把镜像参数（边长 8×√3 + 6×1）直接判死 —— 那套的面积是 10√3，比例只有 0.9。
-## 返回 [块数, 面积比]。
-func _hat_kite_probe(hat: Array) -> Array:
-	var sq3: float = sqrt(3.0)
-	var kite: Array[Vector2] = [
-		Vector2(0.0, 0.0), Vector2(1.5, sq3 * 0.5), Vector2(2.0, 0.0), Vector2(1.5, -sq3 * 0.5)]
-	# 帽子的包围半径 → 网格只需铺到这么大（自适应，免得写死的半径盖不住）
-	var rmax := 0.0
-	for p in hat:
-		rmax = maxf(rmax, (p as Vector2).length() + 2.0)
-	var grid: Array = [kite]
-	var seen: Dictionary = {_hat_poly_key(kite): true}
-	var frontier: Array = [kite]
-	while frontier.size() > 0:
-		var nxt: Array = []
-		for poly in frontier:
-			var pp: Array = poly
-			var n: int = pp.size()
-			for i in n:
-				var cand: Array[Vector2] = []
-				for q in pp:
-					cand.append(_hat_mirror(q, pp[i], pp[(i + 1) % n]))
-				var c := Vector2.ZERO
-				for q in cand:
-					c += q
-				c /= 4.0
-				if c.length() > rmax:
-					continue
-				var key: String = _hat_poly_key(cand)
-				if seen.has(key):
-					continue
-				seen[key] = true
-				nxt.append(cand)
-				grid.append(cand)
-		frontier = nxt
-	var hat_poly := PackedVector2Array(hat)
-	var inside := 0
-	var ka := 0.0
-	for poly in grid:
-		var c := Vector2.ZERO
-		for q in poly:
-			c += q
-		c /= 4.0
-		if Geometry2D.is_point_in_polygon(c, hat_poly):
-			inside += 1
-			ka += _hat_poly_area(poly)
-	return [inside, ka / maxf(_hat_poly_area(hat), 1e-9)]
-
-
-## 把点 q 关于「过 a、方向 b−a」的直线镜像
-func _hat_mirror(q: Vector2, a: Vector2, b: Vector2) -> Vector2:
-	var u: Vector2 = (b - a).normalized()
-	var v: Vector2 = q - a
-	return a + u * (2.0 * v.dot(u)) - v
-
-
-## 多边形身份键（`_hat_kite_probe` 的网格去重用）。
-## ★ 用**形心量化**而不是顶点量化（2026-09-19 修）：顶点量化踩的是同一个格线坑 ——
-##   `_hat_mirror()` 的反射链让同一块筝形的坐标带 ~1e-6 抖动，只要压在格线上就判成「新块」，
-##   同一块筝形被塞进网格两次 → 自检 ① 数出 **15 块 / 面积比 1.875**（真值 8 / 1.0）。
-##   形心量化步长 0.125 远小于「不同筝形形心的最小间距 ≈ 1.0」→ 踩空概率 ~1e-5，且形心
-##   对刚体平移更稳。
-func _hat_poly_key(poly: Array) -> String:
-	var c := Vector2.ZERO
-	for p in poly:
-		c += p
-	c /= float(maxi(poly.size(), 1))
-	return "%d,%d" % [int(round(c.x / 0.125)), int(round(c.y / 0.125))]
-
-
-func _hat_poly_area(poly: Array) -> float:
-	var s := 0.0
-	var n: int = poly.size()
-	for i in n:
-		s += (poly[i] as Vector2).cross(poly[(i + 1) % n])
-	return absf(s) * 0.5
-
-
-## 池的拼贴质量审计（--hattest ③）：返回 [重叠边数, T 型接点数, 连通块数]。
-## 重叠边 = 同一条边被 ≥3 片共享（真帽子密铺里不可能出现）。
-## T 型接点 = 某片顶点**严格落在**边界边的内部 → 不是边到边（只查该片及其邻片，够快）。
-func _hat_pool_audit(pool: Array, padj: Array, tol: float = _HAT_MERGE_TOL) -> Array:
-	var vd: Dictionary = _hat_vertex_ids(pool, tol)
-	var vid: Array = vd["ids"]
-	var em: Dictionary = {}
-	for i in pool.size():
-		var t: Array = vid[i]
-		var n: int = t.size()
-		for k in n:
-			var ka: int = int(t[k])
-			var kb: int = int(t[(k + 1) % n])
-			var key: String = "%d,%d" % [mini(ka, kb), maxi(ka, kb)]
-			if not em.has(key):
-				em[key] = []
-			(em[key] as Array).append([i, k])
-	var over := 0
-	var bnd_list: Array = []
-	for key in em:
-		var own: Array = em[key]
-		if own.size() >= 3:
-			over += 1
-		elif own.size() == 1:
-			bnd_list.append(own[0])
-	var tj := 0
-	for e in bnd_list:
-		var ti: int = int(e[0])
-		var k: int = int(e[1])
-		var tt: Array = pool[ti]
-		var n: int = tt.size()
-		var a: Vector2 = tt[k]
-		var b: Vector2 = tt[(k + 1) % n]
-		for tj_tile in ([ti] as Array + padj[ti]):
-			var ot: Array = pool[int(tj_tile)]
-			for q in ot:
-				var v: Vector2 = q
-				if v.distance_squared_to(a) < 1e-9 or v.distance_squared_to(b) < 1e-9:
-					continue
-				var ab: Vector2 = b - a
-				if absf(ab.cross(v - a)) > 1e-7 * ab.length():
-					continue
-				var dot: float = (v - a).dot(ab)
-				if dot > 1e-7 and dot < ab.length_squared() - 1e-7:
-					tj += 1
-	# ★ **丢边审计**（旧版缺的就是这一段，于是 bug 被静默掩盖了很久）。
-	#   旧口径把「未配对」一律当成「边界边」；可未配对还有第二种成因：同一条边的两份拷贝
-	#   因为顶点合并漏配而拿到**不同的键**，两边各剩一条「孤边」。计数上它和边界边长得一模一样，
-	#   只有几何上能分开 → 交给 `_hat_lost_edges()` 用探针判。
-	var lost: int = _hat_lost_edges(pool, vid, bnd_list)
-	# 连通块数
-	var seen: Array = []
-	seen.resize(pool.size())
-	var comps := 0
-	for s in range(pool.size()):
-		if seen[s]:
-			continue
-		comps += 1
-		seen[s] = true
-		var stack: Array[int] = [s]
-		while stack.size() > 0:
-			var cur: int = stack.pop_back()
-			for nb in padj[cur]:
-				if not seen[nb]:
-					seen[nb] = true
-					stack.append(nb)
-	return [over, tj, comps, lost]
-
-
-## 丢边审计（几何探针）：数出「**未配对，但对面其实真有邻片**」的边 = 邻接图里静默缺失的连接。
-##
-## 判据：取未配对边 (a,b) 的中点 m，沿边的**两个法向**各挪 _hat_probe 得到 q±。若 q± 落在
-## **另一片**（且那片与本片至少共用一个顶点号）的多边形内部 → 那片与本片分享这条边 → 本边本该
-## 配对 → 计一次丢边。两侧都探是为了不依赖多边形的绕向（帽子有 240°/270° 反角，边长方向与
-## 形心连线不一定同侧）。
-## ★ 为什么必须有这一条：量化键踩格线造成的丢边，在「边被几种片共享」的计数里与真边界边**完全
-##   同形**（都是 owner == 1）。只数不探，就永远看不见它 —— 用户报的 bug 正是这么漏过去的。
-## 代价：只对未配对边跑，level 4 池约 2000 条 × 邻域几片 → 自检里几秒，不进运行期热路径。
-func _hat_lost_edges(pool: Array, vid: Array, bnd_list: Array) -> int:
-	if bnd_list.is_empty():
-		return 0
-	# 按形心把片分桶（片尺度约 3，桶取 4 就够；探针点只查 3×3 邻桶）
-	var cell: float = 4.0
-	var cidx: Dictionary = {}
-	for i in pool.size():
-		var tc: Vector2 = _hat_poly_center(pool[i])
-		var ck: int = (int(floor(tc.x / cell)) + 1048576) * 2097152 \
-			+ (int(floor(tc.y / cell)) + 1048576)
-		if not cidx.has(ck):
-			cidx[ck] = []
-		(cidx[ck] as Array).append(i)
-	var lost := 0
-	for e in bnd_list:
-		var ti: int = int(e[0])
-		var k: int = int(e[1])
-		var tt: Array = pool[ti]
-		var n: int = tt.size()
-		var a: Vector2 = tt[k]
-		var b: Vector2 = tt[(k + 1) % n]
-		var ab: Vector2 = b - a
-		if ab.length_squared() < 1e-18:
-			continue
-		var m: Vector2 = (a + b) * 0.5
-		var nrm: Vector2 = ab.normalized().orthogonal() * 1e-3
-		var hit := false
-		for q in [m + nrm, m - nrm]:
-			var cx: int = int(floor(q.x / cell))
-			var cy: int = int(floor(q.y / cell))
-			for dx in [-1, 0, 1]:
-				if hit:
-					break
-				for dy in [-1, 0, 1]:
-					var ck2: int = (cx + dx + 1048576) * 2097152 + (cy + dy + 1048576)
-					for ti2 in cidx.get(ck2, []):
-						if int(ti2) == ti:
-							continue
-						if not _hat_shares_vert(vid, ti, int(ti2)):
-							continue
-						if Geometry2D.is_point_in_polygon(q, PackedVector2Array(pool[int(ti2)])):
-							hit = true
-							break
-					if hit:
-						break
-			if hit:
-				break
-		if hit:
-			lost += 1
-	return lost
-
-
-## 两片是否至少共用一个顶点号（丢边探针的守卫：防止「只共一个顶点的斜对角片」被误判成邻片）
-func _hat_shares_vert(vid: Array, i: int, j: int) -> bool:
-	var ri: Array = vid[i]
-	var rj: Array = vid[j]
-	for x in ri:
-		if rj.has(int(x)):
-			return true
-	return false
-
-
-## 两片是否共享**至少一条边**（顶点号层面：存在一对连续顶点，在另一片里也连续出现，方向可反 ——
-## 帽子的 H7 原型含镜像块，相邻两片的绕向不一定相同）
 func _edge_shared_between(ti: Array, tj: Array) -> bool:
 	var ni: int = ti.size()
 	var nj: int = tj.size()
@@ -15975,830 +13603,6 @@ func _adj_edge_reverse_missing(tls: Array = []) -> int:
 	return bad
 
 
-## 若把「几何共边」全部并入邻接（= 按最终几何重建邻接），度数会变成什么样。
-## ★ 这个函数存在的唯一理由：**给"削峰是否真的降低了平均气数"一个不撒谎的分母**。
-##   现有 `_hat_deg_stats()` 读的是"没有重建的 `adjacency`" ⇒ 削峰后它数出的是
-##   「少掉一个点、邻居各 −1」的账面值，而不是玩家在盘面上真能用的气数。
-## 返回 [平均气数, ≥6气占比(%), ≤3气占比(%), 格数, 最大气数]（口径与 `_hat_deg_stats()` 逐项对齐）。
-func _hat_deg_stats_geo(tls: Array = []) -> Array:
-	var tl_all: Array = tiles if tls.is_empty() else tls
-	var n: int = tl_all.size()
-	if n <= 0:
-		return [0.0, 0.0, 0.0, 0, 0]
-	var degs: Array[int] = []
-	degs.resize(n)
-	degs.fill(0)
-	for i in n:
-		for j in range(i + 1, n):
-			if _edge_shared_between(tl_all[i], tl_all[j]):
-				degs[i] += 1
-				degs[j] += 1
-	var total := 0
-	var hi := 0
-	var lo := 0
-	var mx := 0
-	for i in n:
-		var d: int = degs[i]
-		total += d
-		mx = maxi(mx, d)
-		if d >= 6:
-			hi += 1
-		if d <= 3:
-			lo += 1
-	return [float(total) / float(n), 100.0 * float(hi) / float(n), 100.0 * float(lo) / float(n), n, mx]
-
-
-## 自检（--hattest）：爱因斯坦瓦片族（帽子 / 海龟 / 幽灵）与盘面的数学健全性。
-##   ① 三档瓦片模板：都是 14 点 / 恰好 1 个共线点（→ 12 条几何边）/ 角谱恒 {90°,120°,180°}
-##      （方向序列 `_HAT_EDGES` 三档共用）/ 边长谱 {1×8,√3×6}、{√3×8,1×6}、{1×14} /
-##      面积 8√3、10√3、(3+√3)√3；**三档面积两两不同**（阴性对照：种类参数必须真的进到几何里）/
-##      帽子档另跑**定义级**判据「恰好由 8 块筝形拼成」（面积比 1.0）——
-##      那条判据只对 (1,√3) 成立，海龟/幽灵不在这张筝形网格上，故不套用；
-##   ② 池规模阶梯：level 1→8 / 2→55 / 3→377（H8 支）——**三档共用的组合常数**；
-##   ③ 拼贴质量（三档 × level 3，默认档另查 level 4）：无重叠边、无 T 型接点（边到边）、整池连通、
-##      **丢边 = 0**（未配对但对面真有邻片 → 邻接静默缺边，用户报的「同色相邻不连」就是它；
-##      根因是顶点量化键踩格线，2026-09-19 改成容差判据 `_hat_vertex_ids()`）、顶点数 = 真值
-##      （**三档同一个真值** → 顺手把「拓扑与边长无关」这条钉死），
-##      外加**阴性对照**（容差故意砸到 1e-7）证明这两条探针真的会报警；
-##   ④ 固定盘：每档 × 标准/加强 **精确命中**格数、星位 7、连通、两次生成同指纹、
-##      **邻接 ⇔ 真共边 一致**（`_adj_edge_consistency()`：防 `_rebuild_edge_map()` 把内部边
-##      画成外边界 —— 那是「同色相邻棋子没连上」的**第二条**路径，与邻接丢边并列）；
-##   ⑤ 随机档：每档若干颗种子 → 互不相同 / 同种子复现 / 格数在目标带内 / 长宽比 ≤1.6 且填充率 ≥0.55 /
-##      星位 7（归心之后取，否则扇区会踩空）/ 连通 / 共边一致；
-##   ⑥ **跨档同构**：同一颗种子下三档的「格数 + 邻接度直方图」必须逐位相同 ——
-##      种类只换边长、不换拓扑。这一条就是把「三档共用同一份池/装配/邻接代码」钉死的地方。
-## 当前盘面的气数统计：[平均气数, ≥6 气点占比(%), ≤3 气点占比(%), 格数, 最大气数]
-## （削峰自检用；只读 `adjacency` = 装配产物，不重实现任何被测逻辑）
-func _hat_deg_stats() -> Array:
-	var n: int = tiles.size()
-	if n <= 0:
-		return [0.0, 0.0, 0.0, 0, 0]
-	var total := 0
-	var hi := 0
-	var lo := 0
-	var mx := 0
-	for i in n:
-		var d: int = (adjacency[i] as Array).size()
-		total += d
-		mx = maxi(mx, d)
-		if d >= 6:
-			hi += 1
-		if d <= 3:
-			lo += 1
-	return [float(total) / float(n), 100.0 * float(hi) / float(n),
-		100.0 * float(lo) / float(n), n, mx]
-
-
-## 每条瓷砖的内切半径 `r = 2A/P`（**与 `_compute_tile_metrics()` 同一算法**，但不依赖屏幕适配，
-## 所以能在自检里直接量）。它是棋子大小的唯一真源：`_stone_px() = _min_tile_r * stone_scale`。
-## 返回 [全局最小 r, 全局中位 r, 均分格最小 r, 均分格数, 非均分格最小 r]。
-##
-## 为什么要单独量它（2026-11-09）：均分洞给每个邻居往洞形心伸一条**辐条** ⇒ 邻居多出一条尖边、
-## 周长变大 ⇒ 同一块面积下 `r = 2A/P` 变小。若被拉尖的邻居成了全盘最小，棋子就被它们压小
-## —— 这是削峰唯一还没定量的代价（用户问「该怎么修正」必须连代价一起给）。
-func _hat_tile_r_stat() -> Array:
-	var n: int = tiles.size()
-	if n <= 0:
-		return [0.0, 0.0, 0.0, 0, 0.0]
-	var rs: Array = []
-	rs.resize(n)
-	for i in n:
-		var vs: Array = tiles[i]
-		var m: int = vs.size()
-		var peri := 0.0
-		var cross_sum := 0.0
-		for k in m:
-			var p1: Vector2 = vertices[vs[k]]
-			var p2: Vector2 = vertices[vs[(k + 1) % m]]
-			peri += p1.distance_to(p2)
-			cross_sum += p1.cross(p2)
-		rs[i] = 2.0 * absf(cross_sum) * 0.5 / maxf(peri, 1e-6)
-	var sorted: Array = rs.duplicate()
-	sorted.sort()
-	var mn: float = float(sorted[0])
-	var med: float = float(sorted[n / 2])
-	var gs: Array = _hat_peak_filled_gs
-	var gmin: float = INF
-	var nmin: float = INF
-	for i in n:
-		var ri: float = float(rs[i])
-		if gs.has(i):
-			gmin = minf(gmin, ri)
-		else:
-			nmin = minf(nmin, ri)
-	return [mn, med, gmin if gmin < INF else 0.0, gs.size(), nmin if nmin < INF else 0.0]
-
-
-## 削峰自检（--hatpeaktest）。
-##
-## 削峰 = **装配后的后处理**：抠掉一部分高气数落子点，把平均气数从 ~4.9 压向四方盘的 4。
-## 它必然在盘内留下凹坑 ⇒ 会拉低凸包填充率，所以**不并进 `--hattest` ⑤**（那里考的是选盘形状），
-## 在这里独立验收，且每条判据都配阴性对照 —— 否则「一格都没抠」也能"通过"。
-func _hat_peak_self_test() -> void:
-	var ok := true
-	var saved_kind: int = GameConfig.hat_kind
-	var saved_size: int = GameConfig.board_size
-	var saved_suspend: bool = _hat_peak_suspend
-	var saved_on: bool = hat_peak_trim
-	var saved_floor: int = hat_peak_floor_deg
-	var saved_min: int = hat_peak_min_deg
-	var saved_frac: float = hat_peak_max_frac
-	var saved_fill0: bool = hat_peak_fill_holes   # 本函数会显式切「留洞 / 均分」两档，末尾还原
-	GameConfig.hat_kind = GameConfig.HAT_HAT
-	GameConfig.board_size = GameConfig.RANDOM
-	_apply_board_size(GameConfig.RANDOM)
-	_hat_peak_suspend = false
-	_rand_seed = 20201104
-
-	# ---------- ① 开 vs 关（同种子）：唯一差别就是削峰 → 这是配对比较，不是跨样本比 ----------
-	# 期望值来源（精确参考实现，200 片圆补丁 × 5 颗种子，脚本 `_trim_tradeoff.py`）：
-	#   ≥6 气点 42% → 10%；平均 4.92 → 4.31；≤3 气点 14% → 13%（**不增**，这正是紧约束的卖点）。
-	# 门槛都留了余量，不卡在实测值上。
-	print("[hatpeaktest] ===== ① 削峰 开/关（同种子 %d，随机档）=====" % _rand_seed)
-	# ★★ 2026-11-09：① 的「开」档**显式取留洞档**（fill=false），不再跟着 `@export` 默认值走。
-	#   理由：均分档要给 47% 的格子改形、棋子缩 13.9%，而留洞档一处几何都不动、收益还多 0.14 气
-	#   ⇒ 默认值迟早要改成留洞。若 ① 继续跟默认值，那一刻 ① 测的就不是"削峰"而是"留洞"，
-	#   而 ⑧/⑨（均分档的验收）会因为 `if hat_peak_fill_holes:` 静默不跑（§159 + §143）。
-	#   ⇒ 两档都改成**显式构造**，本自检的覆盖范围从此与默认值无关。
-	hat_peak_fill_holes = false
-	_hat_adj_sync_added = 0        # 留洞档不调 `_hat_adj_sync_filled()` ⇒ 必须显式归零，
-	                               # 否则读到的是上一步遗留值（"没跑"被读成"跑了且为 N"）
-	hat_peak_trim = false
-	generate_hat()
-	var off: Array = _hat_deg_stats()
-	var off_geo: Array = _hat_deg_stats_geo()      # 同一张盘按**最终几何**数一遍（无均分 ⇒ 与 off 应一致）
-	var off_rm: int = _adj_edge_reverse_missing()
-	var area_off: float = _hat_area_last
-	var r_off: Array = _hat_tile_r_stat()          # 不削峰时的内切半径分布（棋子大小基准）
-	hat_peak_trim = true
-	generate_hat()
-	var on: Array = _hat_deg_stats()
-	var on_geo: Array = _hat_deg_stats_geo()
-	var on_rm: int = _adj_edge_reverse_missing()
-	var area_on: float = _hat_area_last
-	var r_on: Array = _hat_tile_r_stat()
-	var hole_filled: int = _hat_peak_filled        # 留洞档：必须 0（一处都没并）
-	var hole_sync: int = _hat_adj_sync_added       # 留洞档：必须 0（洞没填 ⇒ 不需要补边）
-	var cut: int = _hat_peak_removed
-	var cut_pct: float = 100.0 * float(cut) / maxf(float(off[3]), 1.0)
-	print("[hatpeaktest] ① 关：格数 %d 平均气数 %.2f ≥6气 %.0f%% ≤3气 %.0f%%"
-		% [int(off[3]), float(off[0]), float(off[1]), float(off[2])])
-	print("[hatpeaktest] ① 开：格数 %d 平均气数 %.2f ≥6气 %.0f%% ≤3气 %.0f%% | 抠掉 %d 格（%.1f%%）"
-		% [int(on[3]), float(on[0]), float(on[1]), float(on[2]), cut, cut_pct])
-	var c_peak: bool = float(off[1]) >= 35.0 and float(on[1]) <= 25.0 and float(off[1]) - float(on[1]) >= 15.0
-	var c_mean: bool = float(off[0]) >= 4.70 and float(on[0]) <= 4.70 and float(off[0]) - float(on[0]) >= 0.30
-	var c_low: bool = float(on[2]) <= float(off[2]) + 1.0
-	var c_conn: bool = _component_count() == 1
-	var c_frac: bool = cut > 0 and cut_pct <= hat_peak_max_frac * 100.0 + 0.5
-	if not (c_peak and c_mean and c_low and c_conn and c_frac):
-		ok = false
-	# ★★★ 2026-11-09（用户报障后重定门槛）：这两条原先写的是「开 ≤20% / 开 ≤4.60」，
-	#   而它们当时量的是**漏算过的 `adjacency`** —— 均分洞让洞周围邻居在几何上真的接上了，
-	#   邻接却没跟着补 ⇒ 账面比真值少 15 对边（≥6气 18% vs 21%、均气 4.50 vs 4.62）。
-	#   那个数**不代表玩家能用的气数**，所以照着它定的门槛也是虚的（§71 判据与数据矛盾先疑判据）。
-	#   现在 `_hat_adj_sync_filled()` 已把 15 对补齐、⑧b 两个口径逐位相等 ⇒ 门槛按**真值**重定：
-	#     实际收益 5.08 → 4.62 气（−0.46）、≥6气 48% → 21%（−27pt）。
-	#   ★ 判据形态也换了：从「开 ≤ 某个绝对数」改成「**必须真的降下去**（≥0.30 气 / ≥15pt）」，
-	#     外加一个绝对上限兜底。绝对门槛会随基线漂移而失去牙齿，差值判据不会 ——
-	#     如果哪天抠点少了，降幅立刻掉下来，而"开 ≤4.70"这种写法还可能照样绿。
-	print("[hatpeaktest] ① 削平 %s ≥6气点 关 %.0f%% → 开 %.0f%%（要求 关≥35 · 开≤25 · 降≥15pt）"
-		% ["✓" if c_peak else "✗", float(off[1]), float(on[1])])
-	print("[hatpeaktest] ① 降均 %s 平均气数 关 %.2f → 开 %.2f（要求 关≥4.70 · 开≤4.70 · 降≥0.30）"
-		% ["✓" if c_mean else "✗", float(off[0]), float(on[0])])
-	print("[hatpeaktest] ① 不伤人 %s ≤3气点占比 关 %.0f%% → 开 %.0f%%（要求 开 ≤ 关+1pt）"
-		% ["✓" if c_low else "✗", float(off[2]), float(on[2])])
-	print("[hatpeaktest] ① 连通 %s 块数 %d（须 1）| 抠点比例 %s %.1f%%（须 >0 且 ≤上限 %.0f%%）"
-		% ["✓" if c_conn else "✗", _component_count(),
-			"✓" if c_frac else "✗", cut_pct, hat_peak_max_frac * 100.0])
-	print("[hatpeaktest] ① 开：%s" % _adj_histogram())
-	# ---------- ⑧ 均分洞的几何验收（**显式构造均分档**，不看默认值）----------
-	#   判据 A **面积守恒**：均分不改盘形，只是把洞的空间重新划分给邻居 ⇒ 削峰盘的格子面积之和
-	#     必须与同种子「不削峰、不填洞」盘相等（容差 0.5%，留给 Clipper 多块残缝）。
-	#     ★ 这是「盘面无缝无叠」最硬的一条：留缝 → 面积少；重叠 → 面积多。
-	#   判据 B `_adj_edge_consistency() == 0`：邻接表里每一对邻居在几何上真的共边。均分后邻居多出
-	#     新顶点，若没按容差合上，这里立刻红 —— 和「同色相邻棋子不画共享边」静默失效是同一个病根。
-	#   判据 C `_hat_peak_merge_bad == 0`：不该有「只与洞相切、没有面积可分」的邻居
-	#     （段长 1 / 整环贴洞）。>0 说明兜底分支被触发过，分割结果要复核。
-	hat_peak_fill_holes = true
-	generate_hat()
-	var fill_stat: Array = _hat_deg_stats()
-	var fill_geo: Array = _hat_deg_stats_geo()
-	var fill_rm: int = _adj_edge_reverse_missing()
-	var fill_area: float = _hat_area_last
-	var fill_r: Array = _hat_tile_r_stat()
-	var fill_sync: int = _hat_adj_sync_added
-	var fill_filled: int = _hat_peak_filled
-	var fill_merge_bad: int = _hat_peak_merge_bad
-	var fill_cut: int = _hat_peak_removed
-	var c_area: bool = absf(fill_area - area_off) <= maxf(area_off, 1.0) * 0.005
-	var ecr: int = _adj_edge_consistency()
-	var c8: bool = c_area and ecr == 0 and fill_merge_bad == 0
-	if not c8:
-		ok = false
-	print("[hatpeaktest] ⑧ 均分验收 %s 面积 关 %.2f → 均分 %.2f（差 %.3f%%，须 ≤0.5%%）| 邻接共边不一致 %d 对（须 0）| 只相切 %d 次（须 0）| 并进 %d 块"
-		% ["✓" if c8 else "✗", area_off, fill_area,
-			100.0 * absf(fill_area - area_off) / maxf(area_off, 1.0), ecr, fill_merge_bad, fill_filled])
-	hat_peak_fill_holes = false     # 回到留洞档（下面 ⑧b 先验留洞，⑨ 再验均分）
-	# ---------- ⑧b **反向一致性**（2026-11-09 用户报障转正成的判据）----------
-	#   用户原话：「扣点把被扣掉的点位分给了周围格子，导致那里的子又相互连接了，
-	#   这样被扣掉的子周围的格都增加了一气，又影响了本身的平衡」。
-	#   这句在几何上完全成立：均分给每个邻居往洞形心伸一条辐条 ⇒ 洞周围邻居两两共边。
-	#   修前 `adjacency` 没跟着补 ⇒ 实测 **15~17 对「几何共边但非邻接」**：
-	#   玩家看到连成一片、规则不认；`_rebuild_edge_map()` 又把它们当外边界描边。
-	#   ⇒ 现在由 `_hat_adj_sync_filled()` 补，本判据要求两个方向都归零（这才是完整的双向一致）。
-	#   ★ 账面口径（读 `adjacency`）与几何口径（两两共边重算）必须**逐项相等** —— 它不是重复判据：
-	#     账面少了边 ⇒ 两个口径就不等；那正是"削峰在骗自己"的状态，必须报红。
-	# ★★ 2026-11-09 本条**移出 `if hat_peak_fill_holes:`**（原在里层）：留洞档（fill=false）根本
-	#   不做均分 ⇒ 两档都必须为 0。放在里层的话，一旦把默认切到留洞档，这条就**不跑了** ——
-	#   「两档并存只验新档」= 没验（§143）。它是「邻接与几何一致」的通例，不是均分的专属验收。
-	#   现在三档一起判：不削峰 / 留洞（有洞但一格未动）/ 均分（补了 N 对边）。
-	var c_rev: bool = off_rm == 0 and on_rm == 0 and fill_rm == 0
-	var c_book: bool = is_equal_approx(float(on[0]), float(on_geo[0])) \
-		and int(on[1]) == int(on_geo[1]) and int(on[2]) == int(on_geo[2]) \
-		and is_equal_approx(float(fill_stat[0]), float(fill_geo[0])) \
-		and int(fill_stat[1]) == int(fill_geo[1]) and int(fill_stat[2]) == int(fill_geo[2])
-	if not (c_rev and c_book):
-		ok = false
-	print("[hatpeaktest] ⑧b 反向一致 %s 几何共边但非邻接：不削峰 %d 对 / 留洞 %d 对 / 均分 %d 对（三档都要 0；均分档补进 %d 对、留洞档补进 %d 对）"
-		% ["✓" if c_rev else "✗", off_rm, on_rm, fill_rm, fill_sync, hole_sync])
-	print("[hatpeaktest] ⑧b 账面=几何 %s 留洞 %.2f气/≥6气%.0f%%/≤3气%.0f%%（几何同）｜ 均分 账面 %.2f/≥6气%.0f%%/≤3气%.0f%% · 几何 %.2f/≥6气%.0f%%/≤3气%.0f%%"
-		% ["✓" if c_book else "✗", float(on[0]), float(on[1]), float(on[2]),
-			float(fill_stat[0]), float(fill_stat[1]), float(fill_stat[2]),
-			float(fill_geo[0]), float(fill_geo[1]), float(fill_geo[2])])
-	print("[hatpeaktest] ⑧b 度数·几何口径：不削峰 %.2f气/≥6气%.0f%%/≤3气%.0f%% → 留洞 %.2f/≥6气%.0f%%/≤3气%.0f%% → 均分 %.2f/≥6气%.0f%%/≤3气%.0f%%"
-		% [float(off_geo[0]), float(off_geo[1]), float(off_geo[2]),
-			float(on_geo[0]), float(on_geo[1]), float(on_geo[2]),
-			float(fill_geo[0]), float(fill_geo[1]), float(fill_geo[2])])
-
-	# ---------- ⑨ 均分的代价：棋子有没有被压小 ----------
-	#   均分给每个邻居往洞形心伸一条辐条 ⇒ 邻居周长变大 ⇒ `r = 2A/P` 变小。而棋子半径
-	#   `_stone_px() = _min_tile_r * stone_scale` 取的是**全盘最小 r** ⇒ 只要有被拉尖的邻居
-	#   掉到全盘最小，全盘棋子都会被它压小（不是只压那一格）。
-	#
-	# ★★ 这条判据的性质：它是**保险丝，不是合格线**（2026-11-09 实测后定）。
-	#   实测（种子 20201104 随机档）：不削峰时全盘 r **完全相同** 1.51（帽子家族同尺寸同形
-	#   ⇒ 最小 = 中位，这是帽子盘的一个好处）；削峰后最小掉到 1.30、且**是均分格摘走的**
-	#   （其余格仍 1.51）⇒ 棋子 1.30 → 1.12，缩到 86.1%。
-	#   这个代价**消不掉**，不是实现缺陷：只要洞的面积被分给邻居，邻居与洞共享的那段边界
-	#   就从「一条弦 a→b」变成「a→形心→b」两条线段 ⇒ 周长必然涨得比面积快 ⇒ r 必然掉。
-	#   换切法也换不掉：中垂线切分同样把弦换成折线；整洞给一家则让那一家吃满，而**其余
-	#   邻居照样与它共边**（洞被填满 ⇒ 邻居两两接上，这是集合论层面的必然）。
-	#   唯一能保住棋子原尺寸的做法是**留洞**（`hat_peak_fill_holes = false`）—— 那档不动任何
-	#   几何，本判据恒绿、棋子尺寸与不削峰档逐位相等（⑩ 用数钉住）。
-	#   ⇒ 所以这里的 ≤20% 只用于「哪天改了切法、掉得更多了」的报警；放宽到 20% 不是迁就实现，
-	#     而是承认 13.9% 是这条路线的入场费。**若将来真红，先看 ⑩ 的留洞档读数做对照（§138），
-	#     再决定是改切法还是直接切留洞档。**
-	var rr: float = float(r_off[0]) / maxf(float(fill_r[0]), 1e-9)   # 不削峰/均分 = 棋子缩小倍数
-	var c_rs: bool = rr <= 1.20 + 1e-6
-	if not c_rs:
-		ok = false
-	print("[hatpeaktest] ⑨ 棋子代价 %s 内切半径 不削峰 最小 %.2f/中位 %.2f（%.1f%%）→ 均分 最小 %.2f/中位 %.2f（%.1f%%）"
-		% ["✓" if c_rs else "✗", float(r_off[0]), float(r_off[1]),
-			100.0 * float(r_off[0]) / maxf(float(r_off[1]), 1e-9),
-			float(fill_r[0]), float(fill_r[1]),
-			100.0 * float(fill_r[0]) / maxf(float(fill_r[1]), 1e-9)])
-	print("[hatpeaktest] ⑨ 棋子代价 %s 棋子半径 不削峰 %.2f → 均分 %.2f（缩到 %.1f%%，保险丝 ≥80%%）| 被均分改形的格 %d/%d（%.0f%%，这些格的形状会带尖刺）| 全盘最小是谁：均分格最小 %.2f / 其余最小 %.2f"
-		% ["✓" if c_rs else "✗", float(r_off[0]) * stone_scale, float(fill_r[0]) * stone_scale,
-			100.0 * float(fill_r[0]) / maxf(float(r_off[0]), 1e-9),
-			int(fill_r[3]), int(fill_stat[3]), 100.0 * float(fill_r[3]) / maxf(float(fill_stat[3]), 1.0),
-			float(fill_r[2]), float(fill_r[4])])
-
-
-	# ---------- ⑩ 留洞档对照（§143：两档并存，只验一档 = 没验）----------
-	#   留洞档的高内切半径优势必须用数钉住，不能只写在注释里，而且要和**不削峰档**比
-	#   （§110：参照物不能是被测物的退化出口 —— 参照物是不削峰档，不是均分档本身）。
-	#     A 格子几何一个顶点都没动 ⇒ 全盘最小内切半径 **等于不削峰档** = 棋子原尺寸；
-	#     B 一处都没并（`_hat_peak_filled == 0`）、一对边都不用补（`_hat_adj_sync_added == 0`）；
-	#     C 削峰本身不受影响 ⇒ 格数、抠点数与均分档相同（两档只差"洞怎么处理"）。
-	var c_hole_a: bool = is_equal_approx(float(r_on[0]), float(r_off[0]))
-	var c_hole_b: bool = hole_filled == 0 and hole_sync == 0 and on_rm == 0
-	var c_hole_c: bool = int(on[3]) == int(fill_stat[3]) and cut == fill_cut
-	if not (c_hole_a and c_hole_b and c_hole_c):
-		ok = false
-	print("[hatpeaktest] ⑩ 留洞档 %s 内切半径最小 %.2f vs 不削峰 %.2f（须相等）| 并块 %d、补边 %d、新共边 %d（三个都须 0）| 格数 %d vs 均分 %d、抠点 %d vs %d（须相等）"
-		% ["✓" if (c_hole_a and c_hole_b and c_hole_c) else "✗",
-			float(r_on[0]), float(r_off[0]), hole_filled, hole_sync, on_rm,
-			int(on[3]), int(fill_stat[3]), cut, fill_cut])
-	print("[hatpeaktest] ⑩ 留洞档读数：平均 %.2f气 ≥6气 %.0f%% ≤3气 %.0f%%（棋盘上有 %d 个不可落子的洞）｜ 均分档 %.2f气/≥6气%.0f%%"
-		% [float(on[0]), float(on[1]), float(on[2]), cut, float(fill_stat[0]), float(fill_stat[1])])
-
-	# ---------- ② 三档同构（削峰只用组合量 ⇒ 三档抠出的洞必须逐位相同）----------
-	var iso := true
-	var ref_n := -1
-	var ref_hist := ""
-	var ref_cut := -1
-	for kind in [GameConfig.HAT_HAT, GameConfig.HAT_TURTLE, GameConfig.HAT_SPECTRE]:
-		GameConfig.hat_kind = kind
-		generate_hat()
-		var hs: String = _adj_histogram()
-		if ref_n < 0:
-			ref_n = tiles.size()
-			ref_hist = hs
-			ref_cut = _hat_peak_removed
-			if ref_n < 20 or ref_hist == "直方图[]" or ref_cut <= 0:
-				iso = false     # 防「空探针假相等」：参照档本身必须有内容
-			continue
-		if tiles.size() != ref_n or hs != ref_hist or _hat_peak_removed != ref_cut:
-			iso = false
-			print("[hatpeaktest] ② %s 与参照不同：格数 %d/%d 抠点 %d/%d %s"
-				% [_hat_kind_name(kind), tiles.size(), ref_n, _hat_peak_removed, ref_cut, hs])
-	if not iso:
-		ok = false
-	print("[hatpeaktest] ② 三档同构 %s 格数 %d 抠点 %d %s（种类只换边长、不动拓扑）"
-		% ["✓" if iso else "✗", ref_n, ref_cut, ref_hist])
-	GameConfig.hat_kind = GameConfig.HAT_HAT
-
-	# ---------- ③ 阴性对照 A：floor=6 ⇒ 抠任何点都会让邻居跌到 5 ⇒ 必须一格都抠不掉 ----------
-	#   这条证明 `hat_peak_floor_deg` **真的接进了判定逻辑**（旋钮拧不动 = 死参数，§33）。
-	hat_peak_floor_deg = 6
-	generate_hat()
-	var neu: Array = _hat_deg_stats()
-	var cut_neu: int = _hat_peak_removed
-	var c_neu: bool = cut_neu == 0 and absf(float(neu[0]) - float(off[0])) < 1e-6
-	if not c_neu:
-		ok = false
-	print("[hatpeaktest] ③ 阴控 floor=6 %s 抠掉 %d 格（须 0）平均 %.2f（须 = 关盘 %.2f）"
-		% ["✓" if c_neu else "✗", cut_neu, float(neu[0]), float(off[0])])
-
-	# ---------- ④ 阴性对照 B：floor=2（松）⇒ 抠得更多、均气更低，但 ≤3 气点**变多** ----------
-	#   这条同时钉死「为什么默认选紧约束」：松的那档把弱点变多，紧的那档不。
-	hat_peak_floor_deg = 2
-	generate_hat()
-	var loose: Array = _hat_deg_stats()
-	var cut_loose: int = _hat_peak_removed
-	var c_loose: bool = cut_loose > cut and float(loose[0]) < float(on[0]) \
-		and float(loose[2]) > float(on[2])
-	if not c_loose:
-		ok = false
-	print("[hatpeaktest] ④ 阴控 floor=2 %s 抠掉 %d（紧 %d）平均 %.2f（紧 %.2f）≤3气 %.0f%%（紧 %.0f%%）"
-		% ["✓" if c_loose else "✗", cut_loose, cut, float(loose[0]), float(on[0]),
-			float(loose[2]), float(on[2])])
-	hat_peak_floor_deg = saved_floor
-
-	# ---------- ⑤ 阴性对照 C：max_frac=0 ⇒ 保险丝真的能拧死 ----------
-	hat_peak_max_frac = 0.0
-	generate_hat()
-	var cut_zero: int = _hat_peak_removed
-	var c_zero: bool = cut_zero == 0
-	if not c_zero:
-		ok = false
-	print("[hatpeaktest] ⑤ 阴控 max_frac=0 %s 抠掉 %d 格（须 0）" % ["✓" if c_zero else "✗", cut_zero])
-	hat_peak_max_frac = saved_frac
-
-	# ---------- ⑥ 挂起开关有效（自检 ⑤ 就靠它把削峰隔离开）----------
-	_hat_peak_suspend = true
-	generate_hat()
-	var cut_sus: int = _hat_peak_removed
-	var c_sus: bool = cut_sus == 0 and hat_peak_trim
-	if not c_sus:
-		ok = false
-	print("[hatpeaktest] ⑥ 挂起开关 %s 挂起时抠掉 %d 格（须 0，且 hat_peak_trim 仍为 true = %s）"
-		% ["✓" if c_sus else "✗", cut_sus, str(hat_peak_trim)])
-	_hat_peak_suspend = false
-
-	# ---------- ⑦ 复现：同种子同参数两次必须逐位相同（洞的位置也不能飘）----------
-	generate_hat()
-	var fp1: int = _board_fingerprint()
-	var cut1: int = _hat_peak_removed
-	generate_hat()
-	var fp2: int = _board_fingerprint()
-	var cut2: int = _hat_peak_removed
-	var c_rep: bool = fp1 == fp2 and cut1 == cut2 and cut1 > 0
-	if not c_rep:
-		ok = false
-	print("[hatpeaktest] ⑦ 复现 %s 两次指纹 %s / %s，抠点 %d / %d"
-		% ["✓" if c_rep else "✗", str(fp1), str(fp2), cut1, cut2])
-
-	# 还原
-	hat_peak_trim = saved_on
-	hat_peak_floor_deg = saved_floor
-	hat_peak_min_deg = saved_min
-	hat_peak_max_frac = saved_frac
-	_hat_peak_suspend = saved_suspend
-	hat_peak_fill_holes = saved_fill0     # ⑧⑨ 显式切过均分档，必须还原（同进程后续自检不许读到它）
-	GameConfig.board_size = saved_size
-	GameConfig.hat_kind = saved_kind
-	_apply_board_size(saved_size)
-	print("[hatpeaktest] 结论：", "通过 ✓" if ok else "失败 ✗")
-	get_tree().quit()
-
-
-func _hat_self_test() -> void:
-	var ok := true
-	var sq3: float = sqrt(3.0)
-	var kinds: Array = [GameConfig.HAT_HAT, GameConfig.HAT_TURTLE, GameConfig.HAT_SPECTRE]
-	# ★ 削峰挂起（见 `_hat_peak_suspend` 的说明）：⑤ 考的是选盘形状 / 最小度，削峰是装配后
-	#   在盘内挖坑的后处理，开着测会把凸包填充率按抠点比例拉红 —— 那是判据被污染。
-	#   削峰由 `--hatpeaktest` 单独验收（含阴性对照）。末尾恢复，且本函数无早退。
-	_hat_peak_suspend = true
-
-	print("[hattest] ===== ① 瓦片模板（三档种类）=====")
-	var areas: Array[float] = []
-	for kind in kinds:
-		var pts: Array = _hat_base(kind)["pts"]
-		var Ls: Array[float] = _hat_kind_lengths(kind)
-		var la: float = Ls[0]
-		var lb: float = Ls[1]
-		var col := 0
-		for i in pts.size():
-			var a: Vector2 = pts[(i - 1 + pts.size()) % pts.size()]
-			var b: Vector2 = pts[i]
-			var c: Vector2 = pts[(i + 1) % pts.size()]
-			if absf((a - b).normalized().cross((c - b).normalized())) < 1e-6:
-				col += 1
-		var n_la := 0
-		var n_lb := 0
-		var bad_len := 0
-		for i in pts.size():
-			var L: float = (pts[i] as Vector2).distance_to(pts[(i + 1) % pts.size()])
-			if absf(L - la) < 1e-6:
-				n_la += 1
-			elif absf(L - lb) < 1e-6:
-				n_lb += 1
-			else:
-				bad_len += 1
-		var area: float = _hat_poly_area(pts)
-		var area_want: float = _hat_kind_area(kind)
-		areas.append(area)
-		# 等边档（幽灵）两组边长相同 → 14 条边全归入 a，期望 14/0；其余档 8/6
-		var len_ok: bool = (n_la == 14 and n_lb == 0) if absf(la - lb) <= 1e-6 \
-			else (n_la == 8 and n_lb == 6)
-		var s1: bool = pts.size() == 14 and col == 1 and len_ok and bad_len == 0 \
-			and absf(area - area_want) < 1e-4
-		if not s1:
-			ok = false
-		print("[hattest] ① %s：顶点 %d（共线 %d → 几何边 %d）| 边长 a=%.4f×%d + b=%.4f×%d + 异常 %d | 面积 %.6f（期望 %.6f）→ %s"
-			% [_hat_kind_name(kind), pts.size(), col, pts.size() - col,
-				la, n_la, lb, n_lb, bad_len, area, area_want, "✓" if s1 else "✗"])
-		# 帽子的**定义级**判据：恰好 8 块筝形（面积比 1.0）。只对 (1,√3) 有意义
-		if kind == GameConfig.HAT_HAT:
-			var kp: Array = _hat_kite_probe(pts)
-			var sk: bool = int(kp[0]) == 8 and absf(float(kp[1]) - 1.0) < 1e-4
-			if not sk:
-				ok = false
-			print("[hattest] ① 帽子筝形分解（定义级）：形心在瓦片内的筝形 %d 块（期望 8）| 面积比 %.4f（期望 1.0）→ %s"
-				% [int(kp[0]), float(kp[1]), "✓" if sk else "✗"])
-	# ★ 阴性对照（证明「种类参数真的进了几何」）：三档面积两两不同。
-	#   若哪天 _hat_kind_lengths() 被改坏、三档退化成同一个瓦片，这里立刻红。
-	var d01: float = absf(areas[0] - areas[1])
-	var d12: float = absf(areas[1] - areas[2])
-	var d02: float = absf(areas[0] - areas[2])
-	var distinct: bool = d01 > 1.0 and d12 > 1.0 and d02 > 1.0
-	if not distinct:
-		ok = false
-	print("[hattest] ① 阴性对照（三档必须互不相同）：|帽−龟|=%.4f |龟−幽|=%.4f |帽−幽|=%.4f（均须 > 1.0）→ %s"
-		% [d01, d12, d02, "✓" if distinct else "✗ 三档退化成同一个瓦片了"])
-
-	print("[hattest] ===== ② 池规模阶梯 =====")
-	var want: Array = [8, 55, 377]
-	for lv in [1, 2, 3]:
-		var got: int = _hat_pool(lv).size()
-		var good: bool = got == int(want[lv - 1])
-		if not good:
-			ok = false
-		print("[hattest] ② level %d → %d 片（期望 %d）%s" % [lv, got, int(want[lv - 1]), "✓" if good else "✗"])
-
-	print("[hattest] ===== ③ 拼贴质量（三档 × level 3；默认档另查 level 4）=====")
-	for kind in kinds:
-		# level 4 的审计（含几何丢边探针）是这里最贵的一段，约几秒；三档的**组合拓扑已被精确算术
-		# 证明逐位相同**（工作区 `_family_kinds.py`），所以 level 4 只跑默认档，其余档跑 level 3。
-		var levels: Array = [3, 4] if kind == GameConfig.HAT_HAT else [3]
-		for lv in levels:
-			var poolq: Array = _hat_pool(lv, kind)
-			var padjq: Array = _hat_pool_adj(poolq)
-			var au: Array = _hat_pool_audit(poolq, padjq)
-			# ★ 顶点数必须**恰好**等于真值：偏大 = 合并漏了（同一顶点被拆开 → 共享边会丢，正是用户
-			#   报的 bug）；偏小 = 合过了（不同顶点被并成一个 → 假邻接）。这是「丢边」的**廉价探针**，
-			#   几何探针太慢进不了盘。两者都在这一行钉死。
-			# ★★ 期望值三档**共用同一对数**（2530 / 16496）—— 精确算术已证明三档的顶点数逐位相同
-			#   （拓扑只由组合粘合决定），所以「三档都命中同一个真值」本身就是「拓扑与边长无关」的断言。
-			var nv_expect: int = int(_HAT_EXPECT_VERTS[0]) if lv == 3 else int(_HAT_EXPECT_VERTS[1])
-			var nv: int = (((_hat_vertex_ids(poolq) as Dictionary)["reps"]) as Array).size()
-			var s3: bool = int(au[0]) == 0 and int(au[1]) == 0 and int(au[2]) == 1 \
-				and int(au[3]) == 0 and nv == nv_expect
-			if not s3:
-				ok = false
-			print("[hattest] ③ %s level %d 池 %d 片：重叠边 %d（期望 0）| T 型接点 %d（期望 0）| 连通块 %d（期望 1）| **丢边 %d（期望 0）** | 顶点 %d（期望 %d）→ %s"
-				% [_hat_kind_name(kind), lv, poolq.size(), int(au[0]), int(au[1]), int(au[2]),
-					int(au[3]), nv, nv_expect, "✓" if s3 else "✗"])
-			if kind == GameConfig.HAT_HAT and lv == 3:
-				# ★ **阴性对照（测试自己也要被测试）**：把合并容差砸到 1e-7 —— 比同一顶点两份拷贝的
-				#   实测最大偏差（level 4 = 2.39e-5）小两个数量级 → 必然拆开一大堆顶点。此时**两条探针
-				#   都必须报警**：
-				#     ① 顶点数变大（廉价探针，运行期可用）；
-				#     ② 丢边探针报出 > 0（几何探针，独立于顶点号，直接看几何）。
-				#   这里要是没报警，说明探针是瞎的 —— 那种「自检通过」毫无意义（丢边这个 bug 能藏
-				#   这么久，就是因为老审计只数边被几片共享，对「拆开导致的孤边」完全失明）。
-				#   三档只跑一遍：对照证明的是**探针**有牙齿，不是某一档的几何。
-				var nv_bad: int = (((_hat_vertex_ids(poolq, 1e-7) as Dictionary)["reps"]) as Array).size()
-				var au_bad: Array = _hat_pool_audit(poolq, padjq, 1e-7)
-				var ctl: bool = nv_bad > nv and int(au_bad[3]) > 0
-				if not ctl:
-					ok = false
-				print("[hattest] ③ 阴性对照（容差 1e-7，故意拆开）：顶点 %d（须 > %d）| 丢边 %d（须 > 0）→ %s"
-					% [nv_bad, nv, int(au_bad[3]), "✓" if ctl else "✗"])
-
-	print("[hattest] ===== ④ 固定盘（三档种类 × 标准/加强）=====")
-	var saved_size: int = GameConfig.board_size
-	var saved_kind: int = GameConfig.hat_kind
-	var ladders: Array = [
-		{"name": "标准", "size": GameConfig.STANDARD, "tiles": hat_std_tiles},
-		{"name": "加强", "size": GameConfig.ENHANCED, "tiles": hat_big_tiles},
-	]
-	for kind in kinds:
-		GameConfig.hat_kind = kind
-		for ld in ladders:
-			GameConfig.board_size = int(ld["size"])
-			_apply_board_size(int(ld["size"]))
-			generate_hat()
-			var n0: int = tiles.size()
-			var fp: int = _board_fingerprint()
-			var st: int = _cube_star_tiles.size()
-			generate_hat()
-			var same: bool = _board_fingerprint() == fp
-			var dmax: int = _adj_max_degree()
-			# 瓦片只有 13 条**有效**边（14 个顶点里 1 个共线）→ 邻居数上限就是 13。
-			# 「同一对邻居沿同一条直边的两段各记一次」会把度数刷到 14 —— 这条就是抓它的。
-			# `ec`：邻接里每一对邻居都必须真的共边（否则 `_rebuild_edge_map` 会把内部边画成外边界，
-			# 视觉上就是「同色相邻棋子没连上」—— 与邻接丢边并列的第二条失效路径）。
-			var ec: int = _adj_edge_consistency()
-			var good: bool = n0 == int(ld["tiles"]) and st == 7 and same and _all_tiles_connected() \
-				and dmax <= 13 and ec == 0
-			if not good:
-				ok = false
-			print("[hattest] ④ %s·%s盘：格数 %d（期望 %d）| 星位 %d（期望 7）| 两次生成%s | 连通 %s | 最大度 %d（≤13）| 邻接共边不一致 %d（期望 0）| %s"
-				% [_hat_kind_name(kind), ld["name"], n0, int(ld["tiles"]), st,
-					"一致" if same else "不一致",
-					"✓" if _all_tiles_connected() else "✗", dmax, ec, "✓" if good else "✗"])
-			print("[hattest] ④   ", _adj_histogram())
-
-	# ★ 阴性对照（证明「邻接 ⇔ 真共边」这条检查真有牙齿）：把**度数最高那一格**的所有顶点号
-	#   换成一组全新号 —— 忠实模拟「合并漏配」（这片与邻片各持不同号）。
-	#   注意别写成「把所有瓦片里的某个共用号一起换掉」：那样两片**仍然一致**，检查照样通过，
-	#   对照就成了摆设（实测第一版就是这么写的，反被这条对照抓出来）。
-	var i0 := 0
-	for i in tiles.size():
-		if (adjacency[i] as Array).size() > (adjacency[i0] as Array).size():
-			i0 = i
-	var broken: Array = []
-	for ti in tiles.size():
-		var tl: Array = tiles[ti]
-		if ti != i0:
-			broken.append(tl)
-			continue
-		var row2: Array = []
-		for k in tl.size():
-			row2.append(900000 + k)
-		broken.append(row2)
-	var ec_bad: int = _adj_edge_consistency(broken)
-	var ectl: bool = (adjacency[i0] as Array).size() >= 2 and ec_bad > 0
-	if not ectl:
-		ok = false
-	print("[hattest] ④ 阴性对照（把第 %d 格 —— %d 度 —— 的顶点号全换成新号）：共边不一致 %d（须 > 0）→ %s"
-		% [i0, (adjacency[i0] as Array).size(), ec_bad, "✓" if ectl else "✗"])
-
-	print("[hattest] ===== ⑤ 随机档（三档种类）=====")
-	GameConfig.board_size = GameConfig.RANDOM
-	var round_any := 0                     # 平滑器是否真的开过火（阴性对照要用）
-	for kind in kinds:
-		GameConfig.hat_kind = kind
-		# ★ 横幅必须在 hat_kind 设好**之后**再打，否则会带着上一段残留的种类名
-		#   （日志写成「爱因斯坦·幽灵 随机」而实际生成的是帽子 → 「日志会骗人」）。
-		#   _apply_board_size 只设字段 + 打印一行，重复调用无副作用。
-		_apply_board_size(GameConfig.RANDOM)
-		# 默认档 8 颗种子（与其它盘的随机档同口径）；另两档 3 颗 —— 三档的几何共性由 ⑥ 专管，
-		# 这里对它们只需确认「能出盘、盘面健全」。
-		var n_seed: int = 8 if kind == GameConfig.HAT_HAT else 3
-		# 爱因斯坦随机档用自己的目标（240~300 窗口），不用全局 random_target_tiles
-		var hat_tgt: int = hat_rand_tiles
-		var fps: Dictionary = {}
-		var cnt_lo := 99999
-		var cnt_hi := -1
-		var min_deg := 99
-		var trim_hi := 0
-		var ban_hi := 0
-		var abort_n := 0
-		var round_hi := 0
-		var worst_gap := 0
-		var asp_hi := 0.0
-		var fill_lo := INF
-		var hull_lo := INF
-		for i in n_seed:
-			_rand_seed = 3000 + i * 7919
-			generate_hat()
-			var n0: int = tiles.size()
-			var fp: int = _board_fingerprint()
-			fps[fp] = true
-			min_deg = mini(min_deg, _adj_min_degree())
-			trim_hi = maxi(trim_hi, _hat_trim_passes)
-			ban_hi = maxi(ban_hi, _hat_trim_banned)
-			round_hi = maxi(round_hi, _hat_round_swaps)
-			round_any = maxi(round_any, _hat_round_swaps)
-			if _hat_trim_aborted > 0:
-				abort_n += 1
-			cnt_lo = mini(cnt_lo, n0)
-			cnt_hi = maxi(cnt_hi, n0)
-			worst_gap = maxi(worst_gap, absi(n0 - hat_tgt))
-			var m: Array[float] = _rand_shape_metrics()
-			asp_hi = maxf(asp_hi, m[0])
-			fill_lo = minf(fill_lo, m[1])
-			hull_lo = minf(hull_lo, m[2])
-			if _cube_star_tiles.size() != 7:
-				ok = false
-				print("[hattest] ⑤ ", _hat_kind_name(kind), " 种子 ", _rand_seed, " 星位 ",
-					_cube_star_tiles.size(), "（期望 7）")
-			if not _all_tiles_connected():
-				ok = false
-				print("[hattest] ⑤ ", _hat_kind_name(kind), " 种子 ", _rand_seed, " 盘面不连通")
-			var ecr: int = _adj_edge_consistency()
-			if ecr != 0:
-				ok = false
-				print("[hattest] ⑤ ", _hat_kind_name(kind), " 种子 ", _rand_seed,
-					" 邻接共边不一致 ", ecr, " 对（期望 0）")
-			generate_hat()
-			if _board_fingerprint() != fp:
-				ok = false
-				print("[hattest] ⑤ ", _hat_kind_name(kind), " 种子 ", _rand_seed, " 同种子两次生成不一致")
-		var band_ok: bool = worst_gap <= random_tile_jitter + 6
-		var uniq_ok: bool = fps.size() == n_seed
-		# 2026-09-20 定稿口径（两把尺子，主次分明）：
-		#   主判据 = 凸包填充率（hull_lo）：缺口只要不在边界矩形极值上，矩形填充就看不见，
-		#     凸包填充对「凹口」一票敏感（圆盘 ≈1.0）。实测谷：帽子 0.840 / 海龟 0.859 /
-		#     幽灵 0.856（平滑器开），门槛钉 0.82（平滑器关的对照谷 0.832 也能过，留余量）。
-		#   次级护栏 = 矩形填充率（fill_lo）≥0.60：只防「整体被削平 / 拖成长条」这类
-		#     大形畸变（实测谷 0.67；旧门槛 0.72 是拿错尺子才挂的，凹口不碰极值时它量不到）。
-		var shape_ok: bool = asp_hi <= 1.35 and fill_lo >= 0.60 and hull_lo >= 0.82
-		# ★ 最小邻接度 ≥2：度数 1 的格子就是边界上「只有一口气」的尖头（用户 2026-09-19 报的）。
-		#   成因与修法见 _hat_grow_pick() 的注释。
-		var deg_ok: bool = min_deg >= 2
-		if not (band_ok and uniq_ok and shape_ok and deg_ok):
-			ok = false
-		print("[hattest] ⑤ %s：目标=%d±%d | 格数 %d~%d | 离目标最远 %d 格 %s | 互不相同 %d/%d %s | 长宽比峰 %.2f（≤1.35）矩形填充谷 %.2f（≥0.60）%s | 换片峰 %d"
-			% [_hat_kind_name(kind), hat_tgt, random_tile_jitter, cnt_lo, cnt_hi,
-				worst_gap, "✓" if band_ok else "✗", fps.size(), n_seed, "✓" if uniq_ok else "✗",
-				asp_hi, fill_lo, "✓" if shape_ok else "✗（太扁或缺口：平滑失效或池太小）", round_hi])
-		print("[hattest] ⑤ %s：凸包填充谷 %.3f（缺口主判据，≥0.82；越接近 1 越圆）%s"
-			% [_hat_kind_name(kind), hull_lo, "✓" if hull_lo >= 0.82 else "✗（有缺口没抹平）"])
-		print("[hattest] ⑤ %s：最小邻接度 %d（期望 ≥2；1 度 = 「只有一口气」的尖头）→ %s | 剔叶最多 %d 轮 / 累计禁 %d 片 / 撤回 %d 颗种子"
-			% [_hat_kind_name(kind), min_deg, "✓" if deg_ok else "✗", trim_hi, ban_hi, abort_n])
-
-	# ⑤ 阴性对照：证明「最小邻接度 ≥2」这条探针**自己也有牙**（探针要被测试）。
-	# ★★ 2026-11-09 重写（原版恒红）。原版做法：把选区切回**裸 BFS**，扫 12 颗随机种子，
-	#   要求至少一颗出现度数 1 的尖头。候选池放宽之后（16 抽、`dc ≤ 0.6·max_d`，见
-	#   `_hat_solid_seed` 的注释）12 颗种子全部落在池的实心区内部 ⇒ BFS 圆底再也碰不到池边界
-	#   ⇒ 一颗都不带叶子 ⇒ 对照**失去坏样本来源**，恒红。
-	#   这不是"探针坏了"，是"坏工况在当前选种下自然不可达"。而对一条负对照来说，
-	#   ★ 正确做法是**直接构造坏工况**，不靠随机抽样去碰它（§110 参照物不许与被测物的退化出口
-	#   同对象；§138 无输出型判据必须自带对照组）。所以改成：就地砍掉某个边界片的多余邻接
-	#   ⇒ 探针必须报 1；恢复后必须回到原值。确定、有牙、不看运气。
-	#   裸 BFS 的统计仍打印，但**只作观测**（"坏工况还能不能自然出现"是有用的信息，
-	#   只是不该拿它当判据 —— 它的分母随选种算法变，而选种算法本来就还会继续动）。
-	GameConfig.hat_kind = GameConfig.HAT_HAT
-	_hat_pick_mode = 1
-	var bfs_bad := 0
-	var bfs_seeds: Array[int] = []
-	for _i in 12:
-		_rand_seed = 3000 + _i * 7919
-		generate_hat()
-		if _adj_min_degree() <= 1:
-			bfs_bad += 1
-			bfs_seeds.append(_rand_seed)
-	_hat_pick_mode = 0
-	# ---- 正式判据：构造一个度数 1 的格子，探针必须报出来 ----
-	generate_hat()
-	var md_ok: int = _adj_min_degree()
-	var victim := -1
-	for i in tiles.size():
-		if (adjacency[i] as Array).size() >= 2:
-			victim = i
-			break
-	var ctl_ok := false
-	var md_bad := -1
-	var md_back := -1
-	if victim >= 0 and md_ok >= 2:
-		var saved_nb: Array = (adjacency[victim] as Array).duplicate()
-		var keep: int = int(saved_nb[0])
-		var drop: Array = []
-		for j in saved_nb:
-			if int(j) != keep:
-				drop.append(int(j))
-		for j in drop:
-			(adjacency[victim] as Array).erase(j)
-			(adjacency[j] as Array).erase(victim)
-		md_bad = _adj_min_degree()
-		# 恢复（顺序可能变，度数不变 —— 后面 ⑤b 会重新 generate，顺序无所谓）
-		adjacency[victim] = saved_nb.duplicate()
-		for j in drop:
-			(adjacency[j] as Array).append(victim)
-		md_back = _adj_min_degree()
-		ctl_ok = md_bad == 1 and md_back == md_ok
-	if not ctl_ok:
-		ok = false
-	print("[hattest] ⑤ 阴性对照（造一个度数 1 的格子）：砍前最小度 %d（须 ≥2）→ 砍后 %d（须 1）→ 恢复后 %d（须 = 砍前）→ %s"
-		% [md_ok, md_bad, md_back, "✓" if ctl_ok else "✗（探针是瞎的：它测不出已知的坏情况）"])
-	print("[hattest] ⑤ 观测（不判红）：裸 BFS 扫 12 颗随机种子，自然出现「一口气」尖头的 %d 颗%s"
-		% [bfs_bad, "  种子=" + str(bfs_seeds) if bfs_bad > 0 else "（选种被收进实心区后基本不再发生，正常）"])
-
-	# ⑤ 平滑器阴性对照：把「选区平滑」关掉扫同样 8 颗种子 —— 填充谷必须**不高于**开着时，
-	#    且开着时换片数 > 0（机制真的开过火），否则说明平滑器没在干活（探针没牙）。
-	#    种子与主循环 ⑤ 完全同源（3000 + i×7919），填充率差值只来自平滑器本身。
-	# ★ 2026-11-08：圆底换成几何圆盘后，平滑器的增量被噪声淹没（开 0.837 vs 关 0.843 假红）——
-	#   几何圆盘本身就圆，砍在这里量不到东西。所以这一对照**固定在 BFS 圆底档**跑
-	#   （`_hat_radial_mode = 1`）：那正是会出鼓包/凹口的档，平滑器就是为它准备的。
-	_hat_round_mode = 1
-	_hat_radial_mode = 1
-	var fill_off := INF
-	var hull_off := INF
-	for _i in 8:
-		_rand_seed = 3000 + _i * 7919
-		generate_hat()
-		fill_off = minf(fill_off, (_rand_shape_metrics() as Array[float])[1])
-		hull_off = minf(hull_off, (_rand_shape_metrics() as Array[float])[2])
-	_hat_round_mode = 0
-	var fill_on := INF
-	var hull_on := INF
-	var swaps_on := 0
-	for _i in 8:
-		_rand_seed = 3000 + _i * 7919
-		generate_hat()
-		swaps_on = maxi(swaps_on, _hat_round_swaps)
-		fill_on = minf(fill_on, (_rand_shape_metrics() as Array[float])[1])
-		hull_on = minf(hull_on, (_rand_shape_metrics() as Array[float])[2])
-	_hat_radial_mode = 0
-	# ★★ 2026-11-09：判据从「开须 ≥ 关」放宽成「开不许比关差 1 个百分点以上」。
-	#   原因是**被测对象变了**，不是判据坏了：种子改成按实心度挑之后（`_hat_solid_seed()`），
-	#   连 BFS 圆底档的球也长在实心区里、已经没有大凹口可补 ⇒ 平滑器的增量退到噪声级
-	#   （实测 0.900 vs 0.901，差 0.001；改前两者差 0.06+）。留着严格式只会让这条**永远假红**
-	#   —— 而假红比没有闸更糟（§110：参照物与被测物的退化出口同对象）。
-	#   ⇒ 现在它守两件事：① 平滑器**真的开过火**（换片数 > 0）；② 开火之后**不许显著倒退**。
-	var rctl_ok: bool = hull_on >= hull_off - 0.01 and swaps_on > 0
-	if not rctl_ok:
-		ok = false
-	print("[hattest] ⑤ 平滑器对照（BFS 圆底档 · 同 8 颗种子）：凸包谷 开 %.3f vs 关 %.3f（开不许比关差 >0.01）| 矩形谷 开 %.2f vs 关 %.2f | 换片峰 %d → %s"
-		% [hull_on, hull_off, fill_on, fill_off, swaps_on, "✓" if rctl_ok else "✗（平滑器没干活，或开火后明显倒退）"])
-
-	# ⑤ 正面检查（比上面的 8 颗种子更狠）：**默认算法**扫 12 颗种子，每一颗都必须最小度 ≥2。
-	#   种类参数完全不参与选区（选区只用图距离/邻居计数/前沿进入序），所以只测帽子档即可覆盖三档
-	#   —— ⑥ 已另证「同种子三档同一张组合盘」。这条才是「用户要的那个性质」的直接验收。
-	GameConfig.hat_kind = GameConfig.HAT_HAT
-	var pos_bad: Array[int] = []
-	for _i in 12:
-		_rand_seed = 3000 + _i * 7919
-		generate_hat()
-		if _adj_min_degree() <= 1:
-			pos_bad.append(_rand_seed)
-	var pos_ok: bool = pos_bad.is_empty()
-	if not pos_ok:
-		ok = false
-	print("[hattest] ⑤ 正面检查（默认算法扫 12 颗种子）：出现「一口气」尖头的种子 %d 颗（须 0）→ %s"
-		% [pos_bad.size(), "✓" if pos_ok else "✗ 种子=" + str(pos_bad)])
-
-	# ⑥ 跨档同构：**同一颗种子下三档必须给出同一张组合盘**（只有坐标被边长缩放）。
-	#    判据用「格数 + 邻接度直方图」——两者都是纯组合量，与坐标无关，是最贴题的口径。
-	#    这条是「三档共用同一份池/装配/邻接代码」的验收：哪天有人给某一档另写一套生成器，
-	#    或者种类参数不小心漏进 rng 流（多/少消费一次随机数 → 种子片或朝向漂移），这里立刻红。
-	print("[hattest] ===== ⑥ 跨档同构（同种子 → 同格数 + 同邻接度直方图）=====")
-	_rand_seed = 3000
-	var ref_n := -1
-	var ref_hist := ""
-	var ref_deg := 0
-	var iso := true
-	for kind in kinds:
-		GameConfig.hat_kind = kind
-		generate_hat()
-		var h: String = _adj_histogram()
-		if ref_n < 0:
-			ref_n = tiles.size()
-			ref_hist = h
-			ref_deg = _adj_max_degree()
-			# 防「空探针的假相等」：参照值本身必须有内容（盘够大、直方图非空），
-			# 否则三档同为「空盘 + 直方图[]」也能"通过"，那种相等毫无意义。
-			if ref_n < 20 or ref_hist == "直方图[]":
-				iso = false
-			continue
-		var same_iso: bool = tiles.size() == ref_n and h == ref_hist
-		if not same_iso:
-			iso = false
-		print("[hattest] ⑥ %s：格数 %d（参照 %d）| 最大度 %d（参照 %d）| %s → %s"
-			% [_hat_kind_name(kind), tiles.size(), ref_n, _adj_max_degree(), ref_deg, h,
-				"✓" if same_iso else "✗ 与参照档不同（种类不该改拓扑）"])
-	if not iso:
-		ok = false
-	print("[hattest] ⑥ 同种子 %d 三档同构：参照（帽子）格数 %d / %s → %s"
-		% [_rand_seed, ref_n, ref_hist,
-			"✓ 三档拓扑逐位相同（种类只换边长、不动拓扑）" if iso else "✗"])
-
-	GameConfig.board_size = saved_size
-	GameConfig.hat_kind = saved_kind
-	_apply_board_size(saved_size)
-	_hat_peak_suspend = false
-	print("[hattest] 结论：", "通过 ✓" if ok else "失败 ✗")
-	get_tree().quit()
-
-
-## 最大邻接度（自检用）：帽子盘上限 13（14 顶点 − 1 共线点 = 13 条有效边）
-## 当前盘面的最小邻接度。**1 = 边界上「只有一口气」的尖头**（唯一邻居一落子就无气被提），
-## 正常盘必须 ≥2；度数 0 = 孤立格（更不允许）。
 func _adj_min_degree() -> int:
 	if tiles.size() <= 0:
 		return 0
@@ -17139,18 +13943,15 @@ func _rand_self_test() -> void:
 	var saved_size: int = GameConfig.board_size
 	# 筝形盘已无随机档，不进这个循环 —— 「互不相同/每局换盘」断言对固定盘不适用。
 	# 它的 RANDOM 槽位 = 迷你固定盘，恒定性单独在循环后验证。
-	# 雪花 2026-09-16（四格网随机相位 + 偏心取景）、帽子 2026-09-19（池 + 随机种子片 +
-	# 整盘朝向）都有真随机档，一起验。
-	for bt in [GameConfig.BOARD_PENROSE, GameConfig.BOARD_CUBE, GameConfig.BOARD_SNOWFLAKE,
-			GameConfig.BOARD_HAT]:
+	# 雪花 2026-09-16（四格网随机相位 + 偏心取景）也有真随机档，一起验。
+	# ⚰️ 2026-12-02：帽子盘（爱因斯坦）整族下线，已从样本里摘掉。
+	for bt in [GameConfig.BOARD_PENROSE, GameConfig.BOARD_CUBE, GameConfig.BOARD_SNOWFLAKE]:
 		GameConfig.board_type = bt
 		GameConfig.board_size = GameConfig.RANDOM
 		_apply_board_size(GameConfig.RANDOM)
 		var tname: String = "彭罗斯" if bt == GameConfig.BOARD_PENROSE \
-			else ("立方体" if bt == GameConfig.BOARD_CUBE \
-				else ("雪花" if bt == GameConfig.BOARD_SNOWFLAKE else "帽子"))
-		# 爱因斯坦随机档用自己的目标格数（hat_rand_tiles，240~300 窗口），不用全局的
-		var tgt: int = hat_rand_tiles if bt == GameConfig.BOARD_HAT else random_target_tiles
+			else ("立方体" if bt == GameConfig.BOARD_CUBE else "雪花")
+		var tgt: int = random_target_tiles
 		var counts: Array[int] = []
 		var fps: Dictionary = {}
 		var worst_gap := 0
@@ -17188,16 +13989,9 @@ func _rand_self_test() -> void:
 			lo = mini(lo, c)
 			hi = maxi(hi, c)
 			sum += c
-		# ★★ 2026-11-06 改口径：容差必须把**削峰**算进去。
-		#   `_hat_peak_trim()` 会在 `hat_peak_max_frac`（默认 0.15）上限内**系统性**抠掉高气数
-		#   落子点 ⇒ 帽子的随机档实测比 `hat_rand_tiles` 少 6~11%。改前判据按
-		#   "目标 ± (jitter+6)" 判 ⇒ 削峰一上线这条就红（实测：目标 270、实际 241~260、
-		#   离目标最远 29 格），而红的原因不是"随机档坏了"，是判据没跟上生成器的新取舍。
-		#   只对帽子盘放宽、且放宽量取削峰上限本身（关掉削峰 ⇒ 回到原口径）。
-		var peak_frac: float = 0.0
-		if bt == GameConfig.BOARD_HAT and hat_peak_trim:
-			peak_frac = hat_peak_max_frac
-		var band_lo: int = int(float(tgt) * (1.0 - peak_frac)) - random_tile_jitter - 6
+		## ⚰️ 2026-12-02：原来这里有一段"帽子盘要放宽容差"的补偿（削峰会系统性地抠掉
+		##   6~11% 落子点）—— 削峰随爱因斯坦盘整族下线，容差回到统一直径。
+		var band_lo: int = tgt - random_tile_jitter - 6
 		var band_hi: int = tgt + random_tile_jitter + 6
 		var band_ok: bool = lo >= band_lo and hi <= band_hi
 		if not band_ok:
@@ -17591,40 +14385,50 @@ func _setup_click_detection():
 ## 返回 "" = 这一手在流程/界面层面可下；否则返回**要打印的那句人话**（含前缀）。
 ##
 ## 为什么必须共用：预览若用另一套宽松判据，就会出现「半透明棋子挂着、
-## 点下去一声不响」的错觉 —— 本工程「静默失败」同族坑（见 `_hat_dead_self_test()` 上方那段）。
+## 点下去一声不响」的错觉 —— 本工程「静默失败」同族坑（见 `_fit_click_area()` 上方那段）。
 ## ⚠️ 这里只管**流程/界面**层；棋理层（已占 / 打劫 / 自杀）在 `can_place_at()`，
 ##    `_draw_hover_preview()` 两边都要过。
 ##
 ## tile_id >= 0 时额外查「格子中心是否被 HUD 的 STOP 控件压住」——
-## 被压住的格子事件会被 GUI 吃掉（`_hat_dead_self_test()` 用真实合成点击证实过），
+## 被压住的格子事件会被 GUI 吃掉（曾用真实合成点击证实过），
 ## 于是它同样属于「点了没反应」，预览也不该在它上面亮起来。
 ## （与 `--hatdead` ① 同口径：只查中心。格子边缘被压属于既有的已知行为，不在本判据范围内。）
 func _place_block_reason(tile_id: int = -1) -> String:
 	if game_over:
 		return "[落子被忽略] 已终局"
+	# ★ 严格关卡（教程关）：只有目标块的气可以落子。
+	#   拦在落子**之前**（不是下完判错）：教程要的是"学会那一手"，下错就判负会让人怀疑规则；
+	#   而"点不动 + 这句人话"是即时的，也不消耗手数。
+	#   ⚠️ 必须带上 `not _endgame.is_empty()`：自检收尾会把 `_endgame` 清空却不复位本开关，
+	#     只判 `_eg_strict` 的话，之后所有点击都会被当成"不是急所"挡掉（棋盘整个点不动）。
+	if _eg_strict and not _endgame.is_empty() and tile_id >= 0 \
+			and not _eg_strict_solution_tile(tile_id):
+		return "[落子被忽略] 教程关只收目标块的气（这一手不是急所）"
 	if is_ai_thinking:
-		return "[落子被忽略] 电脑思考中（这期间点击全部无效）"
+		return "[落子被忽略] AI 思考中（这期间点击全部无效）"
 	# ESC 暂停面板开着：忽略落子。
 	# ⚠️ 这里原本写着「物理拾取与 GUI 遮罩是两条管线，遮罩的 mouse_filter=STOP 挡不住 Area2D 的
 	#    input_event」——**实测是错的**：2026-09-21 用真实合成点击做 A/B 对照证明，点落在 STOP
 	#    控件矩形内时 Area2D 的 `input_event` **不会触发**（GUI 先把事件标记为已处理，物理拾取
 	#    跳过它）。所以这层显式拦截属于双保险（保留无害），但也意味着 **HUD 按钮压住的格子
-	#    是真的点不动** —— 详见 `_fit_click_area()` 上方那段与 `_hat_dead_self_test()`。
+	#    是真的点不动** —— 详见 `_fit_click_area()` 上方那段。
 	if _pause_layer != null:
 		return "[落子被忽略] 暂停面板开着"
 	# 人机模式：只有玩家（执黑）能点；本地双人：任意当前回合方都能点
 
 	if game_mode == VS_AI and current_player != PLAYER_COLOR:
-		return "现在是电脑思考时间，请稍候"
+		return "AI 思考中，请稍候"
 	if game_mode == ONLINE and not _can_local_play():
 		# ★ 2026-10-21（用户口令「一定要双方都准备好了再进入对局」的另一面）：
 		#   闸要挡住，**理由也要说得对**。座位可选之后，玩家在准备阶段点棋盘若被回一句
 		#   「还没轮到你落子」，他会以为"对方在思考 / 是不是卡了"，而真实原因是
 		#   **他自己没点「准备」**（或对方没点）。这两种情况的处置完全不同。
 		#   ⚠️ 这条只改**文案**，判据一行没动 —— `_can_local_play()` 仍是唯一真源。
+		if _net_phase == "waiting":
+			return "[落子被忽略] 还在等待对手加入（等待页）"
 		if _net_phase == "ready":
 			return "[落子被忽略] 双方都点「准备」后才开始对局"
-		return "还没轮到你落子"
+		return "尚未轮到你落子"
 	if tile_id >= 0 and _tile_center_covered(tile_id):
 		return "[落子被忽略] 该格被 HUD 控件压住（事件会被界面吃掉）"
 	return ""
@@ -17675,6 +14479,12 @@ func _on_area_input(viewport, event, shape_idx):
 	reason = _place_block_reason(tile_id)
 	if reason != "":
 		print(reason)
+		# 教程关点错点：光打控制台等于没有反馈（导出后看不见控制台）⇒ 走 HUD 临时说明。
+		# ⚠️ 只能写在这里（真实点击路径），**不能**写进 `_place_block_reason()` ——
+		#   那条判据每个悬浮帧都会被问一次，写进去会一秒刷几十条提示。
+		if _eg_strict and not _endgame.is_empty() \
+				and not _eg_strict_solution_tile(tile_id):
+			_show_invite_note("教程关：只收目标块的气（点错不消耗手数）")
 		return
 	if board[tile_id] != Stone.EMPTY:
 		print("该瓷砖内已有棋子")
@@ -17803,11 +14613,13 @@ func _record_generator_fp() -> String:
 	#   ⚠️ 代价：加这一位会让**所有旧谱**的指纹不再匹配 ⇒ 旧谱复盘被拒。
 	#     这与本工程既有口径一致（"改了生成器哪怕一个 ε 后旧谱会重放出另一张盘 ⇒ 拒绝加载"），
 	#     宁可拒载也不编故事。
-	return "t%d|s%d|it%d|c%.4f|rt%d|rj%.1f|rw%.3f|pr%d|pm%d|kh%d|ch%d|ht%d|sr%d|hq%d|rs%d|seed=%08x" % [
+	# ⚰️ 2026-12-02：指纹里的 `kh` / `ht` / `hq` 三位（帽子种类 / 目标格数 / 池片数）随爱因斯坦盘删除。
+	#   ⚠️ 少三位 ⇒ **所有旧谱的指纹不再匹配**（这是预期行为：生成器口径变了，宁可拒载也不编故事）。
+	return "t%d|s%d|it%d|c%.4f|rt%d|rj%.1f|rw%.3f|pr%d|pm%d|ch%d|sr%d|rs%d|seed=%08x" % [
 		GameConfig.board_type, GameConfig.board_size, iterations, clip_radius,
 		random_target_tiles, random_tile_jitter, random_window_offset,
 		1 if penrose_random_seed_rot else 0, 1 if penrose_random_seed_mirror else 0,
-		_hat_kind_used, _cube_hex_r, _hat_target, _snow_r_actual, _hat_pool_size,
+		_cube_hex_r, _snow_r_actual,
 		1 if GameConfig.board_random_shape else 0,
 		_rand_seed,
 	]
@@ -18654,6 +15466,68 @@ func _nn_probe(arg: String) -> void:
 	get_tree().quit(0 if bad == 0 else 1)
 
 
+func _tgn_smoke_test() -> void:
+	var bad: Array[String] = []
+	print("[tgntest] ① 接入：tgn_play_mode=%s ai_tgn=%s" % [
+		str(tgn_play_mode), "null" if ai_tgn == null else "ok"])
+	if ai_tgn == null:
+		print("[tgntest] ✗ ai_tgn 为 null —— `tgn_play_mode` 没生效（接入断了）")
+		print("[tgntest] 结论：失败 ✗")
+		get_tree().quit()
+		return
+	if not tgn_play_mode:
+		bad.append("tgn_play_mode=false 但 ai_tgn 非空（状态不一致）")
+	if ai_tgn.n != adjacency.size():
+		bad.append("n=%d ≠ 邻接表 %d" % [ai_tgn.n, adjacency.size()])
+	print("[tgntest] 盘 n=%d 度数首点=%d 前向=%s" % [
+		ai_tgn.n, adjacency[0].size() if adjacency.size() > 0 else -1,
+		"纯 GDScript（本进程）"])
+
+	# ② 空盘起手（拓扑若还没绑，这一步里会等盘）
+	var t0 := Time.get_ticks_msec()
+	var mv1: int = await ai_tgn.choose_move_async({}, -1, AI_COLOR)
+	var dt1 := Time.get_ticks_msec() - t0
+	if mv1 < 0 or mv1 >= ai_tgn.n:
+		bad.append("空盘起手返回 %d（err=%s）" % [mv1, ai_tgn.last_error])
+	else:
+		if int(board.get(mv1, 0)) != 0:
+			bad.append("空盘起手 %d 不是空点" % mv1)
+		if not can_place_at(mv1, AI_COLOR):
+			bad.append("空盘起手 %d 游戏侧判非法" % mv1)
+	print("[tgntest] ② 空盘：mv=%d %dms err=%s" % [mv1, dt1, ai_tgn.last_error])
+
+	# ③ 一子局面：盘上放一颗对方子（不落真盘，只构造盘面字典）
+	var occ: Dictionary = {}
+	if mv1 >= 0 and mv1 < ai_tgn.n:
+		occ[mv1] = 3 - AI_COLOR
+	var t1 := Time.get_ticks_msec()
+	var mv2: int = await ai_tgn.choose_move_async(occ, -1, AI_COLOR)
+	var dt2 := Time.get_ticks_msec() - t1
+	if mv2 < 0 or mv2 >= ai_tgn.n:
+		bad.append("第二手返回 %d（err=%s）" % [mv2, ai_tgn.last_error])
+	else:
+		if mv2 == mv1:
+			bad.append("第二手 %d 落在已占点上" % mv2)
+		if not can_place_at(mv2, AI_COLOR):
+			bad.append("第二手 %d 游戏侧判非法" % mv2)
+	print("[tgntest] ③ 一子局面：mv=%d %dms 前三个候选=%s" % [
+		mv2, dt2, str(ai_tgn.last_top)])
+
+	# ④ 耗时粗界（30 s：只用来抓"挂死"）
+	if dt1 > 30000:
+		bad.append("空盘首手 %dms > 30000ms" % dt1)
+	if dt2 > 30000:
+		bad.append("第二手 %dms > 30000ms" % dt2)
+
+	if bad.is_empty():
+		print("[tgntest] 结论：通过 ✓（一手 %dms / 二手 %dms）" % [dt1, dt2])
+	else:
+		for b in bad:
+			print("[tgntest] ✗ %s" % b)
+		print("[tgntest] 结论：失败 ✗")
+	get_tree().quit()
+
+
 func _yema_smoke_test() -> void:
 	var bad := _yema_bad
 	# ---- ① 接入面 ----
@@ -19067,6 +15941,11 @@ func _start_ai_turn():
 
 	if game_mode != VS_AI:
 		return
+	# ★ 严格关卡：题面已经是"被围死"的局面，守方无外气可延 —— 不应手。
+	#   这道闸和 `_endgame_tick()` 里那句"回合交还玩家"是一对：那是正门（根本轮不到 AI），
+	#   这是保险（万一别处把回合翻给了 AI，也不要真的算起来）。
+	if _eg_strict and not _endgame.is_empty():
+		return
 	if current_player != AI_COLOR or is_ai_thinking or game_over:
 		return
 	is_ai_thinking = true
@@ -19109,7 +15988,11 @@ func _start_ai_turn():
 	#   "签名/语义/作废机制完全相同"——`YemaAI.choose_move_async` 只是先同步算一次网络先验
 	#   （3~8ms，在主线程，比 200ms 的搜索短一个量级），再 `await` 内部磐石的同名方法。
 	#   所以收尾代码同样不分叉。
-	if yema_play_mode:
+	# ★ 2026-12-01 天工档：`TGNAI.choose_move_async` 同样满足"签名/语义/作废机制"——
+	#   它只做一次前向（2~3 s，放 WorkerThreadPool），收尾代码照样不分叉。
+	if tgn_play_mode:
+		move_id = await ai_tgn.choose_move_async(board, ko_point, AI_COLOR)
+	elif yema_play_mode:
 		move_id = await ai_yema.choose_move_async(board, ko_point, AI_COLOR)
 	elif liushui_play_mode:
 		move_id = await ai_liushui.choose_move_async(board, ko_point, AI_COLOR)
@@ -19152,6 +16035,10 @@ func _start_ai_turn():
 func _endgame_setup() -> void:
 	if _endgame.is_empty():
 		return
+	# ★ 严格与否**每题现取**：题库里既有教程关（strict）又有玩家自存的开放题，
+	#   同一次运行里两种都会开到 ⇒ 不能存在成员上不复位。
+	_eg_strict = bool(_endgame.get("strict", false))
+	_eg_armed = false
 	var moves: Array = _endgame.get("moves", []) as Array
 	# ★★ 静默重放：`_quiet_place` 让 `place_stone()` 不入悔棋栈、不记棋谱、不播动画、
 	#   不计手频、不出台词。与复盘 `_rebuild()` 用的是**同一个开关、同一条理由**
@@ -19186,6 +16073,13 @@ func _endgame_setup() -> void:
 	passes = 0
 	# ★ 目标块解析必须在**重放之后**：题面没写 target 的题（复盘存的题）要按落定的盘面现算。
 	_eg_resolve_target()
+	# ★ 严格关卡（教程关）：目标块的气收紧到 ≤ 2 + 限手改成"还差几口气"。
+	#   放在目标解析之后 —— 气是从**落定的盘面**数的，提前算就是拿空盘算。
+	if _eg_strict:
+		_eg_strict_arm()
+		# ★ 讲解走聊天框（用户口径：「教程文字太生硬，跟聊天框结合一下」）——
+		#   进关就把这两句说出去，玩家要看随时能往上翻，比一次性的横幅留得住。
+		_tutorial_say(_endgame.get("talk", []) as Array)
 	_update_hud()
 	queue_redraw()
 
@@ -19231,6 +16125,127 @@ func _eg_resolve_target() -> void:
 	_endgame["target"] = best
 
 
+# ====== 严格关卡（教程关）======
+
+## 目标块的**气**（相邻空点，去重）。严格模式只用这一份口径判"这一手是不是正解"。
+##
+## ★ 逐格看 `target` 的邻居而**不是**只看第一格的连通块：目标块可以指多处（题面这么写过），
+##   连通块只覆盖其中一片，另一片的气会被漏掉 ⇒ 玩家点了明明能提子的点却被拒。
+func _eg_target_liberties() -> Array[int]:
+	var out: Array[int] = []
+	if _endgame.is_empty():
+		return out
+	var tgt: Array = _endgame.get("target", []) as Array
+	var seen: Dictionary = {}
+	for t in tgt:
+		var tid: int = int(t)
+		if not board.has(tid):
+			continue
+		for nb in get_neighbors(tid):
+			var nid: int = int(nb)
+			if seen.has(nid):
+				continue
+			if int(board.get(nid, Stone.EMPTY)) != Stone.EMPTY:
+				continue
+			seen[nid] = true
+			out.append(nid)
+	return out
+
+
+## `tile_id` 是不是目标块的一口气（= 教程关允许落子的唯一一类点）。
+func _eg_strict_solution_tile(tile_id: int) -> bool:
+	for t in _eg_target_liberties():
+		if int(t) == tile_id:
+			return true
+	return false
+
+
+## 严格关卡开局收口：目标块的气收紧到 ≤ 2，限手改成"还差几口气"。
+##
+## ★ 为什么"先替题面紧一手"而不是把限手放宽到 3：用户口径是**一步两步通关**。
+##   三气的题按原样至少三手才能提净，那已经不是"一个概念一手棋"了。
+##   收紧发生在**题面里**（玩家看到的就是开局局面），手数从 0 起算，不是替他下棋。
+## ★ 收紧走 `place_stone()` 真实路径（静默态），不直接写 `board`：
+##   自杀 / 劫 / 提子都由规则内核判；写盘会造出"盘上有子、内核不认"的假局面。
+## ★ 每一口都试一遍：目标块可能被自己的眼位包住（往里填 = 自杀），那一口收不动，
+##   换下一口。全收不动就按原样放行（宁可多一手，也不要一开局就判负）。
+func _eg_strict_arm() -> void:
+	if _eg_armed:
+		return
+	_eg_armed = true
+	if EndGame.target_size(_endgame) <= 0:
+		# 没有目标块就没有"气"可数 ⇒ 退回普通口径。
+		_eg_strict = false
+		return
+	var libs: Array[int] = _eg_target_liberties()
+	var quiet_before: bool = _quiet_place
+	var guard: int = 0
+	while libs.size() > 2 and guard < 8:
+		guard += 1
+		var placed: bool = false
+		for cand in libs:
+			_quiet_place = true
+			var okp: bool = place_stone(int(cand), false)
+			_quiet_place = quiet_before
+			if okp:
+				placed = true
+				break
+		if not placed:
+			break
+		libs = _eg_target_liberties()
+	_quiet_place = quiet_before
+	# 限手 = 还差几口气。`kill` 口径是"提净即胜"，所以这个数就是通关手数。
+	_endgame["move_limit"] = maxi(libs.size(), 1)
+	# 收紧用的子不进悔棋栈 / 不算手 / 不记谱（静默落子本来就不记，这里再清一次是保险）。
+	_hist.clear()
+	_undo_used.clear()
+	_eg_plies = 0
+	passes = 0
+	ko_point = -1
+	# ★ 回合必须交还玩家：静默落子会把 `current_player` 翻走，不掰回来的话
+	#   玩家一进关就"轮到 AI"，而 AI 在严格模式下又不动 ⇒ 棋盘看着能点，点了没反应。
+	current_player = PLAYER_COLOR
+	_ai_gen += 1
+	_last_move = -1
+
+
+## 教程讲解开口的地方：**聊天记录**（不是横幅、不是 HUD）。
+##
+## ★ 为什么是聊天框（2026-12-10 用户：「教程文字太生硬，AI 味挺重，你把它与聊天框结合一下」）：
+##   横幅 1.1s 就淡没了，HUD 只放得下一行，两者都留不住"讲了两句"这件事；
+##   聊天记录本来就在左抽屉里、能往上翻、字号与折行都是排过的 ⇒ 直接借用。
+## ★ 走 `_chat_lines` 这个**显示真源**（不手拼 Label）：所以往上翻、抽屉收起弹气泡、
+##   禁言开关这些既有行为全都自动成立。
+## ★ 署名固定「教练」而不是借 slot 0/1：那两位是"你 / 对手"，教程关里没有对手在说话
+##   （借 slot 1 会印成"磐石：..."，玩家以为对面 AI 在讲课，反而更怪）。
+func _tutorial_say(lines: Array) -> void:
+	if lines.is_empty():
+		return
+	# 同一关只讲一次（重做 / 严格收口重跑都会再走到这里）。
+	var lid: String = str(_endgame.get("id", ""))
+	if lid != "" and lid == _tutorial_said_id:
+		return
+	_tutorial_said_id = lid
+	var said: int = 0
+	for raw in lines:
+		var t: String = _sanitize_chat(str(raw))
+		if t == "":
+			continue
+		_chat_lines.append("教练：%s" % t)
+		said += 1
+	while _chat_lines.size() > CHAT_LOG_MAX:
+		_chat_lines.pop_front()
+	if said == 0:
+		return
+	# 回底 + 恢复跟随：与 `_append_chat()` 同口径（新消息一律滚到最新）。
+	_chat_follow = true
+	_chat_back_left = 0.0
+	_rebuild_chat_log()
+	# 抽屉收着的时候，最后一句以气泡浮在侧边 —— 否则"讲了但看不见"。
+	if not _drawer_left_open and _chat_lines.size() > 0:
+		_pop_chat_bubble(_chat_lines[_chat_lines.size() - 1])
+
+
 ## 死活信息一行（HUD / 结算浮层共用）。空题返回空串。
 func _endgame_hud_line() -> String:
 	if _endgame.is_empty():
@@ -19243,6 +16258,13 @@ func _endgame_tick() -> void:
 	if _endgame.is_empty() or _eg_done:
 		return
 	_eg_plies += 1
+	# ★ 严格关卡：防守方不应手，回合直接交还玩家。
+	#   题面本来就是"被围死"的局面（守方无外气可延）；让它应手会吃掉一次限手
+	#   ⇒ 一手题还没下完就判负。放在 judge 之前也不影响判定（judge 不读 `current_player`）。
+	if _eg_strict:
+		current_player = PLAYER_COLOR
+		passes = 0
+		_ai_gen += 1
 	var j: Dictionary = EndGame.judge(_endgame, _eg_target_alive(), _eg_plies, false)
 	if str(j["state"]) != "open":
 		_endgame_finish()
@@ -19271,10 +16293,23 @@ func _endgame_finish() -> void:
 	var eg_reason: String = GameRecord.REASON_SCORE
 	_record_finish(eg_reason, scores)
 	var details := PackedStringArray()
-	details.append("题目：%s" % EndGame.describe(_endgame))
-	details.append("结果：%s · 已下 %d 手" % [
-		("目标已提净" if alive <= 0 else "目标还剩 %d 子" % alive), _eg_plies])
-	_show_result_overlay("死活题达成！" if win else "死活题未达成", details)
+	# ★ 严格关卡（教程关）的结算文案读 `concept` / `teach`：过关时把这一关讲的那件事
+	#   再说一遍 —— 教程的收尾不是"你赢了"，而是"你刚才用的就是这一条"。
+	var concept: String = str(_endgame.get("concept", ""))
+	var teach: String = str(_endgame.get("teach", ""))
+	if _eg_strict:
+		details.append("关卡：%s ｜ %s" % [str(_endgame.get("name", "")), EndGame.describe(_endgame)])
+	else:
+		details.append("题目：%s" % EndGame.describe(_endgame))
+	details.append("结果：%s，已下 %d 手" % [
+		("目标已提净" if alive <= 0 else "目标剩余 %d 子" % alive), _eg_plies])
+	if _eg_strict and teach != "":
+		# ★ 口语、带署名：与聊天框里那两句同一个人说话（原来写「概念 · 气：...」像说明书）。
+		details.append("教练：%s" % teach)
+	var head: String = "死活题达成" if win else "死活题未达成"
+	if _eg_strict:
+		head = ("过关 · %s" if win else "未过关 · %s") % (concept if concept != "" else "教程关")
+	_show_result_overlay(head, details)
 	_update_hud()
 	queue_redraw()
 
@@ -20284,7 +17319,7 @@ func _update_hud() -> void:
 	#   文案与可用性都从 `can_undo()` 派生（铁律 7）：只改文案不改谓词 = "能点但点了没反应"。
 	if _undo_btn != null and is_instance_valid(_undo_btn):
 		if _undo_pending_from >= 0:
-			_undo_btn.text = "等待对方…" if _undo_pending_from == _net_color else "对方请求悔棋"
+			_undo_btn.text = "等待对方" if _undo_pending_from == _net_color else "对方请求悔棋"
 			_undo_btn.disabled = true
 		elif game_mode == ONLINE and undo_used(_net_color) >= UNDO_LIMIT_ONLINE:
 			_undo_btn.text = "悔棋(%d/%d)" % [UNDO_LIMIT_ONLINE, UNDO_LIMIT_ONLINE]
@@ -20313,11 +17348,13 @@ func _update_hud() -> void:
 	if game_mode == ONLINE:
 		if not _net_connected:
 			if _is_host and GameConfig.invite_code != "":
-				_hud_turn_label.text = "连接中… 邀请码：%s" % GameConfig.invite_code
+				_hud_turn_label.text = "连接中… 房间号：%s" % GameConfig.invite_code
 			else:
 				_hud_turn_label.text = "连接中…"
 		elif game_over:
 			_hud_turn_label.text = "对局结束"
+		elif _net_phase == "waiting":
+			_hud_turn_label.text = "等待对手加入…"
 		elif _net_phase == "ready":
 			_hud_turn_label.text = "等待双方准备…"
 		else:
@@ -20325,7 +17362,7 @@ func _update_hud() -> void:
 			var turn := "你" if current_player == _net_color else "对方"
 			var code_prefix := ""
 			if _is_host and GameConfig.invite_code != "":
-				code_prefix = "房间码：%s\n" % GameConfig.invite_code
+				code_prefix = "房间号：%s\n" % GameConfig.invite_code
 			_hud_turn_label.text = code_prefix + "联机 · 你执%s · 轮到%s" % [me, turn]
 		return
 	if game_mode < 0:
@@ -20652,7 +17689,7 @@ func _build_chat_ui() -> void:
 	#   （720 高时约 589）里仍有余量。
 	_chat_edit = LineEdit.new()
 	_chat_edit.name = "ChatEdit"
-	_chat_edit.placeholder_text = "回车发送…"
+	_chat_edit.placeholder_text = "输入消息，回车发送"
 	_chat_edit.max_length = CHAT_MAX_LEN
 	_chat_edit.custom_minimum_size = Vector2(0.0, 30.0)
 	_chat_edit.add_theme_font_size_override("font_size", CHAT_FONT)
@@ -20674,7 +17711,7 @@ func _build_chat_ui() -> void:
 	#   原来「按住说」= 按住才发、松手即停：隐私上最保守，但连说三句要按三次，
 	#   实战里玩家会改用"拿东西压住按钮"，那比明着开麦更糟（看着像开着、其实压歪了）。
 	#   开关形态的隐私风险靠**默认关**兜住（见 `_voice_on` 声明处），不靠按住。
-	_voice_btn = _make_chat_button("", "麦克风：关（点一下开麦）", 30.0)
+	_voice_btn = _make_chat_button("", "麦克风：关（点击开启）", 30.0)
 	_voice_btn.toggle_mode = true
 	# ★★ 按钮上**只画图标不写字**（用户 2026-11-04 口令：「开关按钮不要用文字显示，
 	#   可以用麦克风图标」）。文字版「麦克风：关」要占 108px，把「发送」挤到 56 ——
@@ -20747,15 +17784,15 @@ func _refresh_chat_ui() -> void:
 	#      ⚠️ 但是**联机未连上**时 `chat_ok` 也是假 —— 第一版把 else 写成"本地双人"，
 	#      于是联机掉线会显示"本地双人：没有对话方"，是一条纯谎话。必须按模式细分。
 	if chat_ok:
-		_chat_edit.placeholder_text = "回车发送…"
+		_chat_edit.placeholder_text = "输入消息，回车发送"
 	elif game_mode == ONLINE:
 		_chat_edit.placeholder_text = "连接中…"
 	else:
-		_chat_edit.placeholder_text = "本地双人：没有对话方"
+		_chat_edit.placeholder_text = "本地双人：无对话方"
 	# ★ 发送太快被挡下时给**看得见**的反馈（否则就是"点了没反应"）。
 	#   只写占位字 / 锁按钮，不弹窗、不往聊天记录里塞系统提示。
 	if cooling:
-		_chat_edit.placeholder_text = "发送过快…"
+		_chat_edit.placeholder_text = "发送过于频繁"
 	_chat_send_btn.disabled = not chat_ok or cooling
 	_voice_btn.disabled = not voice_ok
 	# ★★ 通道没了（掉线 / 已退回菜单）⇒ **自动关麦**。不关的话真实 `_tx` 还开着，
@@ -20779,8 +17816,8 @@ func _refresh_chat_ui() -> void:
 	# ★ `text = ""` 每次都要重申：`_make_chat_button()` 会设 text，而任何"顺手给个占位字"
 	#   的改动都会让 30px 的按钮被文字顶宽 ⇒ 整行错位。
 	_voice_btn.text = ""
-	_voice_btn.tooltip_text = "麦克风：%s（点一下%s）" % [
-			"开" if _voice_on else "关", "关麦" if _voice_on else "开麦"] \
+	_voice_btn.tooltip_text = "麦克风：%s（点击%s）" % [
+			"开" if _voice_on else "关", "关闭" if _voice_on else "开启"] \
 			if voice_ok else _voice_tip_when_blocked()
 	# ---- 对端槽上那两个小开关（静音语音 / 屏蔽发言）----
 	# ★ 静音语音用 `voice_ok`（通道不支持语音时对面根本发不出包，可点但没对象 = "点了没用"）；
@@ -20817,7 +17854,7 @@ func _sync_glyphs() -> void:
 func _voice_tip_when_blocked() -> String:
 	if game_mode == ONLINE:
 		return "当前通道不支持语音"
-	return "语音只在联机局可用"
+	return "语音仅联机对局可用"
 
 
 ## 清洗一条聊天文本 —— **唯一**的清洗函数（发送与接收都走它）。
@@ -21667,9 +18704,11 @@ func _display_name_for(slot: int) -> String:
 	return "你" if slot == 0 else "对手"
 
 
-## 人机档里"对手是谁"。四档的实例分布见 `_ready()` 里那段长注释。
-## ★ 优先级必须与**真正在下棋的那个引擎**逐字一致（疾风 → 流水 → 野马 → 磐石）：
-##   菜单保证三者互斥，但万一同时为真，身份槽报错档名就成了"玩家的 AI 其实是另一个"的错觉。
+## 人机档里"对手是谁"。五档的实例分布见 `_ready()` 里那段长注释。
+## ★ 优先级必须与**真正在下棋的那个引擎**逐字一致（疾风 → 流水 → 野马 → 天工 → 磐石）：
+##   菜单保证互斥，但万一同时为真，身份槽报错档名就成了"玩家的 AI 其实是另一个"的错觉。
+## ★★ 2026-12-03 教训：新增 AI 档必须同时改这里与 `_sync_ai_engine_color()`，
+##   漏一处就出现"选天工、身份槽却印成磐石"。
 func _ai_opponent_label() -> String:
 	if xg_play_mode:
 		return "疾风"
@@ -21677,6 +18716,8 @@ func _ai_opponent_label() -> String:
 		return "流水"
 	if yema_play_mode:
 		return "野马"
+	if tgn_play_mode:
+		return "天工"
 	return "磐石"
 
 
@@ -22034,7 +19075,7 @@ func _on_invite_pressed() -> void:
 		return
 	var warn := str(r.get("warn", ""))
 	if warn != "":
-		_show_invite_note("已请求邀请窗口；" + warn)
+		_show_invite_note("已打开邀请窗口；" + warn)
 
 
 ## 把一条临时说明写进 HUD 覆盖行，`INVITE_NOTE_SEC` 秒后收回。
@@ -22662,6 +19703,10 @@ func judge_replay_hud_layout(want_h: float = -1.0) -> Array:
 func _on_pass_pressed() -> void:
 	if game_over or game_mode < 0:
 		return
+	# ★ 严格关卡：限手就是"还差几口气"，停一手只会白耗手数 ⇒ 直接不收。
+	if _eg_strict and not _endgame.is_empty():
+		print("[停一手被忽略] 教程关：占住目标块的气即通关，不必停手")
+		return
 	if is_ai_thinking and game_mode == VS_AI:
 		print("AI 思考中，请稍候再停一手")
 		return
@@ -22682,6 +19727,10 @@ func _on_pass_pressed() -> void:
 ## 玩家点击“认输”：立即终局，判对方胜，不走面积法（认输方 = 当前落子方）
 func _on_resign_pressed() -> void:
 	if game_over or game_mode < 0:
+		return
+	# ★ 严格关卡：没有"对手"可认输（防守方不应手），认输只会把一道一手题记成负局。
+	if _eg_strict and not _endgame.is_empty():
+		print("[认输被忽略] 教程关：占住目标块的气即通关")
 		return
 	if is_ai_thinking and game_mode == VS_AI:
 		print("AI 思考中，请稍候再认输")
@@ -22710,16 +19759,16 @@ func _resign_game(loser: int, reason: String = "") -> void:
 	if game_mode == VS_AI:
 
 		if loser == PLAYER_COLOR:
-			verdict = "你认输，白方（AI）获胜！"
+			verdict = "你已认输，白方（AI）获胜"
 		else:
-			verdict = "AI 认输，黑方（你）获胜！"
+			verdict = "AI 已认输，黑方（你）获胜"
 	else:
-		verdict = ("黑方认输" if loser == Stone.BLACK else "白方认输") + "，对方获胜！"
+		verdict = ("黑方认输" if loser == Stone.BLACK else "白方认输") + "，对方获胜"
 	var details := PackedStringArray()
 	if reason != "":
 		details.append(reason)
 	var scores: Dictionary = _compute_scores()
-	details.append("盘面参考：黑 %d / 白 %d" % [scores["total_black"], scores["total_white"]])
+	details.append("盘面：黑 %d，白 %d" % [scores["total_black"], scores["total_white"]])
 	# ★ 2026-11-02：删掉「按 R 或点右下角「重新开始」再来一局」—— 终局会自动拉开两侧抽屉，
 	#   「重新开始」就在右抽屉里，用不着在结算面板上再讲一遍操作步骤。
 	# ★ 棋谱终局条目（阶段①）。**认输也必须写**：这是复盘时最需要保留的一局
@@ -22748,6 +19797,15 @@ var _panel_pad_cached: float = -1.0
 ## ★ 只比 `pad` 是不够的：换盘型（帽子 ↔ 其它）与运行期改 `board_panel_round_iters`
 ##   都不动 pad，不把这个键带上，盘边会一直用上一张盘缓存的形状（看起来"旋钮失灵"）。
 var _panel_round_cached: int = -2
+## 盘的**派生几何**缓存（2026-12-02）：投影三层 + 内倒角环。
+## ★ 为什么必须缓存：两者的几何都要跑 `Geometry2D.offset_polygon`（clipper），
+##   而 `_draw()` 每帧都跑，`_panel_poly` 平滑后点数可达数百 ⇒ 每帧 4 次 clipper 是热点。
+## ★ 缓存键 = (`_panel_poly`, `board_panel_thickness`)：厚度一改投影基线就变，必须跟着重建。
+## ★ 缓存的只有**几何**，颜色仍在 `BoardPanel.draw()` 里按当时的盘面现算 ⇒
+##   换主题 / 改 `board_panel_tint` 不需要重建。
+var _panel_shadow: Array = []
+var _panel_bevel: PackedVector2Array = PackedVector2Array()
+var _panel_thick_cached: float = -1.0
 
 func _finish_game() -> void:
 	# ★ 残局转自己的结算（2026-11-14）：残局的胜负判据是**目差目标**，不是"谁目数多"
@@ -22767,9 +19825,9 @@ func _finish_game() -> void:
 	var total_w: int = scores["total_white"]
 	var verdict := ""
 	if total_b > total_w:
-		verdict = "黑方（你）获胜！"
+		verdict = "黑方（你）获胜"
 	elif total_w > total_b:
-		verdict = "白方（AI）获胜！"
+		verdict = "白方（AI）获胜"
 	else:
 		verdict = "平局"
 
@@ -22781,9 +19839,9 @@ func _finish_game() -> void:
 				or (_net_color == Stone.WHITE and total_w > total_b))
 
 	var details := PackedStringArray()
-	details.append("黑方(你)：盘面 %d + 领地 %d + 提子 %d = %d" % [
+	details.append("黑方（你）：盘面 %d + 领地 %d + 提子 %d = %d" % [
 		scores["stones_black"], scores["territory_black"], black_prisoners, total_b])
-	details.append("白方(AI)：盘面 %d + 领地 %d + 提子 %d + 贴目 %d = %d" % [
+	details.append("白方（AI）：盘面 %d + 领地 %d + 提子 %d + 贴目 %d = %d" % [
 		scores["stones_white"], scores["territory_white"], white_prisoners, komi, total_w])
 	# ★ 2026-11-02：删掉「按 R 或点右下角「重新开始」再来一局」（同 `_resign_game()`）。
 	# ★ 棋谱终局条目（阶段①）。与 `_resign_game()` **共用** `_record_finish()`（铁律 8）：
@@ -22866,7 +19924,7 @@ func _show_count_prompt(passer: int) -> void:
 	vb.add_child(title)
 	var who := "黑方" if passer == Stone.BLACK else "白方"
 	var body := Label.new()
-	body.text = "%s已停一手，是否数子终局？" % who
+	body.text = "%s已停一手，是否进入数子终局？" % who
 	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	body.add_theme_font_size_override("font_size", 16)
 	body.add_theme_color_override("font_color", GameConfig.dialog_text_color())
@@ -22990,6 +20048,16 @@ func _show_start_banner() -> void:
 	sub.add_theme_font_size_override("font_size", 15)
 	sub.add_theme_color_override("font_color", GameConfig.dialog_text_color())
 	vb.add_child(sub)
+	# ★ 2026-12-07：教程关的横幅改讲**这一关的概念** —— 玩家进关第一眼看到的应该是
+	#   "这块棋的气在哪"，而不是"黑方先行（你）"。副标题是一整句，必须自动换行 +
+	#   限宽，否则窄窗口上横幅会被拉出屏外（PanelContainer 是按内容宽度居中的）。
+	if _eg_strict and not _endgame.is_empty():
+		title.text = str(_endgame.get("name", "教程关"))
+		var teach: String = str(_endgame.get("teach", ""))
+		if teach != "":
+			sub.text = teach
+		sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sub.custom_minimum_size = Vector2(520.0, 0.0)
 	# 位置：等一帧拿到**实际**尺寸再按视口定位（CanvasLayer 子控件拿不到视口矩形当父区域，
 	# anchors 会定位到左上角之外 —— 与 `_center_popup()` 同一个坑）。
 	_start_banner_place.call_deferred(panel)
@@ -23074,6 +20142,48 @@ func _show_result_overlay(verdict: String, details: PackedStringArray) -> void:
 		lbl.add_theme_font_size_override("font_size", 16)
 		lbl.add_theme_color_override("font_color", GameConfig.dialog_text_color())
 		vb.add_child(lbl)
+	# ★ 教程关的「下一关」必须长在结算面板上（2026-12-10 用户：「教程关卡连下一关按钮都没有」）：
+	#   原来通关后唯一的去路是右抽屉的「重新开始 / 返回菜单」，等于每过一关都得回菜单再选一次。
+	#   普通对局 / 自由死活题**不加**这一行 —— 它们的下一步本来就在右抽屉里，多一排按钮只会更乱。
+	if _eg_strict and not _endgame.is_empty():
+		_add_tutorial_result_buttons(vb)
+
+## 结算面板上那一排教程按钮：下一关（有才给）/ 重做本关 / 返回菜单。
+## ★ 通关判定直接读 `_eg_target_alive()`（结算这一刻它就是最终值），不重算 judge。
+func _add_tutorial_result_buttons(vb: VBoxContainer) -> void:
+	var hb := HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 10)
+	vb.add_child(hb)
+	var nxt: Dictionary = Levels.next_of(str(_endgame.get("id", "")))
+	if _eg_target_alive() <= 0 and not nxt.is_empty():
+		hb.add_child(_tutorial_result_button("下一关", func() -> void: _start_level(nxt)))
+	hb.add_child(_tutorial_result_button("重做本关", func() -> void: _restart_level()))
+	hb.add_child(_tutorial_result_button("返回菜单", _on_return_to_menu_pressed))
+
+func _tutorial_result_button(text: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(132, 44)
+	b.add_theme_font_size_override("font_size", 16)
+	GameConfig.style_dialog_button(b)
+	b.pressed.connect(cb)
+	return b
+
+## 换到另一关：走**与练习页「开始做题」同一条交接**（`GameConfig.request_endgame` +
+##   重进 game.tscn）—— 手写 reset 的话，题面/严格态/限手/聊天记录会有一半留在上一关。
+func _start_level(p: Dictionary) -> void:
+	if p.is_empty():
+		return
+	_clear_result_overlay()
+	GameConfig.request_endgame(p)
+	Transition.change_scene("res://game.tscn")
+
+## 重做本关：`reset_game()` 在 `_endgame` 非空时会重放题面（含严格收口），是现成的"同一道题"。
+func _restart_level() -> void:
+	_clear_result_overlay()
+	reset_game(true)
 
 func _clear_result_overlay() -> void:
 	if _result_layer:
@@ -23095,6 +20205,7 @@ func _on_return_to_menu_pressed() -> void:
 	# ★ 语音要显式收摊（2026-11-01）：采集 bus 与麦克风 player 是**引擎级**资源，
 	#   不随场景释放 ⇒ 不收的话回菜单后还在录，玩家完全看不到、也没有任何报错。
 	_shutdown_voice()
+	_clear_wait_overlay()
 	_clear_ready_overlay()
 	Transition.change_scene("res://menu.tscn")
 
@@ -23326,8 +20437,12 @@ func _input(event: InputEvent):
 			#   那是删面板带来的**行为漂移**，不只是"少了个面板"。
 			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_ESCAPE:
+			# ★ 2026-12-07：等待对手页上按 ESC = 取消等待、回菜单（这一局还没开始，
+			#   不存在"丢一局棋"）—— 等待期弹"暂停"没有意义。
+			if _wait_layer != null and is_instance_valid(_wait_layer):
+				_on_return_to_menu_pressed()
 			# 结算面板打开时不弹暂停（它有自己的按钮，再叠一层只会挡住）
-			if _result_layer == null:
+			elif _result_layer == null:
 				_toggle_pause_menu()
 			get_viewport().set_input_as_handled()
 
@@ -23574,6 +20689,16 @@ func _rebuild_board_panel() -> void:
 		_panel_poly = BoardPanel.shape_round(pts, board_panel_pad, _panel_round_cached)
 	else:
 		_panel_poly = BoardPanel.shape(pts, board_panel_pad)
+	_rebuild_panel_derived()
+
+
+## 重算「盘」的**派生几何**（投影三层 + 内倒角环）——几何一变就得跟着走。
+## ★ 只有 `_rebuild_board_panel()` 与"厚度被运行期改掉"两处会调它：
+##   投影的基线是 `盘厚 × SHADOW_LIFT`，厚度一变层的位移就变（`@export` 是旋钮）。
+func _rebuild_panel_derived() -> void:
+	_panel_thick_cached = board_panel_thickness
+	_panel_shadow = BoardPanel.shadow_shapes(_panel_poly, board_panel_thickness)
+	_panel_bevel = BoardPanel.bevel_ring(_panel_poly)
 
 
 ## 画棋盘「盘」—— 一块**托住棋盘的实体板**（面模式与图模式共用这一个函数，
@@ -23589,12 +20714,19 @@ func _draw_board_panel() -> void:
 		return
 	if not is_equal_approx(_panel_pad_cached, board_panel_pad) or _panel_round_cached != _panel_round_key():
 		_rebuild_board_panel()          # 运行期改 pad / 圆润档 / 换盘型 立刻生效（`@export` 是旋钮，不能只在启动时读一次）
+	elif not is_equal_approx(_panel_thick_cached, board_panel_thickness):
+		_rebuild_panel_derived()        # 同理：厚度影响投影基线，旋钮一动就得重算派生几何
 	if _panel_poly.size() < 3:
 		return
-	var edge: Color = line_color
-	edge.a = minf(edge.a + 0.25, 1.0)
-	BoardPanel.draw(self, _panel_poly, board_tile_color * board_panel_tint,
-		board_panel_thickness, edge, maxf(line_width * 0.9, 1.2))
+	# 盘面 = 主题棋盘色 × tint，再按盘沿（k=1）那一档衰减压一次（`darkened` 保留 alpha）
+	var face: Color = (board_tile_color * board_panel_tint).darkened(board_vignette)
+	# 盘沿：**从盘面自身压暗派生**。原来取主题的 `line_color` —— 那是"砖缝色"，
+	# 与木盘面不是同一材质 ⇒ 盘边读作"另贴上去的一条深边"。同一材质压暗才读成木盘厚度。
+	var edge: Color = face.darkened(0.42)
+	edge.a = 1.0
+	BoardPanel.draw(self, _panel_poly, face,
+		board_panel_thickness, edge, maxf(line_width * 0.9, 1.2),
+		_panel_shadow, _panel_bevel, board_panel_shadow, board_panel_bevel)
 
 
 func _draw():
@@ -23616,72 +20748,18 @@ func _draw():
 	# 棋盘「盘」：托住整块棋盘的实体板（必须画在瓷砖之前 —— 它是底板，不是覆盖层）
 	_draw_board_panel()
 
-	# 绘制瓷砖（纯色平涂：全盘统一低调底色，结构由边线表达）
+	# 棋子/眼的装饰缓存：一次 `_draw()` 扫一遍全盘（O(n)），绝不对每颗子各算一次块。
+	_rebuild_stone_deco_cache()
+
+	# 绘制瓷砖（底色 + 浮雕砖 / 釉面，`_fill_tile_glazed` 是唯一实现）
 	# ★ 向日葵盘例外：按菱形档位分 4 档明暗（`_tile_draw_color`），其余盘仍是一块色。
 	for i in range(tiles.size()):
-		draw_colored_polygon(_tile_points_for_draw(i), _tile_draw_color(i))
+		_fill_tile_glazed(_tile_points_for_draw(i), _tile_draw_color(i), i)
+		_draw_tile_chips(i, _tile_draw_color(i))
+		if board.get(i, Stone.EMPTY) == Stone.EMPTY:
+			_draw_eye_mark(i)
 
-	# ---- 削峰凹坑（爱因斯坦盘专属，纯视觉层）----
-	# ★ 这些格位不在 `tiles` / `adjacency` / `board` 里（生成时就没收进选区）⇒ 不可落子、
-	#   不参与提子与数子、`_tile_at_point()` 对它们返回 −1（点上去没有任何反应）。
-	#   `_hat_peak_holes` 只被本段读，别处一律不认。
-	# ★ 坑与邻居**共边**，所以坑的顶点早就被邻居瓦片登记过 → 直接复用 `vertices` 的索引即可。
-	# ★ 必须挂 `_is_hat` 闸：别的棋盘生成器各清各的数组，`_hat_peak_holes` 只有 `_hat_clear()` 清 ——
-	#   从帽子盘切到彭罗斯/雪花时它不会被清，光靠「数组非空」会把旧坑画到新盘上。
-	#
-	# ★★ 为什么最后选「规则圆孔」而不是「按瓦片形状平涂」（2026-11-04 目检结论，别回退）：
-	#   坑的形状就是帽子瓦片本身 —— 不规则、尖角多、细腰。**任何**按这个形状铺色的做法
-	#   （深色 / 淡色 / 镂空 / 分层渐变）在浅棕盘上都读成「棋盘被虫蛀了几个洞 / 渲染 bug」，
-	#   因为不规则色块的边界太碎，眼睛把它归到噪声而不是结构。
-	#   规整的圆是这张盘上**唯一**的圆形元素（面模式棋子是整块瓦片染色）⇒ 一眼读作「孔/标记」，
-	#   既交代了「这里不能下」，又因为形状规整不会弄脏盘面肌理。
-	var hole_dot_r: float = _min_tile_r * hat_peak_hole_dot if _min_tile_r > 0.0 else 0.0
-	for hpoly in _hat_peak_holes:
-		if not _is_hat:
-			break
-		var hids: Array = hpoly
-		if hids.size() < 3:
-			continue
-		var hpts := PackedVector2Array()
-		var hc := Vector2.ZERO
-		for hvi in hids:
-			var hi: int = int(hvi)
-			if hi >= 0 and hi < vertices.size():
-				hpts.push_back(vertices[hi])
-				hc += vertices[hi]
-		if hpts.size() < 3:
-			continue
-		hc /= float(hpts.size())
-		match hat_peak_hole_style:
-			1:                                   # 平涂：整块瓦片压暗（旧做法，留着做对照）
-				draw_colored_polygon(hpts, board_tile_color.darkened(hat_peak_hole_dim))
-			2:                                   # 漏斗：按顶点向形心收缩，逐层叠出「越深越暗」
-				for li in maxi(hat_peak_hole_layers, 1):
-					var k: float = float(li + 1) / float(maxi(hat_peak_hole_layers, 1))
-					var shrink: float = hat_peak_hole_shrink * k
-					var lpts := PackedVector2Array()
-					for lp in hpts:
-						lpts.push_back(hc + (lp - hc) * (1.0 - shrink))
-					draw_colored_polygon(lpts, board_tile_color.darkened(hat_peak_hole_dim * (0.5 + k)))
-			3:                                   # 圆孔（默认）：坑心一个规则圆
-				if hole_dot_r > 1.0:
-					draw_circle(hc, hole_dot_r, board_tile_color.darkened(hat_peak_hole_dim))
-			4:                                   # 镂空（默认）：填「透出去的底色」= 看见桌面
-				#   ★ 颜色由 `_hole_fill_color()` 定，不是直接 `background_color` ——
-				#   08 霓虹 / 09 赛博 这类暗色主题里后者与盘色同亮度，洞会彻底看不见
-				#   （"看不见的洞"= 玩家以为能下、点了没反应，比难看更糟）。
-				draw_colored_polygon(hpts, _hole_fill_color())
-			5:                                   # ★ 瓦片坑（默认，2026-11-09 用户定稿）
-				#   「棋盘上掏个洞，边缘接近格子形状」：边界就是这片被抠掉的瓦片本身，
-				#   与周围瓷砖**共用同一批顶点索引** ⇒ 与砖缝严丝合缝（不是近似的圆/凸包）。
-				#   先压暗整块（= 平涂观感），再沿环描一圈 `line_color` —— 描边是关键：
-				#   只压暗不描边会读成「一块脏斑」（档 1 的老结论），描上砖缝线它就变成
-				#   「一个没有落子点的格子」，因为它用的是与所有其它格子**完全相同**的边界语言。
-				draw_colored_polygon(hpts, board_tile_color.darkened(hat_peak_hole_dim))
-				for k in hpts.size():
-					draw_line(hpts[k], hpts[(k + 1) % hpts.size()], line_color, line_width)
-			_:                                   # 0 = 不画（坑完全隐形）
-				pass
+	# ⚰️ 2026-12-02：爱因斯坦盘的「削峰凹坑」整段（含 `_hole_fill_color()`）随盘型下线删除。
 
 	# 把瓷砖本身作为棋子：占格瓷砖染成玩家色（沿用釉面质感，与盘面瓷砖统一观感）；
 	# 落子为棋子色从透明渐显，提子为棋子色渐隐回瓷砖本色——替代原来的圆形棋子。
@@ -23707,6 +20785,11 @@ func _draw():
 		var ca: Color = pa["col"]
 		var oa: Vector2 = pa["off"]
 		_draw_tile_fill(i, ca, oa)
+		# 棋子高光：**只在这里**（瓦片底色 / 悬浮预览都不许长高光）。
+		# 偏移跟着 `oa` 走 ⇒ 落子下落、提子升空时高光钉在棋子身上，不会留在原格。
+		_draw_stone_gloss(i, ca, oa)
+		_draw_stone_deco(i, ca, oa)
+		_draw_tile_chips(i, ca, oa)
 	# ②b **离位**的棋子（layer 1：下落的那一手 + 正在升空散尽的提子）**不在这里画** ——
 	#    它要压在所有盘面标记（瓷砖边线 / 星位 / 最后一手点 / 终局领地）之上，见本函数末尾。
 	#    ★★ 2026-09-29 用户报「落子时偶尔出现棋子被**棋盘边界线**遮挡，白子尤为明显」
@@ -23722,9 +20805,13 @@ func _draw():
 	# ★ 段清单由 `_drawn_edge_segments(i)` 产出（**单一真源**）：`--hovertest` ⑨ 要量
 	#   「离位的那块砖被几条边线从内部穿过」，量的必须是**真会画的那几条** ——
 	#   自检里另抄一遍"同色相邻不画"，量到的就不是画面上那几条线了（§真源唯一）。
+	# 砖缝：旋钮只作用于瓷砖边线（星位 / 领地 / 最后一手点各自用自己的色与线宽）。
+	var grout: Color = line_color
+	grout.a = minf(grout.a * tile_seam_boost, 0.95)
+	var grout_w: float = line_width * 1.15
 	for i in range(tiles.size()):
 		for s in _drawn_edge_segments(i):
-			draw_line(s[0], s[1], line_color, line_width)
+			draw_line(s[0], s[1], grout, grout_w)
 
 	# 立方体棋盘：星位（中心 + 六个角六边形各取一块菱形）小黑点，绘制在瓷砖之上、棋子之下
 	var star_tiles: Array[int] = _cube_star_tiles
@@ -23749,6 +20836,10 @@ func _draw():
 		var stone_col: Color = piece_color_black if board[_last_move] == Stone.BLACK else piece_color_white
 		var dot_col: Color = GameConfig.last_move_dot_color(stone_col)
 		draw_circle(tile_centers[_last_move], maxf(stone_r * 0.30, 2.5), dot_col)
+
+	# 教程关：目标块描一圈（见 `_draw_eg_target_ring()` 的理由）。
+	if _eg_strict and not _endgame.is_empty():
+		_draw_eg_target_ring()
 
 	# 终局：空区归属标记（深色点=黑方领地，白点=白方领地），直观展示胜负判定依据
 	# ★ 2026-10-20 用户口令：改成**落子点中心的小圆 + 同色邻点连线**（原来是沿瓷砖轮廓描边），
@@ -24561,7 +21652,7 @@ func _hover_test() -> void:
 	_hover_tile = -2
 	var xf: Transform2D = get_viewport().get_final_transform()
 	var mv := InputEventMouseMotion.new()
-	mv.position = xf * tile_centers[probe[0]]       # 与 `_hat_click_probe` 同一套补偿口径
+	mv.position = xf * tile_centers[probe[0]]       # 视口变换补偿（与点击侧同一口径）
 	mv.global_position = mv.position
 	get_viewport().push_input(mv)
 	await get_tree().process_frame
@@ -25028,7 +22119,406 @@ func _draw_tile_fill(i: int, col: Color, off: Vector2 = Vector2.ZERO) -> void:
 		for p in points:
 			shifted.push_back(p + off)
 		points = shifted
-	draw_colored_polygon(points, col)
+	_fill_tile_glazed(points, col, i)
+
+
+## 一块瓦片 / 一颗面模式棋子的**填充**（唯一实现）：先按**整盘径向衰减**压一档
+## （`board_vignette`），`tile_glaze > 0` 时再逐顶点上色（Gouraud），否则走浮雕砖 /
+## 单色平涂快路径。
+##
+## ★★ 为什么要逐顶点：全盘所有砖同色平涂时，砖与砖之间只剩一条格线分界，整块盘读成
+##   "一张矢量图"。给每块砖一点"左上亮、右下暗"的釉面梯度，砖立刻变成"有厚度的釉面瓦"。
+## ★ 顶点数**不参与**运算（只按"顶点相对砖心的方向"做点积）⇒ 4 边 / 5 边 / 7 边同一个公式。
+## ★★ alpha **原样保留**：落子下落、提子升空整条动画都靠 `col.a` 渐显渐隐；
+##   任何一处把 alpha 重算或钳位，砖内就会出现"半块亮、半块透明"的撕裂。
+## ★ 早退阈值 0.001：`tile_glaze` 步长 0.005 ⇒ 0 档**严格**走旧的快路径。
+func _fill_tile_glazed(points: PackedVector2Array, col: Color, i: int = -1) -> void:
+	var base: Color = _vignette_tile_color(i, col)
+	if points.size() < 3:
+		# 顶点不足 3 个：引擎会报 `pointcount<3`，且这样的多边形一个像素都画不出来。
+		return
+	# 渐变釉面档
+	if tile_glaze > 0.001:
+		draw_polygon(points, _tile_glazed_colors(points, base))
+		return
+	# 浮雕砖：两遍**硬边**填充。底层露出的宽窄不等的边 = 暗棱。
+	if tile_bevel_inset <= 0.001 or tile_bevel_lift <= 0.001 or _min_tile_r <= 0.0:
+		draw_colored_polygon(points, base)
+		return
+	draw_colored_polygon(points, base)
+	var c: Vector2 = Vector2.ZERO
+	for p in points:
+		c += p
+	c /= float(points.size())
+	# 内缩量按最小内切半径封顶 0.35R ⇒ 再瘦的砖也不会把面层缩成自交多边形。
+	var inset: float = minf(_min_tile_r * tile_bevel_inset, _min_tile_r * 0.35)
+	var shift: Vector2 = TILE_GLAZE_LIGHT.normalized() * (inset * tile_bevel_shift)
+	var face := PackedVector2Array()
+	for p in points:
+		var d: Vector2 = p - c
+		var ln: float = d.length()
+		face.push_back(c + d * ((ln - inset) / maxf(ln, 0.001)) + shift)
+	var upper: Color = base.lightened(tile_bevel_lift)
+	upper.a = base.a                       # alpha 必须原样：渐显渐隐不能破
+	draw_colored_polygon(face, upper)
+
+
+## 整盘**径向光照衰减**：`k = dist(砖心, 盘心) / r_max` ⇒ `col.darkened(board_vignette × k²)`。
+##
+## ★ 平方项：盘心一片几乎不动、盘边才明显收暗。一次项在盘心就明显掉亮度，
+##   读成"两块亮度不同的板拼起来"。
+## ★ `darkened()` 是**纯标量乘 RGB**（色相不变），alpha 原样；按通道各减会把金黄压成灰。
+## ★ 退化保护：`r_max <= 0.5`（空盘 / 单砖盘）⇒ 不衰减（否则 dist/0 出 inf）。
+## ★ 砖号越界（自检中途构造的临时状态）⇒ 不衰减，早退，不写任何兜底色。
+func _vignette_tile_color(i: int, col: Color) -> Color:
+	if board_vignette <= 0.001 or _board_r_max <= 0.5:
+		return col
+	if i < 0 or i >= tile_centers.size():
+		return col
+	var k: float = clampf(tile_centers[i].distance_to(_board_center) / _board_r_max, 0.0, 1.0)
+	var amt: float = board_vignette * k * k
+	if amt <= 0.0005:
+		return col
+	var c: Color = col.darkened(amt)
+	c.a = col.a            # ★ 硬性：alpha 只认原值
+	return c
+
+
+## 逐顶点上色表：`(顶点 - 砖心)` 与光向的**单位**点积 ∈ [-1, 1] → 亮度增减 `tile_glaze × t`。
+## ★ 砖心取**顶点均值**，不取重心/内切圆心：顶点数不固定，均值对任意多边形都成立。
+func _tile_glazed_colors(points: PackedVector2Array, col: Color) -> PackedColorArray:
+	var center := Vector2.ZERO
+	for p in points:
+		center += p
+	center /= float(points.size())
+	var light: Vector2 = TILE_GLAZE_LIGHT.normalized()
+	var out := PackedColorArray()
+	for p in points:
+		var d: Vector2 = p - center
+		var t: float = 0.0
+		if d.length_squared() > 0.000001:
+			t = d.normalized().dot(light)      # 与顶点数无关：只看方向
+		var k: float = tile_glaze * t
+		var c: Color = col.lightened(k) if k > 0.0 else col.darkened(-k)
+		c.a = col.a            # ★ 硬性：alpha 只认原值
+		out.push_back(c)
+	return out
+
+func _draw_stone_gloss(i: int, col: Color, off: Vector2) -> void:
+	if stone_gloss <= 0.001 or _min_tile_r <= 0.0:
+		return
+	if i < 0 or i >= tile_centers.size():
+		return
+	# 白子（亮面）压弱、黑子给足 —— 亮面上再叠亮等于没有对比。
+	var gain: float = STONE_GLOSS_WHITE_GAIN if col.get_luminance() > STONE_GLOSS_LIGHT_SPLIT else 1.0
+	var a: float = stone_gloss * STONE_GLOSS_ALPHA * col.a * gain
+	if a <= 0.001:
+		return
+	var dir: Vector2 = TILE_GLAZE_LIGHT.normalized()
+	var dist: float = _min_tile_r * STONE_GLOSS_OFFSET
+	var radius: float = maxf(_min_tile_r * STONE_GLOSS_RADIUS, 2.0)
+	var room: float = _min_tile_r * 0.95 - dist     # 偏移吃掉之后还剩多少能当半径
+	if room < 1.0:
+		return
+	radius = minf(radius, room)
+	var c: Vector2 = tile_centers[i] + off + dir * dist
+	for s in STONE_GLOSS_SOFT_STEPS:
+		# t = 0 → 最外圈（大而淡）；t = 1 → 最内芯（小而浓）⇒ 叠加出径向柔化
+		var t: float = float(s) / float(maxi(STONE_GLOSS_SOFT_STEPS - 1, 1))
+		draw_circle(c, lerpf(radius, radius * 0.45, t), Color(1, 1, 1, a * lerpf(0.35, 1.0, t)))
+
+## 按棋块**一次**扫出全部棋子的 {点数, 气}。visited 保证每块只算一次。
+## 只在面模式 `_draw()` 开头调；提子动画里 `board[i]` 已置空，那几格缓存没有 ⇒ 装饰自动跳过
+## （空中那颗子不该还带"打吃侵蚀"，它已经死了）。
+## 落子音效的唯一播放入口（`Music` 全局单例；未注册时安全跳过）。
+func _play_tile_impact() -> void:
+	var mm := get_node_or_null("/root/Music")
+	if mm == null:
+		return
+	if mm.has_method("play_sfx_tile"):
+		mm.play_sfx_tile()
+	elif mm.has_method("play_sfx_place"):
+		mm.play_sfx_place()
+
+func _rebuild_stone_deco_cache() -> void:
+	_stone_deco_cache.clear()
+	if stone_value_pattern <= 0.001 and stone_erosion <= 0.001 \
+			and stone_group_band <= 0.001 and tile_eye_mark <= 0.001:
+		return
+	var seen: Dictionary = {}
+	for i in board.size():
+		# ② 眼：**空点**被单色完全围死 ⇒ 记下归属（-1 = 不是眼）。逐点扫一遍，O(n)。
+		if board[i] == Stone.EMPTY:
+			if tile_eye_mark > 0.001:
+				# 空区按**连通块**扫：整块空区（眼位空间）与单点眼是同一个判定的两种规模。
+				# 只在这里扫一次（visited 复用 `seen`），不做逐格重复泛洪。
+				if not seen.has(i):
+					var region: Array[int] = []
+					var queue: Array[int] = [i]
+					seen[i] = true
+					var border: Dictionary = {}
+					var sealed: bool = true
+					while not queue.is_empty():
+						var cur: int = queue.pop_back()
+						region.append(cur)
+						for j in get_neighbors(cur):
+							var cj: int = int(j)
+							if cj < 0 or cj >= board.size():
+								sealed = false
+								continue
+							if board[cj] == Stone.EMPTY:
+								if not seen.has(cj):
+									seen[cj] = true
+									queue.append(cj)
+							else:
+								border[board[cj]] = true
+					var own: int = -1
+					if sealed and border.size() == 1:
+						own = int(border.keys()[0])
+					if own != -1:
+						for t2 in region:
+							_stone_deco_cache[t2] = {"n": 0, "lib": 0,
+								"eye": own, "region": region.size()}
+			continue
+		if seen.has(i):
+			continue
+		var g: Array[int] = get_group(i)
+		var lib: int = get_liberties(g)
+		for t in g:
+			seen[t] = true
+			_stone_deco_cache[t] = {"n": g.size(), "lib": lib}
+
+## 棋子的"价值"装饰：三件都读棋局事实，不另算一套。
+##   ① 点数纹样：块越大，内环越多（孤子 0 环 / 2 子 1 点 / 3~5 子 1 环 / ≥6 子 2 环）
+##   ② 打吃侵蚀：气 3→0 无、气 2 浅、气 1 深；对方色从砖边向心咬出楔形
+##   ③ 同块连接：同色相邻子之间一条亮带 ⇒ 一块棋读成一体
+## 棋子的**纹样墨色**：深色子给亮纹、亮色子给暗纹 —— 同一色系的"提亮"在白子上等于没画
+## （这是上一版"看不出图案"的第一原因）。返回的 alpha 已乘 `k`。
+func _stone_mark_color(col: Color, k: float) -> Color:
+	var light_stone: bool = col.get_luminance() > 0.45
+	var m: Color = col.darkened(0.62) if light_stone else col.lightened(0.62)
+	m.a = clampf(k, 0.0, 1.0) * col.a
+	return m
+
+## 把多边形顶点朝形心按**比例**收缩（ratio=1 原样、0 收成一点）。按比例而不是按像素，
+## 所以 4~7 边的任意砖形都保持同构，纹样跟着砖走（圆的纹样放在菱形上永远读不出"形状"）。
+func _inset_pts(pts: PackedVector2Array, ratio: float, off: Vector2) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if pts.is_empty():
+		return out
+	var c := Vector2.ZERO
+	for p in pts:
+		c += p
+	c /= float(pts.size())
+	var rf: float = clampf(ratio, 0.02, 1.0)
+	for p in pts:
+		out.push_back(c + (p - c) * rf + off)
+	return out
+
+## 棋子装饰的**唯一实现**。
+##
+## ★★ 2026-12-02 第三版（用户否掉前两版：`太淡`→`线框太丑`）。查过成熟做法后的口径：
+##   · KataGo / Lizzie / kifubara 的分析叠加层全部是**面**：领地=整点淡色覆盖、
+##     危险棋块=**整块**红色叠加、死子=一颗 × 标记 —— 没有一处给每颗子描框；
+##   · 玉石/琉璃质感的教程口径一致：**斜面浮雕 + 多层内阴影 + 投影 + 云纹**，
+##     "只填纯色会死板"，但**没有一条靠描边**；
+##   · 单位强度可视化的通用做法是尺寸 / 热色 / 透明度，警告是"图标地狱"（Slay the Spire 被点名）。
+##   ⇒ 本函数只画**面**：套叠三层（外暗环 / 亮心）+ 整块淡雾 + 危险整块覆盖 + 一颗 ×。
+##   **一根装饰线都不画**（唯一保留的 `draw_polyline` 已全部删除）。
+func _draw_stone_deco(i: int, col: Color, off: Vector2) -> void:
+	if i < 0 or i >= tile_centers.size() or not _stone_deco_cache.has(i):
+		return
+	if _min_tile_r <= 0.0 or col.a <= 0.001:
+		return
+	var pts: PackedVector2Array = _tile_points_for_draw(i)
+	if pts.size() < 3:
+		return
+	var info: Dictionary = _stone_deco_cache[i]
+	var n: int = int(info["n"])
+	var lib: int = int(info["lib"])
+	var c: Vector2 = tile_centers[i] + off
+	var tier: float = clampf(float(n) / 6.0, 0.0, 1.0)
+	_draw_stone_material(pts, col, off, tier, n, lib, c, i)
+
+## 提子**爆裂**：把那块砖按扇形拆成 `capture_shards` 个三角形，各自朝外飞散 + 自转 + 淡出。
+## ★ 与整块上升并列（不是替换）：`t < 0.35` 还是完整一块，之后**本体收缩 + 碎片散开**，
+##   读作"这块砖被敲碎了"，而不是"这块砖飞走了"。
+## ★ 碎片几何**全部由砖形自身派生**（相邻顶点 + 形心切扇形），所以任何盘型的砖都能碎，
+##   不需要为 4 边 / 5~7 边各写一套。位置由砖号哈希定 ⇒ 同一手棋每次复现一样，不闪。
+func _draw_capture_burst(i: int, col: Color, off: Vector2, t: float) -> void:
+	if capture_burst <= 0.001 or _min_tile_r <= 0.0:
+		return
+	var tt: float = clampf((t - 0.30) / 0.70, 0.0, 1.0)   # 前 30% 仍是一整块
+	if tt <= 0.001:
+		return
+	var pts: PackedVector2Array = _tile_points_for_draw(i)
+	var nn: int = pts.size()
+	if nn < 3:
+		return
+	var c := Vector2.ZERO
+	for p in pts:
+		c += p
+	c /= float(nn)
+	var h: int = absi(hash(i * 104729 + 7))
+	var nsh: int = maxi(capture_shards, 3)
+	for k in nsh:
+		var ia: int = k % nn
+		var ib: int = (k + 1) % nn
+		var a: Vector2 = pts[ia] + off
+		var b: Vector2 = pts[ib] + off
+		# 扇形块：边 a→b + 形心，再朝自身形心收 0.42（留出缝，才读成"碎"）
+		var sc: Vector2 = (a + b + c + off) / 3.0
+		var tri := PackedVector2Array([
+			sc + (a - sc) * 0.58, sc + (b - sc) * 0.58, sc + (c + off - sc) * 0.58])
+		# 飞散：方向 = 形心 → 该块中心；速度带一点哈希抖动，避免整齐得像花瓣
+		var dir: Vector2 = (sc - (c + off))
+		if dir.length() < 0.001:
+			dir = Vector2(0.0, -1.0)
+		dir = dir.normalized()
+		var jitter: float = 0.72 + 0.56 * (float((h >> (k * 3)) & 31) / 31.0)
+		var travel: float = _min_tile_r * 2.4 * tt * jitter
+		var spin: float = (float((h >> (k * 5)) & 63) / 63.0 - 0.5) * 0.9 * tt
+		var mv: Vector2 = dir * travel + Vector2(0.0, -_min_tile_r * 0.35 * tt)
+		var out := PackedVector2Array()
+		for q in tri:
+			var rel: Vector2 = q - sc
+			var cs: float = cos(spin)
+			var sn: float = sin(spin)
+			out.push_back(sc + Vector2(rel.x * cs - rel.y * sn, rel.x * sn + rel.y * cs) + mv)
+		var sh: Color = col
+		sh.a = col.a * (1.0 - tt) * capture_burst
+		draw_colored_polygon(out, sh)
+
+## 棋子**材质层**（薄雾 + 暗环 + 亮心），与危险覆盖分开：
+## ★ 抽出来是为了让**悬浮预览**用同一个实现 —— 预览与落下的那块砖必须长得一模一样，
+##   否则"看着要落下的样子"和"落下去的样子"是两件事（用户 2026-12-02：
+##   「把落子预览和这些动画全部结合起来」）。
+func _draw_stone_material(pts: PackedVector2Array, col: Color, off: Vector2,
+		tier: float, n: int, lib: int, c: Vector2, i_stone: int = -1) -> void:
+	if pts.size() < 3:
+		return
+	# ① 棋块薄雾：同块每一颗都盖同一层极淡的雾 ⇒ 整块读成一整片材料（不靠连线）
+	if stone_group_band > 0.001 and n >= 2:
+		var mist: Color = _stone_mark_color(col, stone_group_band * lerpf(0.10, 0.22, tier))
+		draw_colored_polygon(pts, mist)
+	# ② 三层套叠面 = 内阴影 + 亮心（"玉/瓷"的读法，不是描边）
+	if stone_value_pattern > 0.001:
+		var k: float = clampf(stone_value_pattern, 0.0, 1.0)
+		var rim: Color = col.darkened(0.20 * k)
+		rim.a = col.a * 0.92
+		var core: Color = col.lightened(lerpf(0.05, 0.15, tier) * k)
+		core.a = col.a
+		draw_colored_polygon(_inset_pts(pts, lerpf(0.70, 0.84, tier), off), rim)
+		draw_colored_polygon(_inset_pts(pts, lerpf(0.44, 0.60, tier), off), core)
+	# ③ 危险：整块被对方色覆盖（kifubara 的"红色叠加层"同款），气 2 淡、气 1 深
+	if stone_erosion > 0.001 and lib < 3:
+		var danger: float = clampf((3.0 - float(lib)) / 3.0, 0.0, 1.0)
+		# 对方色：按"本子是谁的子"取，而不是按颜色亮暗猜（主题可能换过棋子色）。
+		var mine: int = board[i_stone] if i_stone >= 0 and i_stone < board.size() else Stone.BLACK
+		var opp: Color = piece_color_white if mine == Stone.BLACK else piece_color_black
+		var wash: Color = opp
+		wash.a = stone_erosion * danger * col.a * 0.40
+		draw_colored_polygon(pts, wash)
+		if lib <= 1:
+			var xc: Color = opp
+			xc.a = stone_erosion * col.a * 0.85
+			var e: float = _min_tile_r * 0.34
+			var w: float = maxf(_min_tile_r * 0.14, 1.4)
+			draw_line(c + Vector2(-e, -e), c + Vector2(e, e), xc, w, true)
+			draw_line(c + Vector2(e, -e), c + Vector2(-e, e), xc, w, true)
+
+## 砖的**崩口**：沿砖边掏掉几个很小的三角形（用更暗的同色画，读作"磕掉的瓷"）。
+## ★ 位置由砖号哈希决定 ⇒ 每帧同一个位置，不会闪；换盘/换窗也不会重排。
+## ★ 只画 1~2 层、深度 0.13R：再深就读成破洞，再浅看不见。
+func _draw_tile_chips(i: int, col: Color, off: Vector2 = Vector2.ZERO) -> void:
+	if tile_chip_count <= 0 or tile_chip_depth <= 0.001 or _min_tile_r <= 0.0:
+		return
+	var pts: PackedVector2Array = _tile_points_for_draw(i)
+	var nn: int = pts.size()
+	if nn < 3:
+		return
+	var c := Vector2.ZERO
+	for p in pts:
+		c += p
+	c /= float(nn)
+	var hole: Color = col.darkened(0.58)
+	hole.a = col.a
+	var h: int = absi(hash(i * 7919 + 13))
+	# ★ 崩口落在**角**上（不是边中点）：角上的缺口读作"磕掉一块"，边上的碎点读作脏。
+	for k in tile_chip_count:
+		var r1: float = float((h >> (k * 7)) & 63) / 63.0
+		var vi: int = absi((h >> (k * 5 + 3))) % nn
+		var v: Vector2 = pts[vi] + off
+		var a: Vector2 = pts[(vi - 1 + nn) % nn] + off
+		var b: Vector2 = pts[(vi + 1) % nn] + off
+		var da: Vector2 = (a - v).normalized() * (v.distance_to(a) * (0.20 + 0.16 * r1))
+		var db: Vector2 = (b - v).normalized() * (v.distance_to(b) * (0.20 + 0.16 * r1))
+		var depth: float = _min_tile_r * tile_chip_depth * (0.9 + 0.5 * r1)
+		draw_colored_polygon(PackedVector2Array([
+			v, v + da, v + (c - v).normalized() * depth, v + db]), hole)
+
+## **眼**：被单色围死的空点。铺一层该方淡色 + 中心一块小实面（面语言，不描圈）。
+func _draw_eye_mark(i: int, off: Vector2 = Vector2.ZERO) -> void:
+	if tile_eye_mark <= 0.001 or not _stone_deco_cache.has(i):
+		return
+	var info: Dictionary = _stone_deco_cache[i]
+	var is_ko: bool = ko_point == i
+	if not info.has("eye") and not is_ko:
+		return
+	var pts: PackedVector2Array = _tile_points_for_draw(i)
+	if pts.size() < 3:
+		return
+	var c: Vector2 = tile_centers[i] + off
+	# ① 劫点：与眼同一族（空点标记）。淡铺 + 一颗**空心**记 —— 空心=可争夺，实心=已成眼。
+	if is_ko:
+		var ink: Color = Color(1.0, 1.0, 1.0, 0.0)
+		ink = piece_color_black if GameConfig.ink_color().get_luminance() > 0.5 else piece_color_white
+		ink.a = tile_eye_mark * 0.55
+		var wash_k: Color = ink
+		wash_k.a = tile_eye_mark * 0.12
+		draw_colored_polygon(pts, wash_k)
+		draw_arc(c, maxf(_min_tile_r * 0.30, 2.0), 0.0, TAU, 20, ink,
+			maxf(_min_tile_r * 0.12, 1.4), true)
+		return
+	if not info.has("eye"):
+		return
+	var own: Color = piece_color_black if int(info["eye"]) == Stone.BLACK else piece_color_white
+	var wash: Color = own
+	var region: int = int(info.get("region", 1))
+	# ② 单眼（1 格）：淡铺 + 中心实心块；③ 眼位空间（≥2 格）：只淡铺，不点 —— 空间大小由面积自己说。
+	wash.a = tile_eye_mark * (0.18 if region == 1 else 0.10)
+	draw_colored_polygon(pts, wash)
+	if region == 1:
+		var dot: Color = own
+		dot.a = tile_eye_mark * 0.80
+		draw_colored_polygon(_inset_pts(pts, 0.44, off), dot)
+
+
+## 教程关：给**目标块**描一圈。
+##
+## ★ 为什么必须有：题面里守方还散着若干孤子（打散归属用），HUD 只说「目标 6 子」——
+##   玩家看到十几颗白子分不清该杀哪一块，教程的第一句话就讲不下去。
+## ★ 为什么是描边而不是填色：填色会盖掉釉面/浮雕质感，而且"面"是分析叠加层（危险块）的语言，
+##   本题面不是分析数据。这里只在严格关卡里画一条细线，普通对局/题库题**一笔都不画**。
+## ★ 按格描而不是按块描外轮廓：目标块可能是多片（`target` 是格表），逐格描天然覆盖，
+##   也不必在这里重算连通块（那会与 `_eg_target_alive()` 的口径分家）。
+func _draw_eg_target_ring() -> void:
+	var tgt: Array = _endgame.get("target", []) as Array
+	if tgt.is_empty():
+		return
+	var col: Color = GameConfig.accent_color()
+	col.a = 0.85
+	var w: float = maxf(_stone_px() * 0.12, 1.5)
+	for t in tgt:
+		var i: int = int(t)
+		if i < 0 or i >= tiles.size():
+			continue
+		var pts: PackedVector2Array = _tile_points_for_draw(i)
+		if pts.size() < 3:
+			continue
+		var loop: PackedVector2Array = pts.duplicate()
+		loop.append(pts[0])
+		draw_polyline(loop, col, w, true)
 
 ## 落子「悬浮 + 下落」的公共高度（像素）：与最小瓷砖内切半径挂钩 —— 小盘不夸张、大盘不局促。
 ## ★ 悬浮预览浮起的高度 = 下落动画的起点高度 = 本值（**同一个数**）：于是预览与落下的棋子
@@ -25273,6 +22763,46 @@ func _draw_hover_preview() -> void:
 	var c: Color = piece_color_black if current_player == Stone.BLACK else piece_color_white
 	c.a = st["alpha"]
 	_draw_tile_fill(_hover_tile, c, st["off"])
+	# ④ 预览与落子**同一套材质**：虚拟块档 = 1 + 四邻同色块的子数之和
+	#    ⇒ 落在这里会连成多大一块，预览时就长成多大一块（"所见即落子所得"）。
+	var vn: int = _preview_group_size(_hover_tile)
+	var vpts: PackedVector2Array = _tile_points_for_draw(_hover_tile)
+	_draw_stone_material(vpts, c, st["off"], clampf(float(vn) / 6.0, 0.0, 1.0), vn, 99,
+		tile_centers[_hover_tile] + st["off"], -1)
+	_draw_tile_chips(_hover_tile, c, st["off"])
+
+## 这一手会不会提子：四邻若有对方块、且那一块**只剩这一口气** ⇒ 会提。
+## ★ 与规则侧同一份气函数（`_libs_of_group_excluding`），不另写一套气数。
+func _preview_would_capture(t: int) -> bool:
+	if t < 0 or t >= board.size():
+		return false
+	var foe: int = Stone.WHITE if current_player == Stone.BLACK else Stone.BLACK
+	for j in get_neighbors(t):
+		var q: int = int(j)
+		if q < 0 or q >= board.size() or board[q] != foe:
+			continue
+		if _libs_of_group_excluding(q, t) == 0:
+			return true
+	return false
+
+## 预览用的**虚拟块点数**：本子 1 + 四周同色棋子各自所在块的点数（不重复计）。
+## ★ 只用于预览的观感，不写进任何规则量（真实块仍由 `get_group()` 决定）。
+func _preview_group_size(t: int) -> int:
+	if t < 0 or t >= board.size():
+		return 1
+	var me: int = current_player
+	var total: int = 1
+	var counted: Dictionary = {}
+	for j in get_neighbors(t):
+		var q: int = int(j)
+		if q < 0 or q >= board.size() or board[q] != me:
+			continue
+		var g: Array[int] = get_group(q)
+		if g.is_empty() or counted.has(g[0]):
+			continue
+		counted[g[0]] = true
+		total += g.size()
+	return total
 
 ## 更新悬浮格（鼠标移动时调用）。变了才 queue_redraw —— 每帧都重绘会白烧 GPU。
 func _update_hover(pos: Vector2) -> void:
@@ -25305,11 +22835,28 @@ var _init_applied: bool = false          # 已**应用**过对端下发的初始
 #     ⇒ 拿它当"初始盘面经 P2P 回环送达"的判据 = **恒真式**（等于没测那件事）。
 #     教训同本工程那一条：**判据必须读真源；读一个"顺带也会变真"的量 = 没测**。
 var _steam_peer_override: int = 0        # 自检用：强制 Steam 对端（同账号自环，见 SteamTransport.start）
-## ONLINE 专用阶段机：`ready`（等双方点准备）→ `picking`（**双方各选一张棋盘**）→ `playing`。
+## ONLINE 专用阶段机：`waiting`（等对手到齐）→ `ready`（等双方点准备）→ `sizing`
+## （房主定格数档）→ `picking`（**双方各选一张棋盘**）→ `playing`。
 ## ★ 2026-11-03 新增 `picking` 这一档（用户口令「先确认两个人之后，每个人各选一张图，
 ##   然后在两张图里面随机选取一个开始对局」）。旧版只有 ready/playing 两档，
 ##   "双方都准备"直接跳到 playing ⇒ 用哪张盘完全由房主在菜单里的选择决定。
+## ★★ 2026-12-07 新增 `waiting` 这一档（用户口令「对弈流程插入一个等待页，而不是建房并进入，
+##   要先等待对手才能选棋盘进入」）。此前 `_start_network()` 直接置 `playing` ⇒ 房主一进
+##   对局就看见棋盘、能点（点下去只打印"未连接到对局"），等待过程屏幕上什么都没有。
+##   现在联机进对局**先停在等待页**（`_show_wait_overlay()`），对手到齐才进 ready。
 var _net_phase: String = "playing"
+## 等待对手页的控件（2026-12-07）。全部由 `_show_wait_overlay()` 建、`_clear_wait_overlay()` 清；
+## `_refresh_wait_overlay()` 是标题/房间号/按钮状态的**唯一派生点**（一处写、一处读）。
+var _wait_layer: CanvasLayer = null
+var _wait_panel: Control = null
+var _wait_dim: ColorRect = null
+var _wait_title: Label = null
+var _wait_hint: Label = null
+var _wait_room_row: Control = null
+var _wait_room: Label = null
+var _wait_invite_btn: Button = null
+var _wait_copy_btn: Button = null
+var _wait_note: Label = null
 var _ready_set: Dictionary = {}           # 房主侧记录谁已准备：{color: true}
 ## 选盘阶段：`{颜色: 棋盘 id}`（两端都记 —— 房主权威、加入方收到回放后同样能显示"对方选了啥"）。
 var _board_pick: Dictionary = {}
@@ -25465,7 +23012,10 @@ func _start_network() -> bool:
 	# 抽签前的槽位：房主黑、加入方白。**真颜色由抽签定**（抽中谁选的盘谁执白，见
 	# `_host_start_game()`）；加入方这里只是占位，房主会在 `init` 里下发。
 	_net_color = Stone.BLACK if _is_host else Stone.WHITE
-	_net_phase = "playing"      # 连接成功后若非自检会切到 ready
+	_net_phase = "waiting" if GameConfig.online else "playing"
+	# ★ 2026-12-07：联机**先停在等待页**（`waiting`）—— 对手到齐后由
+	#   `_on_peer_joined()`（房主）/ 收到 `init`（加入方）推进到 `ready`。
+	#   `--onlinetest` 单进程自环没有真实对端，它自己下面那个分支会显式改回 `playing`。
 	_ready_set = {}
 	# 选盘状态每局清空（铁律 8：清空点也是写点 —— 残留上一局的选盘会让"双方都选完了"假成立）
 	_board_pick = {}
@@ -25504,6 +23054,8 @@ func _start_network() -> bool:
 		# 单进程自环：跳过真实网络，直接模拟已连接（仅用于离线自检 _apply_action 路径）
 		_net_connected = true
 		_peer_white = 1
+		# ★ 2026-12-07：没有真实对端 ⇒ 不进等待页（`_can_local_play()` 要求 playing）
+		_net_phase = "playing"
 		print("联机自检：跳过真实网络，进入自环模式")
 		return true
 	var err: int
@@ -25530,6 +23082,10 @@ func _start_network() -> bool:
 			return false
 		_chan = st
 		print("联机启动（Steam P2P）：", sa["role"], " | lobby=", sa["lobby"], " | peer_override=", sa["peer"])
+		# ★ 2026-12-07：把「等对手」变成屏幕上看得见的一屏（用户口令）。
+		#   房间号由 `lobby_ready` 异步回填 ⇒ 本屏先显示"申请中"，`_on_steam_lobby_ready()`
+		#   里再刷新一次（两处都调 `_refresh_wait_overlay()`，状态只有一个真源）。
+		_show_wait_overlay()
 		return true
 	# ★★ 2026-09-30 §24 第 5 步：这里原本还有两路 ——
 	#   ① `if _use_relay():` 自建 TCP 中继（`RelayTransport` + `Matchmaking.relay_host/port`）；
@@ -25605,8 +23161,11 @@ func _steam_arg() -> Dictionary:
 ##   房主进对局后"房间号先空着、随后回填"是**正常**行为，不是 bug。
 ##   （第 3 步的菜单/大厅 UI 要挂在 `SteamTransport.lobby_ready` 上。）
 func _on_steam_lobby_ready(lobby_id: int) -> void:
-	GameConfig.invite_code = str(lobby_id)
+	# 房主显示 4 位短码（菜单建房时写进 lobby data）；读不到才退回 lobby_id
+	var short: String = String(SteamNet.lobby_get_data(lobby_id, SteamNet.LOBBY_CODE_KEY))
+	GameConfig.invite_code = short if short != "" else str(lobby_id)
 	_update_hud()
+	_refresh_wait_overlay()      # 等待页上的房间号/邀请按钮在这一刻才派生得出（见 `_refresh_wait_overlay()`）
 	# ★ 联机大厅（2026-10-01）：房主把自己的标识写进 lobby data，陌生人浏览大厅时读到并显示。
 	#   只有房主写（加入方不建房、没有 lobby 可写）。`game` 是浏览时的过滤键（SteamNet.request_lobby_list）。
 	SteamNet.lobby_set_data(lobby_id, SteamNet.LOBBY_GAME_KEY, SteamNet.LOBBY_GAME_TAG)
@@ -25782,6 +23341,8 @@ func _on_relay_ready() -> void:
 	else:
 		print("[Chan] 已连上房主，等待初始盘面…")
 		_update_hud()
+		# 加入方的等待页从"正在连接房主"切到"已连上，等房主开局"（同一派生点）
+		_refresh_wait_overlay()
 
 func _on_relay_message(msg: Dictionary) -> void:
 	match msg.get("m", ""):
@@ -25847,6 +23408,9 @@ func _on_relay_message(msg: Dictionary) -> void:
 			#   邀请自检）分支 —— 客户端核对 `board[0]` 那条、以及下面 `if not …` 的
 			#   "自检跳过准备阶段" 那条，随自检一起删除。现在**无条件**进准备阶段。
 			#   Steam 自检（`_steamnet_active`）走的是上面那条 `return`，不受影响。
+			# ★ 2026-12-07：加入方的等待页退场 —— 「已连上房主、拿到盘面」才会走到这里；
+			#   此后由准备 / 格数档 / 选盘三屏接管（等待页不再出现）。
+			_clear_wait_overlay()
 			_net_phase = "ready"
 			_show_ready_overlay()
 
@@ -25859,6 +23423,7 @@ func _on_relay_failed() -> void:
 	_net_connected = false
 	_net_phase = "playing"
 	_net_awaiting = false
+	_clear_wait_overlay()
 	_clear_ready_overlay()
 	# 选盘阶段掉线：覆盖层与已选的一半都要清 —— 留着会让"对方已选"挂在屏幕上
 	# （而对手已经不在了），而且下一局 `_enter_board_pick()` 会以假的半数直接开局。
@@ -26282,6 +23847,211 @@ func _clear_undo_overlay() -> void:
 		_undo_layer.queue_free()
 	_undo_layer = null
 
+# ====== 等待对手页（2026-12-07）======
+## 用户口令：「在对弈流程插入一个等待页，而不是建房并进入，要先等待对手才能选棋盘进入」。
+##
+## 这一屏接管「已建房 / 已进房，但对端还没到齐」的那段时间：
+##   · 房主：房间号 + 复制 + 邀请好友（房间号由 `lobby_ready` 异步回填，回填前显示"申请中"）
+##   · 加入方：先「正在连接房主…」，`relay_ready` 之后转「已连上房主，等待开局…」
+## 对手到齐（房主 `_on_peer_joined()` / 加入方收到 `init`）⇒ 本屏退场、进 `ready`。
+##
+## ★ 它盖的是**整个视口**且 `MOUSE_FILTER_STOP`：等待期间棋盘既不显示也不接受点击。
+##   「能点但点了只打印"未连接到对局"」这种半死不活的状态（此前 phase 直接是 `playing`）
+##   从结构上消失 —— 不是靠某处 `if` 兜住的。
+## ★ 不建在 `_ready()` 里，而是 `_start_network()` **成功之后**调：失败时玩家直接回菜单，
+##   屏幕上不会先闪一张等待页。
+func _show_wait_overlay() -> void:
+	if DisplayServer.get_name() == "headless":
+		return      # 自检 / 无头运行不需要界面（也不给布局判据添噪声）
+	if _steamnet_active:
+		return      # `--steamnet` 自环自检没有真实"等对手"这一段（peer 是强制的）
+	_clear_wait_overlay()
+	_wait_layer = GameConfig.new_themed_layer()
+	_wait_layer.name = "WaitOverlay"
+	_wait_layer.layer = 46      # HUD(25) 之上、暂停面板(50) 之下
+	add_child(_wait_layer)
+	# 全屏底 = **页面底色**（不透明）：棋盘在这屏上不可见，也就不存在"看着能点"。
+	var dim := ColorRect.new()
+	dim.name = "WaitDim"
+	dim.color = GameConfig.page_surface()
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_wait_dim = dim
+	_wait_layer.add_child(dim)
+	var panel := PanelContainer.new()
+	panel.name = "WaitPanel"
+	_wait_panel = panel
+	GameConfig.style_dialog_panel(panel)
+	_wait_layer.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	panel.add_child(vb)
+	var title := Label.new()
+	title.name = "WaitTitle"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", GameConfig.dialog_title_color())
+	vb.add_child(title)
+	_wait_title = title
+	var hint := Label.new()
+	hint.name = "WaitHint"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 15)
+	hint.add_theme_color_override("font_color", GameConfig.dialog_text_color())
+	vb.add_child(hint)
+	_wait_hint = hint
+	# 房间号一行：房主用它邀请；加入方整行隐藏（它没有自己的房可分享）
+	var room_row := HBoxContainer.new()
+	room_row.name = "WaitRoomRow"
+	room_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	room_row.add_theme_constant_override("separation", 10)
+	vb.add_child(room_row)
+	_wait_room_row = room_row
+	var room := Label.new()
+	room.name = "WaitRoom"
+	room.add_theme_font_size_override("font_size", 17)
+	room.add_theme_color_override("font_color", GameConfig.dialog_text_color())
+	room_row.add_child(room)
+	_wait_room = room
+	var copy := Button.new()
+	copy.name = "WaitCopy"
+	copy.text = "复制房间号"
+	copy.focus_mode = Control.FOCUS_NONE
+	copy.custom_minimum_size = Vector2(112, 40)
+	copy.add_theme_font_size_override("font_size", 15)
+	GameConfig.style_dialog_button(copy)
+	copy.pressed.connect(_on_wait_copy_pressed)
+	room_row.add_child(copy)
+	_wait_copy_btn = copy
+	# 按钮行
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 10)
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(hb)
+	var inv := Button.new()
+	inv.name = "WaitInvite"
+	inv.text = "邀请好友"
+	inv.focus_mode = Control.FOCUS_NONE
+	inv.custom_minimum_size = Vector2(130, 42)
+	inv.add_theme_font_size_override("font_size", 15)
+	GameConfig.style_dialog_button(inv)
+	inv.pressed.connect(_on_wait_invite_pressed)
+	hb.add_child(inv)
+	_wait_invite_btn = inv
+	var leave := Button.new()
+	leave.name = "WaitLeave"
+	leave.text = "返回菜单"
+	leave.focus_mode = Control.FOCUS_NONE
+	leave.custom_minimum_size = Vector2(130, 42)
+	leave.add_theme_font_size_override("font_size", 15)
+	GameConfig.style_dialog_button(leave)
+	leave.pressed.connect(_on_return_to_menu_pressed)
+	hb.add_child(leave)
+	# 临时提示（复制成功 / 邀请失败）—— 不占 HUD 行：那行被本屏盖住了
+	var note := Label.new()
+	note.name = "WaitNote"
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.add_theme_font_size_override("font_size", 14)
+	note.add_theme_color_override("font_color", GameConfig.dialog_text_color())
+	vb.add_child(note)
+	_wait_note = note
+	if not get_viewport().size_changed.is_connected(_refit_wait_overlay):
+		get_viewport().size_changed.connect(_refit_wait_overlay)
+	_refresh_wait_overlay()
+	_refit_wait_overlay()
+	_deferred_refit_wait()   # 首帧布局未完成 ⇒ 下一帧按实际尺寸再居中一次
+
+
+## 首帧布局完成后按**实际**尺寸再居中一次。
+## ★ 单独拆一个协程、由 `_show_wait_overlay()` **丢弃返回值**地调用：调用链里任何
+##   `await` 都会把 `_start_network()` 变成协程（它要返回 bool），`not _start_network()`
+##   就会拿到 null ⇒ 联机启动被当成失败。这是本函数存在的**唯一**理由。
+func _deferred_refit_wait() -> void:
+	await get_tree().process_frame
+	_refit_wait_overlay()
+
+
+## 等待页的**唯一派生点**：标题 / 提示 / 房间号 / 按钮状态全从 `_is_host` + 通道状态 + 房间号推。
+## ★ 只写一处的原因：`lobby_ready`（房间号回来）、`relay_ready`（加入方连上）两个时刻都要刷，
+##   各写一遍必然分家（典型症状：「邀请好友」在房间号回来之后仍不可点）。
+func _refresh_wait_overlay() -> void:
+	if _wait_layer == null or not is_instance_valid(_wait_layer):
+		return
+	var code: String = GameConfig.invite_code if _is_host else ""
+	var linked: bool = _chan != null and _chan.is_live()
+	if _is_host:
+		_wait_title.text = "等待对手加入"
+		if code == "":
+			_wait_hint.text = "正在申请 Steam 房间号…"
+			_wait_room.text = "房间号：申请中…"
+		else:
+			_wait_hint.text = "请将房间号发送给好友，或点「邀请好友」。"
+			_wait_room.text = "房间号：%s" % code
+	else:
+		_wait_title.text = "已连上房主" if linked else "正在连接房主"
+		_wait_hint.text = "等待房主开始对局…" if linked else "正在加入房间…"
+	# 房间号行只对房主有意义（加入方没有自己的房可分享 ⇒ 整行隐藏，不显示一个空壳）
+	if _wait_room_row != null and is_instance_valid(_wait_room_row):
+		_wait_room_row.visible = _is_host
+	if _wait_copy_btn != null and is_instance_valid(_wait_copy_btn):
+		_wait_copy_btn.disabled = code == ""
+	if _wait_invite_btn != null and is_instance_valid(_wait_invite_btn):
+		var show_inv: bool = _is_host and code != ""
+		_wait_invite_btn.visible = show_inv
+		if show_inv:
+			# 可点性走 `SteamNet.invite_capability()`（与 HUD 上那颗同一个真源）
+			var cap: Dictionary = SteamNet.invite_capability()
+			var can: bool = bool(cap.get("ok", false))
+			_wait_invite_btn.disabled = not can
+			_wait_invite_btn.tooltip_text = str(cap.get("warn", "")) if can else str(cap.get("reason", ""))
+
+
+func _on_wait_copy_pressed() -> void:
+	var code: String = GameConfig.invite_code
+	if code == "":
+		return
+	DisplayServer.clipboard_set(code)
+	_wait_note.text = "房间号已复制"
+	print("[wait] 房间号已复制：", code)
+
+
+func _on_wait_invite_pressed() -> void:
+	var r: Dictionary = SteamNet.open_invite_dialog()
+	if not bool(r.get("ok", false)):
+		_wait_note.text = "邀请失败：%s" % str(r.get("reason", "未知原因"))
+		return
+	var warn := str(r.get("warn", ""))
+	_wait_note.text = "已打开邀请窗口" + ("；" + warn if warn != "" else "")
+
+
+## 遮罩铺满、面板居中（与暂停面板同一套做法：CanvasLayer 子控件不能靠 anchors 居中）
+func _refit_wait_overlay() -> void:
+	if _wait_layer == null or not is_instance_valid(_wait_layer):
+		return
+	var vs := get_viewport_rect().size
+	if _wait_dim != null and is_instance_valid(_wait_dim):
+		_wait_dim.position = Vector2.ZERO
+		_wait_dim.size = vs
+	if _wait_panel != null and is_instance_valid(_wait_panel) and _wait_panel.size.x > 0.0:
+		_wait_panel.position = (vs - _wait_panel.size) * 0.5
+
+
+func _clear_wait_overlay() -> void:
+	if get_viewport().size_changed.is_connected(_refit_wait_overlay):
+		get_viewport().size_changed.disconnect(_refit_wait_overlay)
+	if _wait_layer != null and is_instance_valid(_wait_layer):
+		_wait_layer.queue_free()
+	_wait_layer = null
+	_wait_panel = null
+	_wait_dim = null
+	_wait_title = null
+	_wait_hint = null
+	_wait_room_row = null
+	_wait_room = null
+	_wait_invite_btn = null
+	_wait_copy_btn = null
+	_wait_note = null
+
+
 # ====== 连接生命周期 ======
 func _on_peer_joined(peer_id: int) -> void:
 	if _is_net_server() and _peer_white < 0:
@@ -26300,6 +24070,8 @@ func _on_peer_joined(peer_id: int) -> void:
 		#   ★ 删 `_on_net_disconnected()` **不会**丢掉"对端断开"的提示：Steam 掉线走的是
 		#     `_on_relay_failed()`（`NetChannel.relay_failed` 契约）—— 别再把它加回来。
 		if not _steamnet_active:
+			# ★ 2026-12-07：对手到齐 ⇒ 等待页退场（这是"能进选盘"的唯一入口）
+			_clear_wait_overlay()
 			_net_phase = "ready"
 			_ready_set = {}
 			_show_ready_overlay()
@@ -26348,10 +24120,6 @@ func _init_payload() -> Dictionary:
 		"kite_r": _kite_r_actual,
 		"is_snow": _is_snow,
 		"snow_r": _snow_r_actual,
-		"is_hat": _is_hat,
-		"hat_kind": _hat_kind_used,      # 爱因斯坦大类的种类（帽子/海龟/幽灵）——换种类 = 换盘，必须下发
-		"hat_target": _hat_target,
-		"hat_pool": _hat_pool_size,
 		# ★ 2026-11-03：盘型 + 尺寸档也下发。几何本来就在载荷里（顶点/瓷砖/邻接），
 		#   但 `GameConfig.board_type/board_size` 是**加入方谱头与启动日志的真源**
 		#   （`_record_begin()` 读它）—— 不下发的话，加入方那本谱记的是"自己菜单选的那张盘"，
@@ -26387,14 +24155,6 @@ func _apply_snapshot(data: Dictionary) -> void:
 	_kite_r_actual = int(data.get("kite_r", _kite_r_actual))
 	_is_snow = bool(data.get("is_snow", _is_snow))
 	_snow_r_actual = int(data.get("snow_r", _snow_r_actual))
-	_is_hat = bool(data.get("is_hat", _is_hat))
-	# 爱因斯坦大类的种类：加入方在「重开一局 / 重生成棋盘」时要用同一个种类，否则会造出另一族的盘。
-	_hat_kind_used = int(data.get("hat_kind", _hat_kind_used))
-	GameConfig.hat_kind = _hat_kind_used
-	# 爱因斯坦盘的格数由「池 + BFS」现算：两边只要种子 + 尺寸档 + 种类一致就必然同盘。
-	# 这里仍把目标格数带过来，便于客户端日志核对（盘面本体以 vertices/tiles 为准）。
-	_hat_target = int(data.get("hat_target", _hat_target))
-	_hat_pool_size = int(data.get("hat_pool", _hat_pool_size))
 	# 盘型 / 尺寸档：加入方的谱头与启动日志的真源（见 `_init_payload()` 里那一段）。
 	# 载荷里没有它（旧版本房主）时保留本机值 —— 与 `hat_kind` 那条同一个退化口径。
 	if data.has("board_type"):
@@ -26608,6 +24368,7 @@ func _apply_net_board(bid: int) -> void:
 ## 进入对局（本地）：清准备/格数档/选盘覆盖层、切到 playing、刷新 HUD
 func _begin_play() -> void:
 	_net_phase = "playing"
+	_clear_wait_overlay()      # 进对局这一屏绝不与等待页并存（等待页只在 waiting 档存在）
 	_clear_ready_overlay()
 	_clear_size_tier_overlay()
 	_clear_board_pick_overlay()
@@ -26675,7 +24436,7 @@ func _update_ready_overlay() -> void:
 		return
 	var me_ready: bool = _ready_set.get(_net_color, false)
 	if me_ready:
-		btn.text = "已准备 ✓（等待对方）"
+		btn.text = "已准备（等待对方）"
 		btn.disabled = true
 	else:
 		btn.text = "准备"
@@ -26694,7 +24455,7 @@ func _update_ready_overlay() -> void:
 	if _ready_hint != null and is_instance_valid(_ready_hint):
 		var mine: String = "黑" if _net_color == Stone.BLACK else "白"
 		var theirs: String = "白" if _net_color == Stone.BLACK else "黑"
-		_ready_hint.text = "你执%s · 对方执%s（抽中谁选的盘，谁执白）\n黑 %s ｜ 白 %s\n准备后：各选一张棋盘" % [
+		_ready_hint.text = "你执%s，对方执%s\n抽中谁选的棋盘，谁执白\n黑方%s，白方%s\n准备后各选一张棋盘" % [
 				mine, theirs,
 				"已准备" if _ready_set.has(Stone.BLACK) else "未准备",
 				"已准备" if _ready_set.has(Stone.WHITE) else "未准备"]
@@ -26783,7 +24544,7 @@ func _show_size_tier_overlay() -> void:
 			row.add_child(b)
 			_size_btns.append(b)
 	var note := Label.new()
-	note.text = "格数决定这局下多久 · 同一档在各盘型下格数不同（见各档范围）"
+	note.text = "格数决定对局时长；同一档在不同盘型下格数不同（见各档范围）。"
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	note.add_theme_font_size_override("font_size", 14)
 	note.add_theme_color_override("font_color", GameConfig.dialog_text_color())
@@ -26805,8 +24566,8 @@ func _update_size_tier_overlay() -> void:
 		var tier: int = int(b.get_meta("tier", i))
 		b.text = "%s\n%s" % [str(SIZE_TIERS[tier]["label"]), str(SIZE_TIERS[tier]["hint"])]
 	if _size_hint != null and is_instance_valid(_size_hint):
-		_size_hint.text = "由你定（房主）· 双方用同一档" if _is_net_server() \
-			else "等待房主选择格数档…"
+		_size_hint.text = "由房主选定，双方使用同一档" if _is_net_server() \
+			else "等待房主选择格数…"
 
 func _clear_size_tier_overlay() -> void:
 	if _size_layer != null and is_instance_valid(_size_layer):
@@ -27420,7 +25181,6 @@ func _pick_thumb_path(bid: int) -> String:
 		GameConfig.BOARD_CUBE: return "res://art/thumb/cube.png"
 		GameConfig.BOARD_KITE: return "res://art/thumb/kite.png"
 		GameConfig.BOARD_SNOWFLAKE: return "res://art/thumb/snow.png"
-		GameConfig.BOARD_HAT: return "res://art/thumb/hat.png"
 		GameConfig.BOARD_HEPTA: return "res://art/thumb/hepta.png"
 		GameConfig.BOARD_NONA: return "res://art/thumb/nona.png"
 		_: return "res://art/thumb/penrose.png"
@@ -27601,8 +25361,8 @@ func _pick_confirm_label() -> String:
 	if game_mode == VS_AI:
 		return "开始对局"
 	if game_mode == LOCAL and _local_pick_turn == Stone.BLACK:
-		return "轮到对手了"
-	return "就这张了"
+		return "交给对手"
+	return "选定此盘"
 
 ## 这张卡被**哪些座位**选了（空 = 没人选）。
 ## ★ 与绘制、派发**同源**：联机读 `_board_pick`，本地读 `_local_pick` —— 不另存「当前选中」。
@@ -27629,7 +25389,7 @@ func _pick_card_seats(c: Dictionary) -> Array:
 
 func _pick_title_text() -> String:
 	if game_mode == VS_AI:
-		return "选棋盘 · 定执色"
+		return "选择棋盘与执色"
 	return "各选一张棋盘" if game_mode == ONLINE else "选一张棋盘"
 
 ## 状态行（标题下第一行）。
@@ -27642,12 +25402,12 @@ func _pick_sub_text() -> String:
 		return "抽签中…"
 	if _pick_draw_phase == 2:
 		var picker: int = int(_pick_drawn.get("color", 0))
-		return "抽中 %s 选的盘 ⇒ %s执白" % [_pick_seat_name(picker), _pick_seat_name(picker)]
+		return "抽中%s的棋盘，%s执白" % [_pick_seat_name(picker), _pick_seat_name(picker)]
 	if game_mode == VS_AI:
-		return "挑一张盘 · 上面两块选你执黑还是执白"
+		return "选择一张棋盘；上方两块用于选择执黑或执白"
 	if game_mode == ONLINE:
-		return "双方各选一张 · 格数 %s" % _size_tier_label(_sized_tier)
-	return "轮到 %s · 滚一滚挑一张" % _local_seat_name(_local_pick_turn)
+		return "双方各选一张；格数 %s" % _size_tier_label(_sized_tier)
+	return "轮到%s，滚动选择一张" % _local_seat_name(_local_pick_turn)
 
 ## 座位 `seat` 定盘之后执的颜色（派生不出来 ⇒ 0）。
 ## ★ **唯一**的"谁执什么色"派生点：`_local_apply_pick()`（落地）与 `_draw_pick_slot()`（显示）
@@ -27688,8 +25448,8 @@ func _pick_rule_text() -> String:
 	if game_mode == VS_AI:
 		# 人机不抽签（执色由玩家定）⇒ 这里**不许**再写"抽中谁的盘谁执白"，
 		#   那句话在人机里既不成立、也会让人以为自己的执色还会被翻一次。
-		return "双方同盘 · %d 秒内不定则按当前这张开局" % int(PICK_SECONDS)
-	return "抽中谁的盘，谁执白 · %d 秒内不选则随机" % int(PICK_SECONDS)
+		return "双方同盘；%d 秒内未定则按当前这张开局" % int(PICK_SECONDS)
+	return "抽中谁的棋盘，谁执白；%d 秒内未选则随机" % int(PICK_SECONDS)
 
 ## 字体取法：主题字体没就绪时退回引擎兜底（`draw_string` 拿 null 会直接报错）。
 func _pick_font(display: bool) -> Font:
@@ -28218,6 +25978,12 @@ func _sync_ai_engine_color() -> void:
 		ai_liushui.setup(adjacency, col)
 	if ai_yema != null:
 		ai_yema.setup(adjacency, col)
+	# ★ 2026-12-02 补：`ai_tgn` 也必须在这里重接（漏了这一行 ⇒ 天工在"盘晚建"的路径下拿到空邻接表，
+	#   症状是轮到它就停手）。任何新增 AI 档都要加进这里 —— `defer_build` 会让
+	#   `generate_board()` 晚于引擎创建，`_ready()` 里拿到的是空 `adjacency`。
+	if ai_tgn != null:
+		ai_tgn.setup(adjacency, col)
+		ai_tgn.host = self
 	_sync_komi_to_engine()
 
 ## 座位名（本地/人机的选盘浮层用）。
@@ -28536,10 +26302,10 @@ func _ready_gate_self_test() -> void:
 	if saw_a == 0 or saw_b2 == 0:
 		draw_bad.append("只出现一侧：雪花%d / 筝形%d" % [saw_a, saw_b2])
 	# 两边选同一张 ⇒ 就是它（不许退化成"另一张"或乱掷）
-	_board_pick = {Stone.BLACK: GameConfig.BOARD_HAT, Stone.WHITE: GameConfig.BOARD_HAT}
+	_board_pick = {Stone.BLACK: GameConfig.BOARD_SNOWFLAKE, Stone.WHITE: GameConfig.BOARD_SNOWFLAKE}
 	var same: int = int(_draw_net_board()["value"])
-	if same != GameConfig.BOARD_HAT:
-		draw_bad.append("同选爱因斯坦却抽出 %d" % same)
+	if same != GameConfig.BOARD_SNOWFLAKE:
+		draw_bad.append("同选雪花却抽出 %d" % same)
 	checks.append(["⑩ 抽签只在双方各选的两张里｜两值都要出现、同选必须就是它",
 			draw_bad.is_empty(),
 			"；".join(draw_bad) if not draw_bad.is_empty()
@@ -28568,12 +26334,12 @@ func _ready_gate_self_test() -> void:
 	if own_black_hits == 0 or own_white_hits == 0:
 		own_bad.append("各侧都没凑齐：黑盘%d / 白盘%d" % [own_black_hits, own_white_hits])
 	# 双方同选：盘必须就是那张，主人必须**两色都出现过**（= 照常掷骰），不许报 -1
-	_board_pick = {Stone.BLACK: GameConfig.BOARD_HAT, Stone.WHITE: GameConfig.BOARD_HAT}
+	_board_pick = {Stone.BLACK: GameConfig.BOARD_SNOWFLAKE, Stone.WHITE: GameConfig.BOARD_SNOWFLAKE}
 	var same_b := 0
 	var same_w := 0
 	for i in range(64):
 		var pk2: Dictionary = _draw_net_board()
-		if int(pk2["value"]) != GameConfig.BOARD_HAT:
+		if int(pk2["value"]) != GameConfig.BOARD_SNOWFLAKE:
 			own_bad.append("同选却抽出盘 %d" % int(pk2["value"]))
 		match int(pk2["color"]):
 			Stone.BLACK: same_b += 1
@@ -28841,11 +26607,11 @@ func _net_board_self_test() -> void:
 			n > 0 and board.size() == n and adjacency.size() == n and tile_centers.size() == n,
 			"tiles=%d board=%d adjacency=%d centers=%d" % [
 					n, board.size(), adjacency.size(), tile_centers.size()]])
-	# ---- ② 盘型标记互斥（"只换一半"的典型症状：`_is_snow` 真、`_is_hat` 还留着）----
+	# ---- ② 盘型标记互斥（"只换一半"的典型症状：`_is_snow` 真、`_is_cube` 还留着）----
+	#   ⚰️ 2026-12-02：`_is_hat` 随爱因斯坦盘删除，判据范围收窄到剩下三张盘。
 	checks.append(["② 盘型标记互斥｜雪花盘只许 _is_snow 为真",
-			_is_snow and not _is_cube and not _is_kite and not _is_hat,
-			"snow=%s cube=%s kite=%s hat=%s" % [str(_is_snow), str(_is_cube),
-					str(_is_kite), str(_is_hat)]])
+			_is_snow and not _is_cube and not _is_kite,
+			"snow=%s cube=%s kite=%s" % [str(_is_snow), str(_is_cube), str(_is_kite)]])
 	# ---- ③ 换盘后必须是"空的新局" ----
 	var empties := 0
 	for vid in board.keys():
@@ -28860,21 +26626,8 @@ func _net_board_self_test() -> void:
 	checks.append(["④ 谱头跟着换盘｜_record 的盘型必须等于 GameConfig.board_type",
 			rec_bt == GameConfig.BOARD_SNOWFLAKE,
 			"谱头=%d（期望 %d）" % [rec_bt, GameConfig.BOARD_SNOWFLAKE]])
-	# ---- ⑤ 爱因斯坦也吃三档｜不许被"它的大小由种类决定"那条老规则吞掉 ----
-	# ★ 2026-11-03 之前这里是 `if bid == HAT: board_size = RANDOM`。三档表已经把爱因斯坦写清
-	#   （小 150 / 中 270±12 / 大 310）⇒ 再补那一句的后果是**大档静默变成中档**
-	#   （永远造 270 格的盘），三档在爱因斯坦上等于只有一档，而玩家看不出任何异常。
-	_sized_tier = 2
-	_apply_net_board(GameConfig.BOARD_HAT)
-	var hat_big: int = tiles.size()
-	var hat_size_enum: int = GameConfig.board_size
-	_sized_tier = 0
-	_apply_net_board(GameConfig.BOARD_HAT)
-	var hat_small: int = tiles.size()
-	checks.append(["⑤ 爱因斯坦也吃三档｜大档与小档必须真的差一大截，不许退化成同一档",
-			hat_size_enum == GameConfig.ENHANCED and hat_big > hat_small + 100,
-			"大档 %d 格（size=%d 期望 %d）｜小档 %d 格" % [
-					hat_big, hat_size_enum, GameConfig.ENHANCED, hat_small]])
+	# ---- ⑤ ⚰️ 2026-12-02：原「爱因斯坦也吃三档」判据随该盘整族删除 ----
+	#   它守的是"三档表被老规则（大小由种类决定）吞掉"那个静默退化；盘没了，被测物也就不存在。
 	# ---- ⑥ 换盘必须重抽种子 ----
 	#   ★ 先手动钉一颗**非 0** 的旧种子再换盘：从 0 起步的话，"压根没重抽"与
 	#     "重抽到了 0" 分不开（0 在本工程是"未指定"的哨兵），判据会变成瞎的。
@@ -28999,7 +26752,7 @@ func _net_board_self_test() -> void:
 	var rs_rows: Array[String] = []
 	var rs_small_range: Array = _size_tier_range(0)
 	for bid2 in [GameConfig.BOARD_PENROSE, GameConfig.BOARD_CUBE,
-			GameConfig.BOARD_SNOWFLAKE, GameConfig.BOARD_HAT]:
+			GameConfig.BOARD_SNOWFLAKE]:
 		GameConfig.board_type = bid2
 		GameConfig.board_random_shape = true
 		_sized_tier = 0
@@ -31018,6 +28771,9 @@ var liushui_play_mode := false
 ## true = 白方由**神经网络先验引擎** `YemaAI` 接管（野马档；_ready 从 GameConfig.yema_opponent 读）。
 ## ★ 与上两者平级、互斥。四档（磐石/疾风/流水/野马）里恒只有一档为真。
 var yema_play_mode := false
+## true = 白方由**图神经网络** `TGNAI` 接管（天工档；_ready 从 GameConfig.tgn_opponent 读）。
+## ★ 与上三者平级、互斥。五档（磐石/疾风/流水/野马/天工）里恒只有一档为真。
+var tgn_play_mode := false
 var _xg_rng := RandomNumberGenerator.new()
 
 

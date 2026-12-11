@@ -18,6 +18,12 @@ addons/godotsteam/
 /libgodotsteam.*.dll
 /steam_appid.txt
 
+# 训练/调研工作区（2.5G，含 .pt 与 Python venv），不进版本库
+/bohrium/
+
+# WorkBuddy 会话数据
+/.workbuddy/
+
 # 引擎/系统临时残留
 ~*.TMP
 *.tmp

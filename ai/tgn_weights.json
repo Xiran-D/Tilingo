@@ -1,0 +1,1495 @@
+{
+ "meta": {
+  "gen": 41,
+  "dim": 96,
+  "local_layers": 5,
+  "global_layers": 1,
+  "heads": 4,
+  "board": "penrose_m",
+  "n": 170,
+  "feats": [
+   "own",
+   "opp",
+   "empty",
+   "own_libs",
+   "own_size",
+   "own_atari",
+   "opp_libs",
+   "opp_size",
+   "opp_atari",
+   "mv_libs",
+   "mv_caps",
+   "mv_self_atari",
+   "mv_connect",
+   "mv_ko",
+   "mv_legal",
+   "d_own",
+   "d_opp",
+   "deg",
+   "rim",
+   "d_rim",
+   "radial",
+   "area",
+   "phi16",
+   "phi64",
+   "r1_own",
+   "r1_opp",
+   "r2_own",
+   "r2_opp"
+  ],
+  "globals": [
+   "ply",
+   "empty_frac",
+   "stone_diff",
+   "komi",
+   "side",
+   "own_atari_cnt",
+   "opp_atari_cnt"
+  ],
+  "hist": [
+   {
+    "gen": 0,
+    "sp_sec": 231.1,
+    "tr_sec": 7.5,
+    "prior_eps": 0.6,
+    "positions": 16000,
+    "top1": 0.2135,
+    "games": 96,
+    "ply_mean": 210.34375,
+    "ply_max": 305,
+    "black_win": 43,
+    "white_win": 47,
+    "draw": 6,
+    "L_loss": 4.3008,
+    "L_pol": 3.3573,
+    "L_val": 0.7487,
+    "L_own": 0.6496,
+    "L_steps": 32000
+   },
+   {
+    "gen": 1,
+    "sp_sec": 150.6,
+    "tr_sec": 7.0,
+    "prior_eps": 0.585,
+    "positions": 16000,
+    "top1": 0.276,
+    "games": 96,
+    "ply_mean": 211.42708333333334,
+    "ply_max": 351,
+    "black_win": 61,
+    "white_win": 34,
+    "draw": 1,
+    "L_loss": 3.8988,
+    "L_pol": 3.1547,
+    "L_val": 0.5892,
+    "L_own": 0.5167,
+    "L_steps": 32000
+   },
+   {
+    "gen": 2,
+    "sp_sec": 164.1,
+    "tr_sec": 7.0,
+    "prior_eps": 0.57,
+    "positions": 16000,
+    "top1": 0.3177,
+    "games": 96,
+    "ply_mean": 214.36458333333334,
+    "ply_max": 316,
+    "black_win": 59,
+    "white_win": 37,
+    "draw": 0,
+    "L_loss": 3.7477,
+    "L_pol": 3.0686,
+    "L_val": 0.5283,
+    "L_own": 0.5027,
+    "L_steps": 32000
+   },
+   {
+    "gen": 3,
+    "sp_sec": 184.5,
+    "tr_sec": 7.0,
+    "prior_eps": 0.555,
+    "positions": 16000,
+    "top1": 0.3724,
+    "games": 96,
+    "ply_mean": 201.53125,
+    "ply_max": 327,
+    "black_win": 70,
+    "white_win": 23,
+    "draw": 3,
+    "L_loss": 3.547,
+    "L_pol": 2.9518,
+    "L_val": 0.4558,
+    "L_own": 0.4648,
+    "L_steps": 32000
+   },
+   {
+    "gen": 4,
+    "sp_sec": 146.1,
+    "tr_sec": 6.9,
+    "prior_eps": 0.54,
+    "positions": 16000,
+    "top1": 0.4062,
+    "games": 96,
+    "ply_mean": 211.76041666666666,
+    "ply_max": 343,
+    "black_win": 65,
+    "white_win": 29,
+    "draw": 2,
+    "L_loss": 3.4113,
+    "L_pol": 2.868,
+    "L_val": 0.4121,
+    "L_own": 0.4371,
+    "L_steps": 32000
+   },
+   {
+    "gen": 5,
+    "sp_sec": 177.6,
+    "tr_sec": 6.9,
+    "prior_eps": 0.525,
+    "positions": 16000,
+    "top1": 0.4271,
+    "games": 96,
+    "ply_mean": 206.96875,
+    "ply_max": 341,
+    "black_win": 55,
+    "white_win": 40,
+    "draw": 1,
+    "L_loss": 3.3247,
+    "L_pol": 2.7991,
+    "L_val": 0.3991,
+    "L_own": 0.4216,
+    "L_steps": 32000
+   },
+   {
+    "gen": 6,
+    "sp_sec": 152.6,
+    "tr_sec": 6.9,
+    "prior_eps": 0.51,
+    "positions": 16000,
+    "top1": 0.4792,
+    "games": 96,
+    "ply_mean": 212.17708333333334,
+    "ply_max": 337,
+    "black_win": 65,
+    "white_win": 29,
+    "draw": 2,
+    "L_loss": 3.1061,
+    "L_pol": 2.6656,
+    "L_val": 0.3226,
+    "L_own": 0.393,
+    "L_steps": 32000
+   },
+   {
+    "gen": 7,
+    "sp_sec": 109.1,
+    "tr_sec": 6.9,
+    "prior_eps": 0.495,
+    "positions": 16000,
+    "top1": 0.5234,
+    "games": 96,
+    "ply_mean": 193.875,
+    "ply_max": 257,
+    "black_win": 46,
+    "white_win": 50,
+    "draw": 0,
+    "L_loss": 2.9031,
+    "L_pol": 2.5206,
+    "L_val": 0.2816,
+    "L_own": 0.3367,
+    "L_steps": 32000
+   },
+   {
+    "gen": 8,
+    "sp_sec": 100.7,
+    "tr_sec": 6.8,
+    "prior_eps": 0.48,
+    "positions": 16000,
+    "top1": 0.5234,
+    "games": 96,
+    "ply_mean": 182.97916666666666,
+    "ply_max": 268,
+    "black_win": 45,
+    "white_win": 51,
+    "draw": 0,
+    "L_loss": 2.7831,
+    "L_pol": 2.4275,
+    "L_val": 0.2665,
+    "L_own": 0.297,
+    "L_steps": 32000
+   },
+   {
+    "gen": 9,
+    "sp_sec": 117.1,
+    "tr_sec": 6.8,
+    "prior_eps": 0.465,
+    "positions": 16000,
+    "top1": 0.5391,
+    "games": 96,
+    "ply_mean": 189.52083333333334,
+    "ply_max": 329,
+    "black_win": 50,
+    "white_win": 43,
+    "draw": 3,
+    "L_loss": 2.6851,
+    "L_pol": 2.3504,
+    "L_val": 0.2545,
+    "L_own": 0.2671,
+    "L_steps": 32000
+   },
+   {
+    "gen": 10,
+    "sp_sec": 221.4,
+    "tr_sec": 6.8,
+    "prior_eps": 0.45,
+    "positions": 16000,
+    "top1": 0.5547,
+    "games": 96,
+    "ply_mean": 190.83333333333334,
+    "ply_max": 335,
+    "black_win": 61,
+    "white_win": 33,
+    "draw": 2,
+    "L_loss": 2.6352,
+    "L_pol": 2.2905,
+    "L_val": 0.2685,
+    "L_own": 0.254,
+    "L_steps": 32000
+   },
+   {
+    "gen": 11,
+    "sp_sec": 163.5,
+    "tr_sec": 6.8,
+    "prior_eps": 0.435,
+    "positions": 16000,
+    "top1": 0.6458,
+    "games": 96,
+    "ply_mean": 187.57291666666666,
+    "ply_max": 346,
+    "black_win": 57,
+    "white_win": 37,
+    "draw": 2,
+    "L_loss": 2.542,
+    "L_pol": 2.2145,
+    "L_val": 0.2604,
+    "L_own": 0.2238,
+    "L_steps": 32000
+   },
+   {
+    "gen": 12,
+    "sp_sec": 228.3,
+    "tr_sec": 6.8,
+    "prior_eps": 0.42,
+    "positions": 16000,
+    "top1": 0.599,
+    "games": 96,
+    "ply_mean": 220.19791666666666,
+    "ply_max": 343,
+    "black_win": 58,
+    "white_win": 33,
+    "draw": 5,
+    "L_loss": 2.4346,
+    "L_pol": 2.1204,
+    "L_val": 0.2505,
+    "L_own": 0.2123,
+    "L_steps": 32000
+   },
+   {
+    "gen": 13,
+    "sp_sec": 170.4,
+    "tr_sec": 6.8,
+    "prior_eps": 0.405,
+    "positions": 16000,
+    "top1": 0.6302,
+    "games": 96,
+    "ply_mean": 201.73958333333334,
+    "ply_max": 353,
+    "black_win": 59,
+    "white_win": 34,
+    "draw": 3,
+    "L_loss": 2.3969,
+    "L_pol": 2.0626,
+    "L_val": 0.2647,
+    "L_own": 0.2319,
+    "L_steps": 32000
+   },
+   {
+    "gen": 14,
+    "sp_sec": 156.5,
+    "tr_sec": 6.9,
+    "prior_eps": 0.39,
+    "positions": 16000,
+    "top1": 0.6641,
+    "games": 96,
+    "ply_mean": 198.71875,
+    "ply_max": 339,
+    "black_win": 63,
+    "white_win": 30,
+    "draw": 3,
+    "L_loss": 2.3294,
+    "L_pol": 2.0342,
+    "L_val": 0.2276,
+    "L_own": 0.2254,
+    "L_steps": 32000
+   },
+   {
+    "gen": 15,
+    "sp_sec": 148.1,
+    "tr_sec": 6.8,
+    "prior_eps": 0.375,
+    "positions": 16000,
+    "top1": 0.6589,
+    "games": 96,
+    "ply_mean": 226.3125,
+    "ply_max": 345,
+    "black_win": 54,
+    "white_win": 41,
+    "draw": 1,
+    "L_loss": 2.1988,
+    "L_pol": 1.93,
+    "L_val": 0.1937,
+    "L_own": 0.2504,
+    "L_steps": 32000
+   },
+   {
+    "gen": 16,
+    "sp_sec": 200.9,
+    "tr_sec": 6.8,
+    "prior_eps": 0.36,
+    "positions": 16000,
+    "top1": 0.724,
+    "games": 96,
+    "ply_mean": 198.89583333333334,
+    "ply_max": 349,
+    "black_win": 46,
+    "white_win": 47,
+    "draw": 3,
+    "L_loss": 2.0907,
+    "L_pol": 1.8413,
+    "L_val": 0.174,
+    "L_own": 0.2512,
+    "L_steps": 32000
+   },
+   {
+    "gen": 17,
+    "sp_sec": 157.6,
+    "tr_sec": 6.8,
+    "prior_eps": 0.345,
+    "positions": 16000,
+    "top1": 0.7682,
+    "games": 96,
+    "ply_mean": 199.58333333333334,
+    "ply_max": 342,
+    "black_win": 55,
+    "white_win": 40,
+    "draw": 1,
+    "L_loss": 2.0247,
+    "L_pol": 1.7766,
+    "L_val": 0.1712,
+    "L_own": 0.2562,
+    "L_steps": 32000
+   },
+   {
+    "gen": 18,
+    "sp_sec": 228.5,
+    "tr_sec": 6.8,
+    "prior_eps": 0.33,
+    "positions": 16000,
+    "top1": 0.7396,
+    "games": 96,
+    "ply_mean": 205.23958333333334,
+    "ply_max": 345,
+    "black_win": 68,
+    "white_win": 27,
+    "draw": 1,
+    "L_loss": 1.9604,
+    "L_pol": 1.7223,
+    "L_val": 0.1634,
+    "L_own": 0.2489,
+    "L_steps": 32000
+   },
+   {
+    "gen": 19,
+    "sp_sec": 128.6,
+    "tr_sec": 6.8,
+    "prior_eps": 0.315,
+    "positions": 16000,
+    "top1": 0.7865,
+    "games": 96,
+    "ply_mean": 184.59375,
+    "ply_max": 343,
+    "black_win": 64,
+    "white_win": 27,
+    "draw": 5,
+    "L_loss": 1.8708,
+    "L_pol": 1.6515,
+    "L_val": 0.1522,
+    "L_own": 0.2234,
+    "L_steps": 32000
+   },
+   {
+    "gen": 20,
+    "sp_sec": 103.5,
+    "tr_sec": 6.8,
+    "prior_eps": 0.3,
+    "positions": 16000,
+    "top1": 0.7656,
+    "games": 96,
+    "ply_mean": 183.55208333333334,
+    "ply_max": 241,
+    "black_win": 58,
+    "white_win": 35,
+    "draw": 3,
+    "L_loss": 1.777,
+    "L_pol": 1.5578,
+    "L_val": 0.1562,
+    "L_own": 0.2097,
+    "L_steps": 32000
+   },
+   {
+    "gen": 21,
+    "sp_sec": 96.8,
+    "tr_sec": 6.8,
+    "prior_eps": 0.285,
+    "positions": 16000,
+    "top1": 0.8021,
+    "games": 96,
+    "ply_mean": 179.27083333333334,
+    "ply_max": 215,
+    "black_win": 60,
+    "white_win": 36,
+    "draw": 0,
+    "L_loss": 1.7126,
+    "L_pol": 1.4896,
+    "L_val": 0.1724,
+    "L_own": 0.1689,
+    "L_steps": 32000
+   },
+   {
+    "gen": 22,
+    "sp_sec": 1527.7,
+    "tr_sec": 174.6,
+    "prior_eps": 0.27,
+    "positions": 4794,
+    "top1": 0.8646,
+    "games": 20,
+    "ply_mean": 239.7,
+    "ply_max": 341,
+    "black_win": 13,
+    "white_win": 7,
+    "draw": 0,
+    "L_loss": 1.524,
+    "L_pol": 1.285,
+    "L_val": 0.1078,
+    "L_own": 0.4373,
+    "L_steps": 9588
+   },
+   {
+    "gen": 23,
+    "sp_sec": 759.8,
+    "tr_sec": 54.2,
+    "prior_eps": 0.255,
+    "positions": 7682,
+    "top1": 0.8594,
+    "games": 32,
+    "ply_mean": 240.0625,
+    "ply_max": 339,
+    "black_win": 20,
+    "white_win": 12,
+    "draw": 0,
+    "L_loss": 1.3285,
+    "L_pol": 0.9884,
+    "L_val": 0.2516,
+    "L_own": 0.2953,
+    "L_steps": 15364
+   },
+   {
+    "gen": 24,
+    "sp_sec": 512.1,
+    "tr_sec": 109.4,
+    "prior_eps": 0.24,
+    "positions": 15771,
+    "top1": 0.8802,
+    "games": 32,
+    "ply_mean": 252.78125,
+    "ply_max": 347,
+    "black_win": 21,
+    "white_win": 10,
+    "draw": 1,
+    "L_loss": 1.0369,
+    "L_pol": 0.8584,
+    "L_val": 0.0997,
+    "L_own": 0.263,
+    "L_steps": 31542
+   },
+   {
+    "gen": 25,
+    "sp_sec": 736.8,
+    "tr_sec": 139.7,
+    "prior_eps": 0.225,
+    "positions": 20000,
+    "top1": 0.9036,
+    "games": 32,
+    "ply_mean": 249.65625,
+    "ply_max": 345,
+    "black_win": 27,
+    "white_win": 5,
+    "draw": 0,
+    "L_loss": 0.9344,
+    "L_pol": 0.7849,
+    "L_val": 0.0778,
+    "L_own": 0.239,
+    "L_steps": 40000
+   },
+   {
+    "gen": 26,
+    "sp_sec": 694.5,
+    "tr_sec": 138.7,
+    "prior_eps": 0.21,
+    "positions": 20000,
+    "top1": 0.9062,
+    "games": 32,
+    "ply_mean": 235.625,
+    "ply_max": 349,
+    "black_win": 18,
+    "white_win": 14,
+    "draw": 0,
+    "L_loss": 0.9178,
+    "L_pol": 0.7512,
+    "L_val": 0.097,
+    "L_own": 0.232,
+    "L_steps": 40000
+   },
+   {
+    "gen": 27,
+    "sp_sec": 656.6,
+    "tr_sec": 52.8,
+    "prior_eps": 0.195,
+    "positions": 7144,
+    "top1": 0.9375,
+    "games": 32,
+    "ply_mean": 223.25,
+    "ply_max": 341,
+    "black_win": 23,
+    "white_win": 9,
+    "draw": 0,
+    "L_loss": 0.7677,
+    "L_pol": 0.5882,
+    "L_val": 0.0963,
+    "L_own": 0.2774,
+    "L_steps": 14288
+   },
+   {
+    "gen": 28,
+    "sp_sec": 459.2,
+    "tr_sec": 116.0,
+    "prior_eps": 0.18,
+    "positions": 13331,
+    "top1": 0.9062,
+    "games": 32,
+    "ply_mean": 193.34375,
+    "ply_max": 339,
+    "black_win": 23,
+    "white_win": 9,
+    "draw": 0,
+    "L_loss": 0.6674,
+    "L_pol": 0.5549,
+    "L_val": 0.0544,
+    "L_own": 0.1938,
+    "L_steps": 26662
+   },
+   {
+    "gen": 29,
+    "sp_sec": 571.0,
+    "tr_sec": 180.7,
+    "prior_eps": 0.165,
+    "positions": 19593,
+    "top1": 0.8906,
+    "games": 32,
+    "ply_mean": 195.6875,
+    "ply_max": 337,
+    "black_win": 24,
+    "white_win": 8,
+    "draw": 0,
+    "L_loss": 0.6283,
+    "L_pol": 0.5361,
+    "L_val": 0.0386,
+    "L_own": 0.1787,
+    "L_steps": 39186
+   },
+   {
+    "gen": 30,
+    "sp_sec": 747.5,
+    "tr_sec": 178.1,
+    "prior_eps": 0.15,
+    "positions": 20000,
+    "top1": 0.8906,
+    "games": 32,
+    "ply_mean": 213.28125,
+    "ply_max": 337,
+    "black_win": 24,
+    "white_win": 8,
+    "draw": 0,
+    "L_loss": 0.6446,
+    "L_pol": 0.544,
+    "L_val": 0.0457,
+    "L_own": 0.1828,
+    "L_steps": 40000
+   },
+   {
+    "gen": 31,
+    "sp_sec": 877.3,
+    "tr_sec": 138.6,
+    "prior_eps": 0.135,
+    "positions": 20000,
+    "top1": 0.9115,
+    "games": 32,
+    "ply_mean": 216.28125,
+    "ply_max": 342,
+    "black_win": 20,
+    "white_win": 12,
+    "draw": 0,
+    "L_loss": 0.6441,
+    "L_pol": 0.5382,
+    "L_val": 0.0461,
+    "L_own": 0.1993,
+    "L_steps": 40000
+   },
+   {
+    "gen": 32,
+    "sp_sec": 911.9,
+    "tr_sec": 140.9,
+    "prior_eps": 0.12,
+    "positions": 20000,
+    "top1": 0.888,
+    "games": 32,
+    "ply_mean": 213.625,
+    "ply_max": 338,
+    "black_win": 20,
+    "white_win": 12,
+    "draw": 0,
+    "L_loss": 0.6597,
+    "L_pol": 0.5326,
+    "L_val": 0.0655,
+    "L_own": 0.2051,
+    "L_steps": 40000
+   },
+   {
+    "gen": 33,
+    "sp_sec": 902.2,
+    "tr_sec": 44.6,
+    "prior_eps": 0.105,
+    "positions": 5979,
+    "top1": 0.9635,
+    "games": 32,
+    "ply_mean": 186.84375,
+    "ply_max": 203,
+    "black_win": 23,
+    "white_win": 9,
+    "draw": 0,
+    "L_loss": 0.3713,
+    "L_pol": 0.3328,
+    "L_val": 0.0249,
+    "L_own": 0.0452,
+    "L_steps": 11958
+   },
+   {
+    "gen": 34,
+    "sp_sec": 860.0,
+    "tr_sec": 87.3,
+    "prior_eps": 0.09,
+    "positions": 11842,
+    "top1": 0.9479,
+    "games": 32,
+    "ply_mean": 183.21875,
+    "ply_max": 201,
+    "black_win": 21,
+    "white_win": 11,
+    "draw": 0,
+    "L_loss": 0.3551,
+    "L_pol": 0.3045,
+    "L_val": 0.0382,
+    "L_own": 0.0413,
+    "L_steps": 23684
+   },
+   {
+    "gen": 35,
+    "sp_sec": 1255.0,
+    "tr_sec": 42.5,
+    "prior_eps": 0.075,
+    "positions": 6032,
+    "top1": 0.9792,
+    "games": 32,
+    "ply_mean": 188.5,
+    "ply_max": 338,
+    "black_win": 21,
+    "white_win": 11,
+    "draw": 0,
+    "L_loss": 0.296,
+    "L_pol": 0.2344,
+    "L_val": 0.0425,
+    "L_own": 0.0636,
+    "L_steps": 12064
+   },
+   {
+    "gen": 36,
+    "sp_sec": 1087.6,
+    "tr_sec": 86.3,
+    "prior_eps": 0.06,
+    "positions": 12090,
+    "top1": 0.974,
+    "games": 32,
+    "ply_mean": 189.3125,
+    "ply_max": 272,
+    "black_win": 23,
+    "white_win": 9,
+    "draw": 0,
+    "L_loss": 0.2711,
+    "L_pol": 0.2174,
+    "L_val": 0.0372,
+    "L_own": 0.055,
+    "L_steps": 24180
+   },
+   {
+    "gen": 37,
+    "sp_sec": 1726.6,
+    "tr_sec": 49.3,
+    "prior_eps": 0.045,
+    "positions": 6630,
+    "top1": 0.9062,
+    "games": 32,
+    "ply_mean": 207.1875,
+    "ply_max": 362,
+    "black_win": 22,
+    "white_win": 10,
+    "draw": 0,
+    "L_loss": 0.7219,
+    "L_pol": 0.4512,
+    "L_val": 0.2088,
+    "L_own": 0.202,
+    "L_eye": 0.0027,
+    "L_steps": 13260
+   },
+   {
+    "gen": 38,
+    "sp_sec": 894.6,
+    "tr_sec": 91.5,
+    "prior_eps": 0.03,
+    "positions": 12475,
+    "top1": 0.9271,
+    "games": 32,
+    "ply_mean": 182.65625,
+    "ply_max": 211,
+    "black_win": 24,
+    "white_win": 8,
+    "draw": 0,
+    "L_loss": 0.6022,
+    "L_pol": 0.3414,
+    "L_val": 0.2198,
+    "L_own": 0.1362,
+    "L_eye": 0.0004,
+    "L_steps": 24950
+   },
+   {
+    "gen": 39,
+    "sp_sec": 3510.8,
+    "tr_sec": 55.1,
+    "prior_eps": 0.015,
+    "positions": 11582,
+    "top1": 0.9766,
+    "games": 64,
+    "ply_mean": 180.96875,
+    "ply_max": 210,
+    "black_win": 47,
+    "white_win": 17,
+    "draw": 0,
+    "L_loss": 0.308,
+    "L_pol": 0.1809,
+    "L_val": 0.1043,
+    "L_own": 0.0759,
+    "L_eye": 0.0,
+    "L_steps": 23164
+   },
+   {
+    "gen": 40,
+    "sp_sec": 3712.5,
+    "tr_sec": 70.9,
+    "prior_eps": 0.0,
+    "positions": 13035,
+    "top1": 0.9766,
+    "games": 64,
+    "ply_mean": 203.671875,
+    "ply_max": 214,
+    "black_win": 49,
+    "white_win": 15,
+    "draw": 0,
+    "L_loss": 0.2856,
+    "L_pol": 0.1868,
+    "L_val": 0.0768,
+    "L_own": 0.073,
+    "L_eye": 0.0001,
+    "L_steps": 26070
+   }
+  ],
+  "prior_eps": 0.0,
+  "prior_temp": 6.0
+ },
+ "n_floats": 471486,
+ "index": {
+  "ginp.bias": {
+   "offset": 0,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "ginp.weight": {
+   "offset": 96,
+   "n": 672,
+   "shape": [
+    96,
+    7
+   ]
+  },
+  "globals.0.f1.bias": {
+   "offset": 768,
+   "n": 192,
+   "shape": [
+    192
+   ]
+  },
+  "globals.0.f1.weight": {
+   "offset": 960,
+   "n": 18432,
+   "shape": [
+    192,
+    96
+   ]
+  },
+  "globals.0.f2.bias": {
+   "offset": 19392,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "globals.0.f2.weight": {
+   "offset": 19488,
+   "n": 18432,
+   "shape": [
+    96,
+    192
+   ]
+  },
+  "globals.0.hop_bias": {
+   "offset": 37920,
+   "n": 26,
+   "shape": [
+    2,
+    13
+   ]
+  },
+  "globals.0.n1.bias": {
+   "offset": 37946,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "globals.0.n1.weight": {
+   "offset": 38042,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "globals.0.n2.bias": {
+   "offset": 38138,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "globals.0.n2.weight": {
+   "offset": 38234,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "globals.0.o.bias": {
+   "offset": 38330,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "globals.0.o.weight": {
+   "offset": 38426,
+   "n": 9216,
+   "shape": [
+    96,
+    96
+   ]
+  },
+  "globals.0.qkv.bias": {
+   "offset": 47642,
+   "n": 288,
+   "shape": [
+    288
+   ]
+  },
+  "globals.0.qkv.weight": {
+   "offset": 47930,
+   "n": 27648,
+   "shape": [
+    288,
+    96
+   ]
+  },
+  "inp.bias": {
+   "offset": 75578,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "inp.weight": {
+   "offset": 75674,
+   "n": 2688,
+   "shape": [
+    96,
+    28
+   ]
+  },
+  "locals.0.f1.bias": {
+   "offset": 78362,
+   "n": 192,
+   "shape": [
+    192
+   ]
+  },
+  "locals.0.f1.weight": {
+   "offset": 78554,
+   "n": 18432,
+   "shape": [
+    192,
+    96
+   ]
+  },
+  "locals.0.f2.bias": {
+   "offset": 96986,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.0.f2.weight": {
+   "offset": 97082,
+   "n": 18432,
+   "shape": [
+    96,
+    192
+   ]
+  },
+  "locals.0.n1.bias": {
+   "offset": 115514,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.0.n1.weight": {
+   "offset": 115610,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.0.n2.bias": {
+   "offset": 115706,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.0.n2.weight": {
+   "offset": 115802,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.0.o.bias": {
+   "offset": 115898,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.0.o.weight": {
+   "offset": 115994,
+   "n": 9216,
+   "shape": [
+    96,
+    96
+   ]
+  },
+  "locals.0.qkv.bias": {
+   "offset": 125210,
+   "n": 288,
+   "shape": [
+    288
+   ]
+  },
+  "locals.0.qkv.weight": {
+   "offset": 125498,
+   "n": 27648,
+   "shape": [
+    288,
+    96
+   ]
+  },
+  "locals.1.f1.bias": {
+   "offset": 153146,
+   "n": 192,
+   "shape": [
+    192
+   ]
+  },
+  "locals.1.f1.weight": {
+   "offset": 153338,
+   "n": 18432,
+   "shape": [
+    192,
+    96
+   ]
+  },
+  "locals.1.f2.bias": {
+   "offset": 171770,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.1.f2.weight": {
+   "offset": 171866,
+   "n": 18432,
+   "shape": [
+    96,
+    192
+   ]
+  },
+  "locals.1.n1.bias": {
+   "offset": 190298,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.1.n1.weight": {
+   "offset": 190394,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.1.n2.bias": {
+   "offset": 190490,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.1.n2.weight": {
+   "offset": 190586,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.1.o.bias": {
+   "offset": 190682,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.1.o.weight": {
+   "offset": 190778,
+   "n": 9216,
+   "shape": [
+    96,
+    96
+   ]
+  },
+  "locals.1.qkv.bias": {
+   "offset": 199994,
+   "n": 288,
+   "shape": [
+    288
+   ]
+  },
+  "locals.1.qkv.weight": {
+   "offset": 200282,
+   "n": 27648,
+   "shape": [
+    288,
+    96
+   ]
+  },
+  "locals.2.f1.bias": {
+   "offset": 227930,
+   "n": 192,
+   "shape": [
+    192
+   ]
+  },
+  "locals.2.f1.weight": {
+   "offset": 228122,
+   "n": 18432,
+   "shape": [
+    192,
+    96
+   ]
+  },
+  "locals.2.f2.bias": {
+   "offset": 246554,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.2.f2.weight": {
+   "offset": 246650,
+   "n": 18432,
+   "shape": [
+    96,
+    192
+   ]
+  },
+  "locals.2.n1.bias": {
+   "offset": 265082,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.2.n1.weight": {
+   "offset": 265178,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.2.n2.bias": {
+   "offset": 265274,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.2.n2.weight": {
+   "offset": 265370,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.2.o.bias": {
+   "offset": 265466,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.2.o.weight": {
+   "offset": 265562,
+   "n": 9216,
+   "shape": [
+    96,
+    96
+   ]
+  },
+  "locals.2.qkv.bias": {
+   "offset": 274778,
+   "n": 288,
+   "shape": [
+    288
+   ]
+  },
+  "locals.2.qkv.weight": {
+   "offset": 275066,
+   "n": 27648,
+   "shape": [
+    288,
+    96
+   ]
+  },
+  "locals.3.f1.bias": {
+   "offset": 302714,
+   "n": 192,
+   "shape": [
+    192
+   ]
+  },
+  "locals.3.f1.weight": {
+   "offset": 302906,
+   "n": 18432,
+   "shape": [
+    192,
+    96
+   ]
+  },
+  "locals.3.f2.bias": {
+   "offset": 321338,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.3.f2.weight": {
+   "offset": 321434,
+   "n": 18432,
+   "shape": [
+    96,
+    192
+   ]
+  },
+  "locals.3.n1.bias": {
+   "offset": 339866,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.3.n1.weight": {
+   "offset": 339962,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.3.n2.bias": {
+   "offset": 340058,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.3.n2.weight": {
+   "offset": 340154,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.3.o.bias": {
+   "offset": 340250,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.3.o.weight": {
+   "offset": 340346,
+   "n": 9216,
+   "shape": [
+    96,
+    96
+   ]
+  },
+  "locals.3.qkv.bias": {
+   "offset": 349562,
+   "n": 288,
+   "shape": [
+    288
+   ]
+  },
+  "locals.3.qkv.weight": {
+   "offset": 349850,
+   "n": 27648,
+   "shape": [
+    288,
+    96
+   ]
+  },
+  "locals.4.f1.bias": {
+   "offset": 377498,
+   "n": 192,
+   "shape": [
+    192
+   ]
+  },
+  "locals.4.f1.weight": {
+   "offset": 377690,
+   "n": 18432,
+   "shape": [
+    192,
+    96
+   ]
+  },
+  "locals.4.f2.bias": {
+   "offset": 396122,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.4.f2.weight": {
+   "offset": 396218,
+   "n": 18432,
+   "shape": [
+    96,
+    192
+   ]
+  },
+  "locals.4.n1.bias": {
+   "offset": 414650,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.4.n1.weight": {
+   "offset": 414746,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.4.n2.bias": {
+   "offset": 414842,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.4.n2.weight": {
+   "offset": 414938,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.4.o.bias": {
+   "offset": 415034,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "locals.4.o.weight": {
+   "offset": 415130,
+   "n": 9216,
+   "shape": [
+    96,
+    96
+   ]
+  },
+  "locals.4.qkv.bias": {
+   "offset": 424346,
+   "n": 288,
+   "shape": [
+    288
+   ]
+  },
+  "locals.4.qkv.weight": {
+   "offset": 424634,
+   "n": 27648,
+   "shape": [
+    288,
+    96
+   ]
+  },
+  "norm.bias": {
+   "offset": 452282,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "norm.weight": {
+   "offset": 452378,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "own.bias": {
+   "offset": 452474,
+   "n": 1,
+   "shape": [
+    1
+   ]
+  },
+  "own.weight": {
+   "offset": 452475,
+   "n": 96,
+   "shape": [
+    1,
+    96
+   ]
+  },
+  "pass_head.bias": {
+   "offset": 452571,
+   "n": 1,
+   "shape": [
+    1
+   ]
+  },
+  "pass_head.weight": {
+   "offset": 452572,
+   "n": 192,
+   "shape": [
+    1,
+    192
+   ]
+  },
+  "pol.bias": {
+   "offset": 452764,
+   "n": 1,
+   "shape": [
+    1
+   ]
+  },
+  "pol.weight": {
+   "offset": 452765,
+   "n": 96,
+   "shape": [
+    1,
+    96
+   ]
+  },
+  "val1.bias": {
+   "offset": 452861,
+   "n": 96,
+   "shape": [
+    96
+   ]
+  },
+  "val1.weight": {
+   "offset": 452957,
+   "n": 18432,
+   "shape": [
+    96,
+    192
+   ]
+  },
+  "val2.bias": {
+   "offset": 471389,
+   "n": 1,
+   "shape": [
+    1
+   ]
+  },
+  "val2.weight": {
+   "offset": 471390,
+   "n": 96,
+   "shape": [
+    1,
+    96
+   ]
+  }
+ }
+}

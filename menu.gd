@@ -158,6 +158,14 @@ const MODE_LIUSHUI: int = 101
 ## ★ 「野马」与「流水」的区别只在**先验从哪来**：流水是渗流（离散调和测度），
 ##   野马是神经网络（17 维点级特征 + 手上这点权重）+ 磐石搜索读深。
 const MODE_YEMA: int = 102
+## 「天工」档（2026-12-01）：白方由**图神经网络** `TGNAI`（`ai_engine_tgn.gd`）接管。
+## ★ 与前几档**同构的并列取值**，不是 `VS_AI` 的子档（理由全部照抄 `MODE_XGAI` 那一段）：
+##   · **永不写进 `GameConfig.mode`**（折叠点仍只有 `_sel_mode_for_config()` 一处，
+##     天工 ⇒ VS_AI）；下发标记走 `GameConfig.tgn_opponent`；
+##   · **持久化复用 `xg` 字段**（0=磐石 / 1=疾风 / 2=流水 / 3=野马 / **4=天工**）。
+## ★ 与前三档的本质区别：它的前向**在本进程内**（纯 GDScript，权重 `res://ai/tgn_weights.*`），
+##   零外部服务 —— 这也是"选得到、下得动"的前提。
+const MODE_TGN: int = 103
 
 # ⚰️ 2026-11-09 墓碑（名字不许回收）：这里原有联机**两档**常量
 #   `NET_INVITE`（好友联机）/ `NET_LOBBY`（公开大厅）与 `DUEL_TAB_ORDER`。
@@ -187,31 +195,26 @@ const BOARD_PENROSE: int = GameConfig.BOARD_PENROSE   # 彭罗斯密铺（非周
 const BOARD_CUBE: int = GameConfig.BOARD_CUBE         # 立方体棋盘：3 块菱形拼正六边形、六边形排成蜂窝
 const BOARD_KITE: int = GameConfig.BOARD_KITE         # 筝形棋盘：3 块筝形钝角相对拼等边三角形、三角形密铺
 const BOARD_SNOWFLAKE: int = GameConfig.BOARD_SNOWFLAKE   # 雪花棋盘：Ammann-Beenker 密铺（45° 菱形 + 正方形桥）
-const BOARD_HAT: int = GameConfig.BOARD_HAT             # 爱因斯坦棋盘（帽子家族：帽子/海龟/幽灵）——非周期单瓦片密铺，13 条有效边
 # GameConfig.BOARD_GRID(1) = 经典 19×19 网格盘，2026-09-15 下线（AI 位置先验对它系统性不利），
 # 编号不再复用 —— 详见 game_config.gd 的注释。
 
-## 爱因斯坦（帽子家族）的瓦片种类。**2026-11-09 起只剩海龟一项**（用户：三种盘图相同，留一种就够）。
-## ★ 表留着（不是残渣）：① 名字真源 `hat_kind_label()`；② 自检能断言「表里只剩一项」——
-##   谁把另两档加回菜单，判据当场红；③ 落盘字段 `hat_kind` 仍要一个合法收口值。
-## ⚠️ 生成器没动：`HAT_HAT` / `HAT_SPECTRE` 仍在 `GameConfig` 里，`--hatkind=` / 旧棋谱照样能生成。
-## ★ 2026-09-23：清单搬到了 `MenuModel`（两个菜单共用**同一份**数据层，见该文件头注释）。
-## 这里保留同名常量**别名**，让本文件原有的引用一行都不用改 ——
-## 数据只有一份、名字不变，这比"全量改名"安全得多（改名要动几十处，漏一处就是静默错位）。
+## ⚰️ 2026-12-02 墓碑（名字不许回收）：这里原有 `BOARD_HAT` 别名、`HAT_KINDS`（海龟一种）、
+##   `_sel_hatkind` 与 `hat_kind_label()`。爱因斯坦盘（帽子家族）整族下线 ⇒ 全部删除。
+##   `GameConfig.BOARD_HAT` 仍留着当**墓碑编号**（不许复用），旧配置里的 `board=5` 会被
+##   `MenuModel.board_id_valid()` 判无效 ⇒ 整份作废退回默认盘。
 const BOARD_KINDS: Array = MenuModel.BOARD_KINDS
-const HAT_KINDS: Array = MenuModel.HAT_KINDS
 
 ## 棋盘清单的**说明**保留在这里（清单本身在 `MenuModel.BOARD_KINDS`）：
-## ★★ 2026-11-09 最终形态 —— **8 个下拉选项**，不是瓷砖、也不是循环行：
-##   · 彭罗斯 / 彭罗斯随机 / 立方体 / 立方体随机 / 筝形 / 雪花 / 雪花随机 / 爱因斯坦；
+## ★★ 2026-12-02 最终形态 —— **10 个下拉选项**（数目以 `MenuModel.BOARD_KINDS.size()` 为准，
+##   别在这段注释里数，数错过），不是瓷砖、也不是循环行：
+##   · 彭罗斯 / 彭罗斯随机 / 立方体 / 立方体随机 / 筝形 / 雪花 / 雪花随机 / 七曜 / 七曜随机 / 向日葵；
 ##   · 「XX随机」= 同一格数档下**形状随机**（`GameConfig.board_random_shape`），格数仍由
 ##     小/中/大三档决定 —— 与"随机盘型/随机档"都不是一回事，见 `GameConfig.board_random_shape` 的注；
-##   · **筝形没有随机版**（生成器不支持）；**爱因斯坦那一项本身就是随机项**（每局现场长不同形状），
-##     所以它同时占掉"固定 + 随机"两格 ⇒ 仍是 8 项而不是 9 项；**没有**「爱因斯坦随机」这个别名项
-##     （11-07 用户裁决删别名，11-09 二次确认：它本来就是随机的，再加"随机"是重复）；
+##   · **筝形没有随机版**（生成器不支持）；**向日葵只有固定一项**（用户 11-27 裁决）。
 ##   · 占位项（`敬请期待①②`）**整族删除** —— 它们只为撑满旧的循环行周期。
-## 二级行恒为大小三档（9×9 / 13×13 / 19×19）：爱因斯坦的「种类」行 2026-11-09 整行删除，
-## 于是全菜单不再有"同一个 group 承载两种含义"那种结构。
+## ⚰️ 2026-12-02：「爱因斯坦」项随该盘（帽子家族）整族下线 —— 原 8 项变 10 项又回到 9 项，
+##   具体数目以 `MenuModel.BOARD_KINDS.size()` 为准，**别在这段注释里数**（数错过）。
+## 二级行恒为大小三档（9×9 / 13×13 / 19×19），全菜单不再有"同一个 group 承载两种含义"那种结构。
 
 # 瓷砖标签排版：文字放在瓷砖「外侧」——主按钮置于上顶点之上，折叠子项置于远离折叠中心的一侧，
 # 保证文字既不与瓷砖边缘线交叠，也不压住中心的黑子标记。
@@ -480,7 +483,31 @@ var _lobby_scroll: ScrollContainer = null    # 列表滚动区
 #     现在这个副作用源整个没了，所以夹具也不需要了。
 var _code_hint: Label = null                   # 「你的房间号…」那行标签
 var _join_hint: Label = null                   # 「输入…加入」那行标签
-var _enter_btn: Button = null                  # 「Steam 建房并进入」
+var _enter_btn: Button = null                  # 「邀请 Steam 好友」（主行动）
+## 「快速匹配」（2026-12-10）。★ 它是**第二**主行动，不是原来的"建房并进入"：
+##   点它 => 建一间 Public 房 + **留在本页**把房挂到列表顶部等人（用户口令）。
+var _quick_btn: Button = null
+## 菜单侧「已建房、正在等对手」的房号（0 = 没在等）。
+## ★ 这是**新**状态位（2026-09-30 §24 第 5 步曾删掉同族的 `_host_room_created`，
+##   因为那时建房整体搬进对局场景）。用户要"留在大厅页等"，建房就必须回到菜单 ⇒ 它回来了，
+##   但语义不同：它指**菜单里已经建好**的那间房，是 `SteamTransport.start()` 复用的依据。
+var _waiting_lobby: int = 0
+var _wait_poll: float = 0.0                    # 等对手的轮询累加（秒）
+var _wait_list_poll: float = 0.0               # 等待期间重刷大厅列表的累加（秒）
+## 正在按 4 位码反查的码（"" = 没在查）。★ 反查是**异步**的（见 `SteamNet.find_lobby_by_code`），
+##   UI 要能区分"正在查"和"查不到"，否则玩家点了「加入」后界面一声不响。
+var _code_lookup_code: String = ""
+## 最近一次看到公开房的时间（unix 秒，本地持久化）。
+## ★ 用户要求"空态信号升级"：列表为空时不写"暂无对手"，而写"多久前还有人开房"。
+##   这个值只写本地（`user://lobby_seen.cfg`），不联网、不上传。
+var _lobby_seen_ts: int = 0
+## 快速匹配找到的候选房（0 = 没有候选）。卡在列表上方，带「加入 / 继续等」。
+var _match_lid: int = 0
+var _match_card: PanelContainer = null
+var _match_title: Label = null
+var _match_sub: Label = null
+## 玩家点过「继续等」的房 —— 不再对同一间弹候选。
+var _match_skip_lid: int = 0
 # ⚰️ 2026-11-09 墓碑：`_duel_seat_opt`（座位下拉）已随座位整族删除，见 `_duel_make_pick_row` 处。
 var _join_btn: Button = null                  # 联机：「加入」按钮（★ 提为成员：要跟着面板宽度重排）
 
@@ -573,13 +600,10 @@ var _duel_status_box: PanelContainer = null
 var _duel_me: Label = null                    # 状态栏：我的昵称 + 联机战绩
 var _duel_steam_lb: Label = null              # 状态栏：Steam 连接状态（就绪 / 不可用 + 原因）
 var _duel_rule_lb: Label = null               # 状态栏：本局怎么定盘的**规则说明**
-var _duel_vis_lb: Label = null                # 状态栏：房间可见性（公开大厅 / 仅好友）
 ## 本页的**内容列**（宽 = `DUEL_LIST_W`）：状态栏 / 建房行 / 刷新行 / 对手列表 / 加入行 全在它里面。
 ## ★ 2026-11-09 取代 `_duel_invite_box` + `_duel_lobby_box` + `_duel_invite_col` 三块
 ##   （两档整族删除后，"两档各一块"没有对象了，只剩**一条**内容列）。
 var _duel_col: Control = null
-## 建房时的**房间可见性**勾选块（CheckButton —— 不是下拉：判据 ⑭ 钉着"本页零下拉"）。
-var _duel_friends_btn: CheckButton = null
 var _page: int = PAGE_MAIN                   # 当前菜单页
 var _settings_root: Control = null            # 设置页原生控件根（非瓷砖），切换页面时销毁
 
@@ -722,11 +746,8 @@ var _sel_size: int = GameConfig.STANDARD
 											# （随机档 = 每局现场生成约 200 格，见 game.gd random_target_tiles）
 var _sel_mode: int = MODE_LOCAL   # 取值域 = MODE_LOCAL / MODE_VS_AI / MODE_XGAI / MODE_LIUSHUI / MODE_YEMA（五块瓷砖一一对应）
 ## 建房时的**房间可见性**（`LOBBY_VIS_PUBLIC` / `LOBBY_VIS_FRIENDS`）。
-## ★★ 2026-11-09：取代 `_sel_netmode`（两档：好友联机 / 公开大厅）—— 用户口令
-##   「好友联机不单列，想好友联机就在建房时选仅好友就行」⇒ 好友局不再是**并列的一档**，
-##   而是**建房时的一个选项**；大厅则是本页唯一视图。
-##   ⇒ 默认公开（常规联机大厅口径：默认所有人都能看到，想藏就在建房时勾「仅好友」）。
-var _duel_visibility: int = LOBBY_VIS_PUBLIC
+## 墓碑（2026-12-10）：`_duel_visibility` 删除 —— 「仅好友」不再是玩家选项，
+## 建房类型由入口决定（`_lobby_intent` → `_lobby_type_for_intent()`）。
 # ★ 2026-09-30 §24 第 5 步：这里原有 `var _sel_channel: int = GameConfig.CHAN_RELAY`
 #   —— 联机**通道**（自建中继 / Steam P2P），与 `_sel_netmode`（"怎么找人"）正交。
 #   通道二选一删除后它恒为 `CHAN_STEAM` ⇒ 成了"没有任何 UI 能改、也永远只有一种取值"的
@@ -734,11 +755,7 @@ var _duel_visibility: int = LOBBY_VIS_PUBLIC
 #   那行赋值，却以为通道还有人在管）**删除**。
 #   通道的唯一真源现在只剩 `GameConfig.net_channel` 一处（菜单写、`game.gd::_steam_arg()` 读）。
 var _sel_board: int = BOARD_PENROSE         # 当前棋盘类型：默认选中「彭罗斯」（循环行的第 0 项）
-## 爱因斯坦（帽子家族）的瓦片种类。**2026-11-09 起恒为海龟**（用户：三种图相同，留一种就够），
-## 菜单里已经没有「种类」这一行 ⇒ 它是**只读的收口值**：唯一的写入者是
-## `MenuModel.effective_choice()`（恒返回海龟）与 `_apply_last_match()`。
-## ⚠️ 别把它当"用户可选状态"来用 —— 也没有 `_select_hatkind()` 了（随种类行一起删）。
-var _sel_hatkind: int = GameConfig.HAT_TURTLE
+# ⚰️ 2026-12-02：`_sel_hatkind` 已删除（爱因斯坦盘整族下线，"种类"这个概念不存在）。
 # ★ 2026-09-30 §24 第 5 步：这里原有 `var _net_starting: bool = false`（联机启动防重入）。
 #   它原先由三条自建联机路径写（自动建房 / 凭码加入 / 快速匹配），第 5 步把这三条都删掉后
 #   **没有任何写点** ⇒ 恒为 false 的死变量（只剩 `--steamuitest` 在读它，那是同义反复）。
@@ -1145,8 +1162,8 @@ func _steam_ui_self_test() -> void:
 	_set_page(PAGE_LOBBY)
 	if _duel_root == null or _ip_edit == null or _join_btn == null \
 			or _enter_btn == null or _code_hint == null or _join_hint == null \
-			or _duel_status_box == null or _duel_col == null or _duel_friends_btn == null \
-			or _duel_steam_lb == null or _duel_vis_lb == null \
+			or _quick_btn == null or _duel_status_box == null or _duel_col == null \
+			or _duel_steam_lb == null \
 			or _lobby_scroll == null or _lobby_status == null:
 		print("[steamuitest] 对弈页控件缺失 ⇒ 无法继续（判据 0 条）")
 		print("[steamuitest] 结论：失败 ✗")
@@ -1158,29 +1175,19 @@ func _steam_ui_self_test() -> void:
 	var checks: Array = []
 	var skipped: Array = []
 
-	# ── ⓪ 建页**那一刻**就必须自洽（2026-11-09 改口径：两档删除后）──────────────
-	#   病灶沿用旧版：派生函数曾被写在"内容还没建出来"的位置 ⇒ 空转 ⇒ 首帧不对。
-	#   ★ 现在页里没有"两块互斥"可看了 ⇒ 这条改量**新结构的关键三件**：
-	#     ① 顶部状态栏在页根里、且四行标签都建出来了；
-	#     ② 内容列在页根里（页级子控件的归属）；
-	#     ③ 可见性勾选块的按下态与真源 `_duel_visibility` 一致。
-	#   ★ 为什么还要它：判据都自己显式调一次 `_refresh_duel_status()` 再量（量的是**函数**，
-	#     量不到"建页有没有调它"）⇒ 与铁律 11 同族：探针 / 判据 / 目检三件分工不能混。
+	# ── ⓪ 建页**那一刻**就必须自洽 ──
+	# ★ 只量"建页有没有调派生"：其它判据都自己显式调一次 `_refresh_duel_status()`，
+	#   量的是函数本身，看不见"建页漏调"。
 	_set_page(PAGE_LOBBY)
 	var c0: bool = _duel_status_box != null and is_instance_valid(_duel_status_box) \
 			and _duel_col != null and is_instance_valid(_duel_col) \
 			and _duel_col.get_parent() == _duel_root \
 			and _duel_me != null and is_instance_valid(_duel_me) \
 			and _duel_steam_lb != null and is_instance_valid(_duel_steam_lb) \
-			and _duel_rule_lb != null and is_instance_valid(_duel_rule_lb) \
-			and _duel_vis_lb != null and is_instance_valid(_duel_vis_lb) \
-			and _duel_friends_btn != null and is_instance_valid(_duel_friends_btn) \
-			and _duel_friends_btn.button_pressed == (_duel_visibility == LOBBY_VIS_FRIENDS)
-	checks.append(["⓪ 建页即自洽｜状态栏与内容列在位·勾选块按下态对上真源", c0,
-			"状态栏=%s 内容列=%s 勾选块=%s 真源=%d" % [
-				str(_duel_status_box != null), str(_duel_col != null),
-				str(_duel_friends_btn != null and _duel_friends_btn.button_pressed),
-				_duel_visibility]])
+			and _duel_rule_lb != null and is_instance_valid(_duel_rule_lb)
+	checks.append(["⓪ 建页即自洽｜状态栏与内容列在位", c0,
+			"状态栏=%s 内容列=%s" % [
+				str(_duel_status_box != null), str(_duel_col != null)]])
 
 	# ── ① 四条文案全是 Steam 语义（进线上模式就该是这个，不再需要先点通道）────────
 	var c1: bool = _enter_btn.text.contains("Steam") and _code_hint.text.contains("Steam") \
@@ -1224,21 +1231,27 @@ func _steam_ui_self_test() -> void:
 	checks.append(["④ 非数字房间号 ⇒ 拒绝｜不请求转场也不写参数", c4,
 			"提示=「%s」参数%s" % [msg4, d4]])
 
-	# ── ⑤ 房间号 0 ⇒ 拒 ──────────────────────────────────────────────────────
-	_ip_edit.text = "0"
+	# ── ⑤ 位数不对 ⇒ 拒（2026-12-10 口径：房间号从 18 位 lobby id 改成 4 位短码）──
+	#   ★ 原口径是"房间号 0 ⇒ 拒｜必须大于 0"。4 位码下"0"本身就不是合法长度，
+	#     "大于 0"这句话已经没有对应的失败态 ⇒ 换成**长度闸**：3 位码必须被挡住。
+	#     判据不许删（§127），要跟着口径换靶子。
+	_ip_edit.text = "123"
 	var s5: Dictionary = _join_snap()
 	var n5: int = get_child_count()
 	_start_join()
 	var msg5: String = _toast_text_since(n5)
 	var d5: String = _join_snap_delta(s5)
-	var c5: bool = msg5.contains("大于 0") and d5 == "未改动"
-	checks.append(["⑤ 房间号 0 ⇒ 拒绝｜不请求转场也不写参数", c5,
+	var c5: bool = msg5.contains("4 位") and d5 == "未改动"
+	checks.append(["⑤ 3 位码 ⇒ 拒｜不请求转场也不写参数", c5,
 			"提示=「%s」参数%s" % [msg5, d5]])
 
 	# ── ⑥ 格式合法但环境不可用 ⇒ 卡在**环境**那一道，参数一个都不许落 ─────────
 	#   ★ 这条把「校验顺序」钉死了：格式 ⇒ 环境 ⇒ 落参数 ⇒ 请求转场。
 	#     顺序错（先落参数再查环境）时快照里四个字段任一会变 ⇒ 报红。
-	_ip_edit.text = "109775243422783190"
+	# ★ 2026-12-10：这一档测的是"格式**合法**、环境不可用"（⑥ 的名字就叫这个）
+	#   ⇒ 输入必须换成一个**格式合法**的 4 位码。原先那串 18 位 lobby id 现在会被
+	#   ④/⑤ 的格式闸先挡住，测不到环境闸（判据会以错误的理由变红）。
+	_ip_edit.text = "1234"
 	SteamNet.set_force_missing(true)
 	var s6: Dictionary = _join_snap()
 	var n6: int = get_child_count()
@@ -1252,15 +1265,18 @@ func _steam_ui_self_test() -> void:
 
 	# ── ⑦ 建房路径同款一闸：环境不可用 ⇒ 给提示且不请求转场 ───────────────────
 	#   ★ 第 5 步删掉"通道按钮 disabled"之后，这道闸是**唯一**的拦截点 —— 所以它必须单独有判据。
+	#   ★ 2026-12-10：入口换成**真实按钮**的回调 `_invite_friend_flow()` ——
+	#     原先调的是 `_host_enter_game()`（会切场景的那条老路），现在那个函数已经不在任何按钮上了，
+	#     再拿它当靶子就是"测一条玩家点不到的路"。
 	SteamNet.set_force_missing(true)
 	var s7: Dictionary = _join_snap()
 	var n7: int = get_child_count()
-	_host_enter_game()
+	_invite_friend_flow()
 	var msg7: String = _toast_text_since(n7)
 	var d7: String = _join_snap_delta(s7)
 	SteamNet.set_force_missing(false)
 	var c7: bool = msg7.contains("Steam 不可用") and d7 == "未改动"
-	checks.append(["⑦ 环境不可用时点「建房并进入」⇒ 给提示且不请求转场", c7,
+	checks.append(["⑦ 环境不可用时点「邀请好友」⇒ 给提示且不请求转场", c7,
 			"提示=「%s」参数%s" % [msg7, d7]])
 
 	# ── ⑧ `_push_board_choice()` 落通道 + **联机开关的真源**（所有开局路径的唯一必经点）──
@@ -1300,24 +1316,28 @@ func _steam_ui_self_test() -> void:
 	#     本自检是**同步**跑完的，紧接着 `quit()` ⇒ 转场那一步永远等不到，
 	#     所以进程不会真的切进 game.tscn（这也是它必须排在最后的原因）。
 	#   ★ 环境门控：拿不到 Steam 就**明说跳过**，不计红。
+	#   ★★ 2026-12-10：4 位码之后这条路**不再是同步的** —— Steam 没有"按 data 换
+	#     lobby_id"的 API，反查只能走 `RequestLobbyList` + StringFilter，结果在异步回调里。
+	#     ⇒ 口径改成："请求已发出（`_code_lookup_code` 记上了）、参数**不**落、**不**转场"。
+	#     真正的"落参数 + 转场"由 `_on_lobby_code_result()` 在回调里做（那条路要有真房才测得动，
+	#     不能在自检里造一间房出来）。
+	#   ★ 判据不删、只换靶子（§127）：它现在守的是"点了加入之后，异步路径没被谁偷偷改成同步"。
 	if not plugin:
-		skipped.append("⑩ 真机落参数并请求转场｜环境：Steam 插件不在场")
+		skipped.append("⑩ 4 位码发起反查｜环境：Steam 插件不在场")
 	elif not SteamNet.ensure_init():
-		skipped.append("⑩ 真机落参数并请求转场｜环境：Steam 不可用（state=%s reason=%s）" % [
+		skipped.append("⑩ 4 位码发起反查｜环境：Steam 不可用（state=%s reason=%s）" % [
 				SteamNet.state(), SteamNet.reason()])
 	else:
-		_ip_edit.text = "109775243422783190"
+		_code_lookup_code = ""
+		_ip_edit.text = "1234"
 		var s10: Dictionary = _join_snap()
 		_start_join()
 		var d10: String = _join_snap_delta(s10)
-		# ★ 这里**不能**再写 `点击前无转场 and 点击后转场中` —— 前面只要漏过一次转场请求，
-		#   "点击后转场中" 就恒真 ⇒ 判据退化成同义反复。改成"四个字段必须**变成**期望值"
-		#   （每个都是**这一次点击**该造成的变化）。
-		var c10: bool = GameConfig.steam_lobby == 109775243422783190 \
-				and not GameConfig.is_host and GameConfig.online \
-				and GameConfig.net_channel == GameConfig.CHAN_STEAM \
-				and Transition.is_busy()
-		checks.append(["⑩ 合法房间号 ⇒ 参数落位并请求转场", c10, "参数%s" % d10])
+		var c10: bool = _code_lookup_code == "1234" and d10 == "未改动" \
+				and not Transition.is_busy()
+		checks.append(["⑩ 4 位码 ⇒ 发起反查｜参数不落·不转场（异步路径）", c10,
+				"反查码=「%s」参数%s" % [_code_lookup_code, d10]])
+		_code_lookup_code = ""
 
 	# ── ⑪ 刷新大厅的环境闸：Steam 不可用 ⇒ 不去请求、状态行写明原因 ────────────────
 	#   ★ 与旧版同源（旧版的闸在切档那一步）：两档删除后「刷新」是本页**唯一**触发列表的
@@ -1352,32 +1372,24 @@ func _steam_ui_self_test() -> void:
 	#   ★ 顺带说明：新勾选块是 `CheckButton`（不是 `toggle_mode` 的 Button），
 	#     连点它会**正常翻面**（勾上/取消），不存在"自翻"那个坑。
 
-	# ── ⑫ 房间可见性勾选块的**接线**：从控件树出发找到真勾选块、真按一下 ──────────
-	#   ★★ 为什么必须"从控件出发"（rules.md §13⑫ 工具栏接线的同一条纪律）：直呼
-	#     `_on_duel_friends_toggled()` 只证明"函数在"，证明不了"按钮真的连着它" ——
-	#     而"按钮连错 / 没连"正是"点了没反应"那一族。
-	#   ★ 用户口令「想好友联机就在建房时选仅好友就行」⇒ 这个勾选块是**好友联机唯一的入口**，
-	#     它接错 = 好友联机整条路断掉（而页面其它地方全绿）。
-	_duel_visibility = LOBBY_VIS_PUBLIC
-	_refresh_duel_status()
-	var btn12: CheckButton = _duel_find_check(_duel_root, "仅好友")
-	var found12: bool = btn12 != null
-	if found12:
-		btn12.emit_signal("toggled", true)     # ★ 真按：走信号 ⇒ 走真实回调链
-	var c12a: bool = found12 and _duel_visibility == LOBBY_VIS_FRIENDS \
-			and _duel_vis_lb != null and is_instance_valid(_duel_vis_lb) \
-			and _duel_vis_lb.text.contains("仅好友")
-	checks.append(["⑫a 从控件树找到「仅好友」勾选块并按它 ⇒ 可见性真源与状态栏一起变", c12a,
-			"找到=%s 按下后可见性=%s 状态栏=「%s」" % [str(found12), str(_duel_visibility),
-				str(_duel_vis_lb.text if _duel_vis_lb != null else "无")]])
-	# ⑫b 正负成对：勾选块的按下态与真源必须**同时**对上一个来源 ——
-	#   只量其中一半的话，"改了真源但界面没跟上"（或反过来）都能过。
-	var c12b: bool = _duel_friends_btn != null and is_instance_valid(_duel_friends_btn) \
-			and _duel_friends_btn.button_pressed == (_duel_visibility == LOBBY_VIS_FRIENDS)
-	checks.append(["⑫b 按下 ⇒ 勾选块按下态与真源一致｜两个量同一真源", c12b,
-			"按下态=%s 真源=%d" % [
-				str(_duel_friends_btn.button_pressed if _duel_friends_btn != null else false),
-				_duel_visibility]])
+	# ── ⑫ 两个主行动按钮的**接线**（2026-12-10：被测对象从"仅好友勾选块"换成两个主按钮）──
+	# ★ 必须从控件树出发读 `pressed` 的连接：直呼回调只能证明"函数在"，
+	#   证明不了"按钮真的连着它" —— 而"点了一下没反应"就是那一族。
+	var inv12: Button = _duel_find_button(_duel_root, "邀请 Steam 好友")
+	var qk12: Button = _duel_find_button(_duel_root, "快速匹配")
+	var im12: String = _pressed_target(inv12)
+	var qm12: String = _pressed_target(qk12)
+	checks.append(["⑫a 两个主行动按钮连着各自回调",
+			im12 == "_invite_friend_flow" and qm12 == "_start_quick_match",
+			"邀请→「%s」匹配→「%s」" % [im12, qm12]])
+	# ⑫b 可见性：邀请 ⇒ 仅好友房（好友靠 overlay 进）；匹配 ⇒ 公开房。
+	#   用户口令「不需要仅好友了，好友要么直接邀请要么就也建公开房间」。
+	var c12b: bool = _lobby_type_for_intent("invite") == SteamNet.LOBBY_TYPE_FRIENDS_ONLY \
+			and _lobby_type_for_intent("quick") == SteamNet.LOBBY_TYPE_PUBLIC
+	checks.append(["⑫b 邀请→仅好友房 / 匹配→公开房", c12b,
+			"invite=%d quick=%d（仅好友=%d 公开=%d）" % [
+				_lobby_type_for_intent("invite"), _lobby_type_for_intent("quick"),
+				SteamNet.LOBBY_TYPE_FRIENDS_ONLY, SteamNet.LOBBY_TYPE_PUBLIC]])
 
 	# ── ⑬ 对弈页页首必须写清**本局怎么定盘**，且不许再报具体盘名 ──────────────
 	#   ★★ 2026-11-03 口径变更（用户口令「先确认两个人之后，每个人各选一张图，然后在这两张图
@@ -1427,9 +1439,7 @@ func _steam_ui_self_test() -> void:
 	checks.append(["⑭ 本页零下拉｜控件树里 OptionButton 必须一个都没有",
 			opts14.size() == 0,
 			"OptionButton %d 个（期望 0）" % opts14.size()])
-	# 复原：可见性回默认「公开大厅」、清掉 force_missing，别把状态留给后面的判据/退出
-	#   ★ 2026-11-09：原先这里复位的是"档位"（两档）—— 两档删除后复位的是**房间可见性**。
-	_duel_visibility = LOBBY_VIS_PUBLIC
+	# 复原：清掉 force_missing，别把状态留给后面的判据/退出
 	SteamNet.set_force_missing(false)
 	_refresh_duel_status()
 	_refresh_selection()
@@ -1456,27 +1466,23 @@ func _steam_ui_self_test() -> void:
 			bad15.is_empty() and not bad15_neg.is_empty(),
 			"违规=%s ｜ 阴性对照(状态栏改回左对齐)=%s" % [str(bad15), str(bad15_neg)]])
 
-	# ── ⑲ 房间可见性必须**真的落进配置**（否则页面写着「仅好友」，房里坐着陌生人）──
-	#   ★ 为什么值得单独一条：可见性的真源在菜单（`_duel_visibility`），
-	#     而**真正建房**在对局侧（`SteamTransport.start()` 读 `GameConfig.lobby_visibility`）。
-	#     两边靠这一条"写入"接起来 —— 而它是**静默**的：漏了它页面照样显示「仅好友」，
-	#     玩家照样进对局，**唯一**的症状是房间里坐着陌生人（房间号发给好友，
-	#     陌生人恰好在等同一个号）。
-	#   ★ 正负成对：推「仅好友」⇒ 配置=1；推「公开」⇒ 配置=0。
-	#     只断正向的话，"推了但推反了"（写成公开房）也能过 —— 那正是最坏的那种坏法。
+	# ── ⑲ 建房类型必须真的落进 GameConfig（真正建房的在 transport 侧读它）──
+	# ★ 正负成对：推「邀请」⇒ 仅好友；推「匹配」⇒ 公开。只断正向的话，推反了也能过。
 	var bak19: int = GameConfig.lobby_visibility
-	_duel_visibility = LOBBY_VIS_FRIENDS
+	var bak19i: String = _lobby_intent
+	_lobby_intent = "invite"
 	_push_lobby_visibility()
 	var g19a: int = GameConfig.lobby_visibility
-	_duel_visibility = LOBBY_VIS_PUBLIC
+	_lobby_intent = "quick"
 	_push_lobby_visibility()
 	var g19b: int = GameConfig.lobby_visibility
 	GameConfig.lobby_visibility = bak19
+	_lobby_intent = bak19i
 	var c19: bool = g19a == GameConfig.LOBBY_VIS_FRIENDS \
 			and g19b == GameConfig.LOBBY_VIS_PUBLIC
-	checks.append(["⑲ 房间可见性落进 GameConfig｜推仅好友⇒%d·推公开⇒%d" % [
+	checks.append(["⑲ 建房类型落进 GameConfig｜邀请⇒%d·匹配⇒%d" % [
 			GameConfig.LOBBY_VIS_FRIENDS, GameConfig.LOBBY_VIS_PUBLIC], c19,
-			"推仅好友⇒配置=%d 推公开⇒配置=%d" % [g19a, g19b]])
+			"邀请⇒配置=%d 匹配⇒配置=%d" % [g19a, g19b]])
 
 	# ── ⑳ 对弈页的**文字**必须对页面底可读（逐主题 · 含列表行的昵称与胜率）──────
 	#   ★★ 2026-11-09 目检抓到的：列表行的**昵称**原来**没有字色**（停在引擎默认近白）、
@@ -1814,9 +1820,7 @@ func _ready() -> void:
 	# 自检：--esctest ESC 退出确认面板（模拟按键事件，不碰真实输入设备）
 	if "--esctest" in _argv():
 		_esc_test()
-	# 自检：--einsteintest 爱因斯坦这一档的三条口径（只剩海龟 / 恒随机 / 大小三档跟随系统）
-	if "--einsteintest" in _argv():
-		_einstein_slot_test()
+	# ⚰️ 2026-12-02：`--einsteintest` 已删除（爱因斯坦盘整族下线）。flag 名不许复用。
 	# 自检：--lastmatchtest 「上一局选项」的落盘→读回→应用到菜单状态闭环（用独立路径，不碰用户配置）
 	if "--lastmatchtest" in _argv():
 		_last_match_test()
@@ -1912,6 +1916,13 @@ func _forget_menu_items() -> void:
 	# ⚰️ 2026-10-16：这里原有 `_board_slots.clear()`（循环行的槽位下标链）—— 同上，整族退役。
 
 func _set_page(page: int) -> void:
+	# ★★ 2026-12-10：离开大厅页 = **收房**。菜单里建的房是"留页等人"的（`_waiting_lobby`），
+	#   而轮询在 `_process` 里、不认页面 ⇒ 不收房的话会出现：玩家在大厅建了房、去设置页调音效，
+	#   然后**突然被切进对局**（对手从列表点进来了）。收房比"后台偷偷等着"更符合玩家的心智。
+	#   ⚠️ 但**同一个页面重建**（`_set_page(PAGE_LOBBY)` 被 `--steamuitest` 反复调用）不能收房 ——
+	#     那会把自检和"切到设置页再回来"两件事搞混。判据就是"目标页不是大厅"。
+	if page != PAGE_LOBBY and _waiting_lobby != 0:
+		_cancel_waiting()
 	_page = page
 	_forget_menu_items()          # 上一页的条目/下标/棋子一起清（见该函数的说明）
 	_clear_settings_ui()          # 切换页面时销毁上一页的原生设置控件（若有）
@@ -2140,12 +2151,11 @@ func _model_self_test() -> void:
 	# ★ 2026-11-26 追加：向日葵只有**中小两档**（这张盘的完整上限就是 126 格，见 `nona_target_max`）。
 	#   阴性对照 = 默认调用必须仍是 3 —— 否则"给一张盘减档"会悄悄波及全部盘型。
 	var n_nona: int = MenuModel.size_slots(GameConfig.BOARD_NONA).size()
-	var ok1: bool = n_slots == 3 and n_nona == 2 and MenuModel.HAT_KINDS.size() == 1 \
-		and int(MenuModel.HAT_KINDS[0]["id"]) == GameConfig.HAT_TURTLE
+	var ok1: bool = n_slots == 3 and n_nona == 2
 	if not ok1:
 		ok = false
-	print("[modeltest] ① 尺寸槽位=%d（须 3）｜向日葵=%d（须 2）｜种类数=%d（须 1，且必须是海龟）→ %s" % [
-		n_slots, n_nona, MenuModel.HAT_KINDS.size(), "通过 ✓" if ok1 else "失败 ✗"])
+	print("[modeltest] ① 尺寸槽位=%d（须 3）｜向日葵=%d（须 2）→ %s" % [
+		n_slots, n_nona, "通过 ✓" if ok1 else "失败 ✗"])
 
 	# ② 标签 / 选中态同源：同一个 slot 上，二者必须指向同一个尺寸档；
 	#    阴性对照 = 另取一个**不同**的尺寸档，标签必须跟着变（否则"同源"无从测起）。
@@ -2181,37 +2191,26 @@ func _model_self_test() -> void:
 		sel_hit, sel_size, sel_hits, "通过 ✓" if ok3 else "失败 ✗"])
 
 	# ⑤ 「有效选择」的退化保证：**任何**盘型下 size 都原样透传。
-	#    ★★ 2026-11-06 换了被测物：原先是「爱因斯坦一律强制随机档」那条**已删除**的规则
-	#      （三档统一成 9×9/13×13/19×19、随机档移出尺寸栏之后，"帽子盘的大小由种类决定"
-	#       不再成立 —— 种类只换瓦片边长，与格数档正交）。
-	#      现在守的是它的**反面**：帽子盘必须吃当前档，不许被任何特殊分支改写。
+	#    ★★ 2026-11-06 换了被测物：原先是「爱因斯坦一律强制随机档」那条**已删除**的规则。
+	#    ★★ 2026-12-02：爱因斯坦盘删除 ⇒ 被测物换成"筝形夹掉真 / 彭罗斯吃随机位"。
 	#    阴性对照那一半保留：board=-1 必须回落到彭罗斯，且 size 也不许跟着变。
-	var ch_hat: Dictionary = MenuModel.effective_choice(
-		GameConfig.BOARD_HAT, GameConfig.SMALL, GameConfig.HAT_TURTLE)
 	var ch_pen: Dictionary = MenuModel.effective_choice(
-		GameConfig.BOARD_PENROSE, GameConfig.ENHANCED, GameConfig.HAT_TURTLE)
-	var ch_neg: Dictionary = MenuModel.effective_choice(-1, GameConfig.STANDARD, GameConfig.HAT_HAT)
-	# ★★ 2026-11-09 追加两条（新口径的牙齿）：
-	#   ① 爱因斯坦恒随机 —— 连 `random=false` 传进来也必须是 true（旧记录 / 手改文件都会这么传）；
-	#   ② `hat_kind` 恒收口到海龟 —— 传 0（帽子）进来也必须变 1；
-	#   ③ 对照：筝形**必须**保持 false（证明①那条不是"无脑全 true"）。
-	var ch_hat_neg: Dictionary = MenuModel.effective_choice(
-		GameConfig.BOARD_HAT, GameConfig.SMALL, GameConfig.HAT_HAT, false)
+		GameConfig.BOARD_PENROSE, GameConfig.ENHANCED, true)
+	var ch_neg: Dictionary = MenuModel.effective_choice(-1, GameConfig.STANDARD, false)
+	# ★ 对照：筝形**必须**保持 false（证明"吃随机位"不是"无脑全 true"）。
 	var ch_kite: Dictionary = MenuModel.effective_choice(
-		GameConfig.BOARD_KITE, GameConfig.STANDARD, GameConfig.HAT_TURTLE, true)
-	var ok5: bool = int(ch_hat["size"]) == GameConfig.SMALL \
-		and int(ch_hat["hat_kind"]) == GameConfig.HAT_TURTLE \
-		and int(ch_pen["size"]) == GameConfig.ENHANCED \
+		GameConfig.BOARD_KITE, GameConfig.STANDARD, true)
+	var ok5: bool = int(ch_pen["size"]) == GameConfig.ENHANCED \
+		and bool(ch_pen["random"]) \
 		and int(ch_neg["board"]) == GameConfig.BOARD_PENROSE \
 		and int(ch_neg["size"]) == GameConfig.STANDARD \
-		and bool(ch_hat_neg["random"]) and int(ch_hat_neg["hat_kind"]) == GameConfig.HAT_TURTLE \
 		and not bool(ch_kite["random"])
 	if not ok5:
 		ok = false
-	print("[modeltest] ⑤ 有效选择：帽子盘 size=%d（应 %d，不许被改写）｜彭罗斯 size=%d（应 %d）｜board=-1 回落=%d size=%d（应 %d）→ %s" % [
-		int(ch_hat["size"]), GameConfig.SMALL, int(ch_pen["size"]), GameConfig.ENHANCED,
+	print("[modeltest] ⑤ 有效选择：彭罗斯 size=%d（应 %d）random=%s（应 true）｜board=-1 回落=%d size=%d（应 %d）｜筝形 random=%s（应 false）→ %s" % [
+		int(ch_pen["size"]), GameConfig.ENHANCED, str(ch_pen["random"]),
 		int(ch_neg["board"]), int(ch_neg["size"]), GameConfig.STANDARD,
-		"通过 ✓" if ok5 else "失败 ✗"])
+		str(ch_kite["random"]), "通过 ✓" if ok5 else "失败 ✗"])
 
 	# ⑥ 恢复上一局的校验：合法采纳、占位/下线 id 整份作废、越界不被照抄、「线上」不恢复
 	# ★★ 2026-11-06 换口径（三档改号 3/1/2 之后"夹取"这个动作在数值上已无意义 ——
@@ -2219,7 +2218,7 @@ func _model_self_test() -> void:
 	#     `_migrate_size()` 现在是**显式查表**，越界/脏值一律退到默认档 STANDARD。
 	#     于是本条守的是"**脏值不许被照抄**"：99 必须被换掉，且换完必须是三个合法枚举之一。
 	var r_ok: Dictionary = MenuModel.restore_state(
-		{"board": GameConfig.BOARD_HAT, "size": 99, "hat_kind": -5, "diff": 7, "mode": GameConfig.VS_AI})
+		{"board": GameConfig.BOARD_PENROSE, "size": 99, "diff": 7, "mode": GameConfig.VS_AI})
 	var r_bad: Dictionary = MenuModel.restore_state({"board": -1, "size": 1})
 	var r_online: Dictionary = MenuModel.restore_state(
 		{"board": GameConfig.BOARD_PENROSE, "mode": GameConfig.ONLINE})
@@ -2232,25 +2231,27 @@ func _model_self_test() -> void:
 	# ★★ 2026-11-24：上限从 **1 改成 3**（`xg` 现在是档位号 0=磐石/1=疾风/2=流水/3=野马）。
 	#   当年这里断的是 "5 → 1"，那是只有两档时的口径；档位号扩容后没人跟着改，
 	#   于是 `restore_state()` 把 2/3 夹成 1 ⇒ 流水/野马**复盘不了自己上一局的选择**。
-	#   ⇒ 现在三段都断：`5 → 3`（夹上限）、`2 → 2`（中档不许被抹）、缺省 `→ 0`。
+	#   ⇒ 现在三段都断：`5 → 上限`（夹上限）、`2 → 2`（中档不许被抹）、缺省 `→ 0`。
+	# ★★ 2026-12-01：上限再 **3 → 4**（新增 4=天工）。这段断言里的期望值必须跟着档位数走，
+	#   否则"加一档"就会被自己的自检判红（那正是上一次扩容漏改的那个坑）。
 	var r_xg_hi: Dictionary = MenuModel.restore_state({"board": GameConfig.BOARD_PENROSE, "xg": 5})
 	var r_xg_mid: Dictionary = MenuModel.restore_state({"board": GameConfig.BOARD_PENROSE, "xg": 2})
 	var r_xg_lo: Dictionary = MenuModel.restore_state({"board": GameConfig.BOARD_PENROSE})
 	var sz_ok: int = int(r_ok.get("size", -9))
 	var sz_valid: bool = sz_ok == GameConfig.SMALL or sz_ok == GameConfig.STANDARD \
 		or sz_ok == GameConfig.ENHANCED
-	# ★ 2026-11-09：`hat_kind` 现在**恒收口海龟**（只剩一种瓦片）⇒ 脏值 -5 也必须是海龟。
+	# ★ 2026-12-02：`hat_kind` 断言已删（爱因斯坦盘整族下线，恢复结果里不再有这个键）。
 	var ok6: bool = not r_ok.is_empty() and sz_valid and sz_ok != 99 \
-		and int(r_ok["hat_kind"]) == GameConfig.HAT_TURTLE and int(r_ok["diff"]) == 2 \
+		and int(r_ok["diff"]) == 2 \
 		and int(r_ok["mode"]) == GameConfig.VS_AI \
 		and int(r_legacy.get("size", -9)) == GameConfig.STANDARD \
-		and int(r_xg_hi.get("xg", -1)) == 3 and int(r_xg_mid.get("xg", -1)) == 2 \
+		and int(r_xg_hi.get("xg", -1)) == 4 and int(r_xg_mid.get("xg", -1)) == 2 \
 		and int(r_xg_lo.get("xg", -1)) == 0 \
 		and r_bad.is_empty() and int(r_online["mode"]) == GameConfig.LOCAL
 	if not ok6:
 		ok = false
-	print("[modeltest] ⑥ 恢复校验：脏 size=99→%d（须合法且非 99）hat=%d diff=%d xg 5→%d（应 3）xg 2→%d（应 2）xg 缺省→%d（应 0）｜旧记录 size=0→%d（应 %d）｜占位 id 作废=%s｜线上→%s（应本地）→ %s" % [
-		sz_ok, int(r_ok.get("hat_kind", -9)), int(r_ok.get("diff", -9)),
+	print("[modeltest] ⑥ 恢复校验：脏 size=99→%d（须合法且非 99）diff=%d xg 5→%d（应 4）xg 2→%d（应 2）xg 缺省→%d（应 0）｜旧记录 size=0→%d（应 %d）｜占位 id 作废=%s｜线上→%s（应本地）→ %s" % [
+		sz_ok, int(r_ok.get("diff", -9)),
 		int(r_xg_hi.get("xg", -9)), int(r_xg_mid.get("xg", -9)),
 		int(r_xg_lo.get("xg", -9)),
 		int(r_legacy.get("size", -9)), GameConfig.STANDARD,
@@ -2258,19 +2259,17 @@ func _model_self_test() -> void:
 		"通过 ✓" if ok6 else "失败 ✗"])
 
 	# ⑦ 手机菜单「大小」行的当前值：直接就是三档的对标名（9×9 / 13×13 / 19×19）。
-	#    ★★ 2026-11-06 换口径：原先帽子盘显示"由棋盘决定"（因为它的尺寸被强制成随机档）；
-	#      那条规则已删 ⇒ 三档一视同仁，帽子盘也显示真实档位名。
 	#      期望值**写字面量**而不是调 `size_label()`：判据必须独立于被测实现（否则永远绿）。
-	var sv_hat: String = MenuModel.size_row_value(GameConfig.BOARD_HAT, GameConfig.ENHANCED)
+	var sv_nona: String = MenuModel.size_row_value(GameConfig.BOARD_NONA, GameConfig.ENHANCED)
 	var sv_kite: String = MenuModel.size_row_value(GameConfig.BOARD_KITE, GameConfig.SMALL)
 	var sv_pen: String = MenuModel.size_row_value(GameConfig.BOARD_PENROSE, GameConfig.STANDARD)
 	var sv_old: String = MenuModel.size_row_value(GameConfig.BOARD_PENROSE, GameConfig.RANDOM)
-	var ok7: bool = sv_hat == "19×19" and sv_kite == "9×9" \
+	var ok7: bool = sv_nona == "中" and sv_kite == "9×9" \
 		and sv_pen == "13×13" and sv_old == "随机（旧）"
 	if not ok7:
 		ok = false
-	print("[modeltest] ⑦ 大小行文案：帽子大档=%s（应 19×19）｜筝形小档=%s（应 9×9）｜彭罗斯中档=%s（应 13×13）｜旧记录随机档=%s（应 随机（旧））→ %s" % [
-		sv_hat, sv_kite, sv_pen, sv_old, "通过 ✓" if ok7 else "失败 ✗"])
+	print("[modeltest] ⑦ 大小行文案：向日葵大档=%s（应 中，该盘无大档）｜筝形小档=%s（应 9×9）｜彭罗斯中档=%s（应 13×13）｜旧记录随机档=%s（应 随机（旧））→ %s" % [
+		sv_nona, sv_kite, sv_pen, sv_old, "通过 ✓" if ok7 else "失败 ✗"])
 
 	print("[modeltest] 结论：", "通过 ✓" if ok else "失败 ✗")
 	get_tree().quit()
@@ -2281,9 +2280,7 @@ func _select_size(id: int) -> void:
 	_refresh_selection()
 	_set_size_opt_selected()      # ★ 同上：下拉的 selected 由它自己维护
 
-## 种类 id → 显示名。★ 已委托 `MenuModel.hat_kind_label()`（两个菜单共用一份，查不到退回「海龟」）
-func _hat_kind_label(id: int) -> String:
-	return MenuModel.hat_kind_label(id)
+## ⚰️ 2026-12-02：`_hat_kind_label()` 已删除（爱因斯坦盘整族下线，种类概念不存在）。
 
 # ⚰️ 2026-11-09 墓碑（名字不许回收）：`_size_slot_label()` / `_size_slot_selected()` /
 #   `_activate_size_slot()` / `_click_boardsize_slot()` 四个已删除，全项目零调用点。
@@ -2361,19 +2358,19 @@ func _push_board_choice() -> void:
 		#   不传的话路径会落到 `rand_shape: int` 上 ⇒ Parse Error（`xg` 那次踩过两回）。
 		# ★ 2026-11-24：`side`（主菜单「执色」）同样是新增参数，同样插在 `path` 之前。
 		#   它读 `GameConfig.practice_side`（那个下拉的**唯一真源**就是它，菜单不另存一份）。
-		GameConfig.save_last_match(_sel_board, _sel_size, _sel_hatkind, DIFF_HARD,
+		GameConfig.save_last_match(_sel_board, _sel_size, DIFF_HARD,
 			_sel_mode_for_config(), _sel_kind_code(), 1 if _sel_board_random else 0,
 			GameConfig.practice_side)
 
-## 预览与开局**共用的**「有效选择」四元组：`{board, size, hat_kind, random}`。
+## 预览与开局**共用的**「有效选择」三元组：`{board, size, random}`。
 ## ★ 这是这条规则的**唯一落点**：`_push_board_choice()` 与右下角的预览卡都从这里取，
 ##   两处结构上不可能分叉 —— 分头各写一遍就会出现「预览画的是标准盘、点开始却是随机盘」
 ##   这种鬼状态（本项目在完全同型的地方踩过）。
-## ★★ 2026-11-06：删掉 `use_pending` 参数 —— 棋盘行改下拉之后**不存在"待切换"状态**了
-##   （那个参数只服务瓷砖的收回/滑行动画）。
+## ★★ 2026-11-06：删掉 `use_pending` 参数 —— 棋盘行改下拉之后**不存在"待切换"状态**了。
 ##   同时多了第四根轴 `random`（棋盘「XX随机」= 形状随机，格数照档）。
+## ★★ 2026-12-02：爱因斯坦盘删除 ⇒ `hat_kind` 这根轴消失。
 func _eff_board_choice() -> Dictionary:
-	return MenuModel.effective_choice(_sel_board, _sel_size, _sel_hatkind, _sel_board_random)
+	return MenuModel.effective_choice(_sel_board, _sel_size, _sel_board_random)
 
 ## 把一份「上一局选项」记录应用到菜单的选择状态。返回是否采纳。
 ##
@@ -2396,7 +2393,7 @@ func _apply_last_match(d: Dictionary) -> bool:
 	# ★ 2026-11-06：随机形状位与盘型**同一次写**（两者是同一个下拉选项的两半）
 	_select_board_pair(int(s["board"]), bool(s.get("random", false)))
 	_sel_size = int(s["size"])
-	_sel_hatkind = int(s["hat_kind"])
+	# ⚰️ 2026-12-02：`_sel_hatkind = int(s["hat_kind"])` 已删（爱因斯坦盘整族下线）。
 	# ⚰️ 2026-10-12：这里原有 `_sel_diff = int(s["diff"])` —— 难度不再可选 ⇒ 菜单里没有这个
 	#   状态，文件里的 `diff` 字段**显式不采纳**（`save_last_match` 照写、`MenuModel` 照夹取，
 	#   因为手机菜单还有难度行且被 `--mtest` 钉着）。
@@ -2420,7 +2417,9 @@ func _apply_last_match(d: Dictionary) -> bool:
 	#   ⚠️ 四个 `if` 的顺序有意义：数值分支必须排在 `else`（`mode`）之前。
 	#   写成 `== 3 else ...` 那种链式会让漏掉的号落进 `mode` ⇒ 静默恢复成磐石。
 	var kind := int(s.get("xg", 0))
-	if kind == 3:
+	if kind == 4:
+		_sel_mode = MODE_TGN
+	elif kind == 3:
 		_sel_mode = MODE_YEMA
 	elif kind == 2:
 		_sel_mode = MODE_LIUSHUI
@@ -2454,8 +2453,8 @@ func _restore_last_match() -> void:
 	#     而 `MenuModel.mode_label()` 不认识它 ⇒ 会**静默印成 "?"**（一行骗人的日志，
 	#     且 `lastmatch_e2e.sh` 正是 grep 这行来断端到端的 ⇒ 它也会跟着错到看不懂）。
 	#     ⇒ 这就是 `_mode_label()` 存在的理由：两档委托共用真源，哨兵那一档在菜单侧就地给。
-	print("[菜单] 已恢复上一局选项：棋盘=%s 大小档=%d 帽子种类=%d 对战方式=%s（磐石恒最难）｜我执=%s" % [
-		_board_label(_sel_board), _sel_size, _sel_hatkind, _mode_label(_sel_mode),
+	print("[菜单] 已恢复上一局选项：棋盘=%s 大小档=%d 对战方式=%s（磐石恒最难）｜我执=%s" % [
+		_board_label(_sel_board), _sel_size, _mode_label(_sel_mode),
 		"白" if GameConfig.practice_side == 1 else "黑"])
 
 ## ↩️ 2026-11-24：`_select_board_option()` / `_set_board_opt_selected()` 复活（见上方
@@ -2701,10 +2700,10 @@ func _on_size_opt_selected(index: int) -> void:
 		return
 	_select_size(int(tbl[index]))
 
-# ---------------- ② 对战方式（5 档） ----------------
+# ---------------- ② 对战方式（6 档） ----------------
 ## 下拉项的顺序 = 值数组的顺序（**取值的唯一真源**）。
 func _mode_opt_values() -> Array:
-	return [MODE_LOCAL, MODE_VS_AI, MODE_XGAI, MODE_LIUSHUI, MODE_YEMA]
+	return [MODE_LOCAL, MODE_VS_AI, MODE_XGAI, MODE_LIUSHUI, MODE_YEMA, MODE_TGN]
 
 func _build_mode_opt() -> void:
 	var opt := OptionButton.new()
@@ -2810,6 +2809,8 @@ func _mode_label(id: int) -> String:
 		return "流水"
 	if id == MODE_YEMA:
 		return "野马"
+	if id == MODE_TGN:
+		return "天工"
 
 	return MenuModel.mode_label(id)
 
@@ -2837,7 +2838,10 @@ func _mode_label(id: int) -> String:
 ## ★ 空题库时把 `_eg_sel_id` 清空：选中 id 指着一道不存在的题，是所有"按 id 找题"的读口
 ##   （`_eg_current()`）唯一会静默返回 `{}` 的情形 —— 那正是"按钮亮着但点不动"的来源。
 func _eg_reload() -> void:
-	_eg_list = EndGame.list_all()
+	# ★ 2026-12-07：题库列表 = **内置教程关 + 玩家自存的题**（`Levels.merge`，同 id 以内置版为准）。
+	#   教程关是产品内容，不能只活在 `user://` 里（换机器 / 清存档就没了）。
+	#   ⚠️ 顺序有语义：内置关排在最前，玩家自己攒的题接在后面。
+	_eg_list = Levels.merge(EndGame.list_all())
 	if _eg_list.is_empty():
 		_eg_sel_id = ""
 		return
@@ -2863,7 +2867,10 @@ func _eg_select(id: String) -> void:
 ## ★ 参数**必须写在这一行里**：残局页是列表，没有"某一道题的说明行"这种位置
 ##   （旧版练习页有一行专门写它，那是单题语境才成立的排版）。
 func _eg_row_text(p: Dictionary, idx: int) -> String:
-	return "%d · %s ｜ %s" % [idx + 1, str(p.get("name", "死活题")), EndGame.describe(p)]
+	# 内置教程关排在最前，行首带「教程」二字 —— 否则它和玩家自存的题长得一样，
+	#   而两者的玩法不同（教程关严格限手、只收正解）。
+	var head: String = "教程" if bool(p.get("builtin", false)) else str(idx + 1)
+	return "%s · %s ｜ %s" % [head, str(p.get("name", "死活题")), EndGame.describe(p)]
 
 ## 当前选中的题目（`{}` = 题库空 / 没选）。**唯一读口**：开始做题、状态行都读它。
 func _eg_current() -> Dictionary:
@@ -2879,8 +2886,9 @@ func _eg_current() -> Dictionary:
 func _eg_info_text() -> String:
 	var p: Dictionary = _eg_current()
 	if p.is_empty():
-		return "题库是空的：在对弈里复盘一局 → 「存为死活题」"
-	return "共 %d 道 ｜ 已选：%s" % [_eg_list.size(), str(p.get("name", "死活题"))]
+		return "题库为空：在对弈中复盘一局，再选「存为死活题」"
+	return "共 %d 道（教程 %d）｜ 已选：%s" % [
+		_eg_list.size(), Levels.count(), str(p.get("name", "死活题"))]
 
 ## 「开始做题」：把选中题目下发给对局侧，然后转场。
 ##
@@ -2896,6 +2904,7 @@ func _start_endgame() -> void:
 	GameConfig.xg_opponent = bool(plan["xg"])
 	GameConfig.liushui_opponent = bool(plan["liushui"])
 	GameConfig.yema_opponent = bool(plan["yema"])
+	GameConfig.tgn_opponent = bool(plan["tgn"])
 	# ★ 棋盘规格由**题目**决定，不走 `_push_board_choice()`：那道题是在某张具体的盘上截出来的
 	#   （种子/盘型/尺寸都定了），换成菜单上的那张盘 ⇒ 手顺一格都对不上（落子直接被拒）。
 	#   盘规格在 `game.gd` 里由 `replay_apply_board_spec(_endgame)` 应用。
@@ -2905,18 +2914,8 @@ func _start_endgame() -> void:
 
 ## 房间可见性 → 文案（**单一真源**）。状态栏那一行、勾选块的说明都读它。
 ## ★ 2026-11-09：取代 `_netmode_label()`（两档标签）—— 两档整族删除后只剩**建房选项**一个语义。
-func _duel_vis_label() -> String:
-	if _duel_visibility == LOBBY_VIS_FRIENDS:
-		return "仅好友"
-	return "公开大厅"
-
-## 建房时勾「仅好友」⇒ 换真源（**唯一写点**）。
-## ★ `CheckButton` 自己会翻面 ⇒ 这里只把**状态**跟上，其余（状态栏文案）由
-##   `_refresh_duel_status()` 派生 —— 一个真源、多处显示（铁律 7）。
-## ⚠️ 连点同一个勾选块不会走这里（`toggled` 只在状态**变化**时发）⇒ 真源不会被搞乱。
-func _on_duel_friends_toggled(pressed: bool) -> void:
-	_duel_visibility = LOBBY_VIS_FRIENDS if pressed else LOBBY_VIS_PUBLIC
-	_refresh_duel_status()
+# ⚰️ 2026-12-10 删 `_duel_vis_label()` / `_on_duel_friends_toggled()`：用户口令「不需要仅好友了，
+#   好友要么直接邀请要么就也建公开房间」⇒ 可见性不再是玩家选项，由两个入口各自写死。
 
 # ====== 对弈页 = 常规联机大厅（2026-11-09 大改）======
 ##
@@ -2948,12 +2947,8 @@ func _on_duel_friends_toggled(pressed: bool) -> void:
 ##   ＋ `--labeltest` 的对弈页布局四档视口扫描（页内控件不越界 / 不压底栏）。
 
 
-## 顶部**状态栏**（本页唯一视图的关键信息面板）。
-## ★ 派生**只有这一处**：状态栏几行 + 建房行的可见性勾选块，全部读 `_duel_visibility`
-##   与 Steam 的**当前状态**。别在任何别处另写一份"我是不是连上了"（量具说谎比不显示更坏）。
-## ★★ 2026-11-09：原来这里只报"我是谁 + 战绩"（`_refresh_duel_header()`），
-##   而"Steam 连没连""房间可见性"两件**关键信息**根本没写出来 ⇒ 玩家进了大厅
-##   也不知道自己在不在联机、开的房是公开还是仅好友 ⇒ 这次补齐。
+## 顶部**状态栏**。派生**只有这一处**：身份 / 规则 / Steam 状态 / 快速匹配按钮的两态。
+## 别在任何别处另写一份"我是不是连上了"（量具说谎比不显示更坏）。
 func _refresh_duel_status() -> void:
 	# ① 身份 + 战绩（可能很长的大昵称 ⇒ 仍 `clip_text`；截的是昵称，不是别的）
 	if _duel_me != null and is_instance_valid(_duel_me):
@@ -2965,28 +2960,26 @@ func _refresh_duel_status() -> void:
 		#   （既查文案含「各选一张」「随机抽」，也查换盘之后不许改口）。
 		_duel_me.text = "我：%s ｜ 联机战绩 %s" % [
 				nm if nm != "" else "未连接 Steam", GameConfig.record_str()]
-	# ② Steam 连接状态（**只读**当前状态，不在这里 `ensure_init()` ——
-	#   建页绝不碰 Steam，见 `_build_duel_ui()` 的注释）
+	# ② Steam 连接状态 —— 规则行**右端**的一个短标签（2026-12-10）。
+	#   ★ 原来是一整行「Steam：已连接」：它其实是个**状态点**级别的信息，占一整行太贵。
+	#     原因挪进 tooltip —— 玩家想知道"为什么连不上"时鼠标一悬停就有，不悬停就不占地方。
 	if _duel_steam_lb != null and is_instance_valid(_duel_steam_lb):
 		var st: String = SteamNet.state()
 		if st == SteamNet.ST_READY:
-			_duel_steam_lb.text = "Steam：已连接（可以建房与加入）"
+			_duel_steam_lb.text = "Steam 已连接"
+			_duel_steam_lb.tooltip_text = ""
 		elif st == SteamNet.ST_IDLE:
-			_duel_steam_lb.text = "Steam：尚未连接（点「刷新」或建房时会自动尝试）"
+			_duel_steam_lb.text = "Steam 未连接"
+			_duel_steam_lb.tooltip_text = ""
 		else:
-			_duel_steam_lb.text = "Steam：不可用（%s）" % SteamNet.reason()
+			_duel_steam_lb.text = "Steam 不可用"
+			_duel_steam_lb.tooltip_text = SteamNet.reason()
 	# ③ 规则：棋盘与格数**在对局内**定（双方各选一张、随机抽）
 	if _duel_rule_lb != null and is_instance_valid(_duel_rule_lb):
-		_duel_rule_lb.text = "棋盘与格数进入对局后各选一张、随机抽"
-	# ④ 房间可见性（公开大厅 / 仅好友）—— 与建房那个勾选块**同一个真源**
-	if _duel_vis_lb != null and is_instance_valid(_duel_vis_lb):
-		_duel_vis_lb.text = "房间可见性：%s（%s）" % [
-				_duel_vis_label(),
-				"只有 Steam 好友能看到并加入" if _duel_visibility == LOBBY_VIS_FRIENDS
-				else "任何人都能看到"]
-	# ⑤ 勾选块自身的按下态（状态栏与它必须一致 ⇒ 同一真源派生）
-	if _duel_friends_btn != null and is_instance_valid(_duel_friends_btn):
-		_duel_friends_btn.button_pressed = (_duel_visibility == LOBBY_VIS_FRIENDS)
+		_duel_rule_lb.text = "对手到齐后先定格数，双方再各选一张棋盘，随机抽定"
+	# 快速匹配按钮兼「开始 / 取消」两态。必须在这里派生 —— 切页会重建控件。
+	if _quick_btn != null and is_instance_valid(_quick_btn):
+		_quick_btn.text = "取消等待" if _waiting_lobby != 0 else "快速匹配"
 
 # ⚰️ 2026-11-04 墓碑（名字不许回收）：这里原有 `_duel_board_summary()` —— 把主菜单那三个
 #   `_sel_*` 拼成"盘名·大小"给页首显示。棋盘改成「对局内各选一张、随机抽」之后，
@@ -3125,61 +3118,82 @@ func _build_duel_ui() -> void:
 	_duel_set_content_width(sbox)
 	col.add_child(sbox)
 	_duel_status_box = sbox
-	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 2)
+	# 身份条压成两行：身份 / 规则 + 右端连接状态。
+	# ⚠️ 规则必须独立成行 —— 判据 ⑬ 钉着（大昵称会把身份行挤成省略号，规则挤进去就被吃掉）。
+	var sv := HBoxContainer.new()
+	sv.add_theme_constant_override("separation", 10)
+	sv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	sbox.add_child(sv)
+	var av := TextureRect.new()
+	av.custom_minimum_size = Vector2(36, 36)
+	av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var av_tex: Texture2D = SteamNet.avatar_texture(SteamNet.my_id(), SteamNet.AVATAR_MEDIUM)
+	if av_tex != null:
+		av.texture = av_tex
+	sv.add_child(av)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	right.add_theme_constant_override("separation", 2)
+	sv.add_child(right)
 	_duel_me = _ui_label("", 18)
-	# ★ 这一行带昵称 ⇒ 可能很长。Label 会按文本撑开**最小宽度**，不夹住就把整页顶出右沿。
+	# 昵称可能很长：不夹住会把整页顶出右沿
 	_duel_me.clip_text = true
 	_duel_me.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	sv.add_child(_duel_me)
-	_duel_steam_lb = _ui_label("", 16)
-	sv.add_child(_duel_steam_lb)
-	_duel_rule_lb = _ui_label("", 16)
+	right.add_child(_duel_me)
+	var rule_row := HBoxContainer.new()
+	rule_row.add_theme_constant_override("separation", 8)
+	right.add_child(rule_row)
+	_duel_rule_lb = _ui_label("", 15)
+	_duel_rule_lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_duel_rule_lb.clip_text = true
+	_duel_rule_lb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_duel_rule_lb.add_theme_color_override("font_color", GameConfig.ink_color())
-	sv.add_child(_duel_rule_lb)
-	_duel_vis_lb = _ui_label("", 16)
-	sv.add_child(_duel_vis_lb)
+	rule_row.add_child(_duel_rule_lb)
+	_duel_steam_lb = _ui_label("", 15)
+	_duel_steam_lb.size_flags_horizontal = Control.SIZE_SHRINK_END
+	rule_row.add_child(_duel_steam_lb)
 
-	# ── ② 建房（常规大厅的「创建房间」）──
-	#   ★ 用户口令「想好友联机就在建房时选仅好友就行」⇒ **可见性是建房时的一个选项**，
-	#     不是并列的一页。它只写**一个**真源（`_duel_visibility`），状态栏那行同步派生。
-	#   ⚠️ 用 `CheckButton` 而不是下拉：判据 ⑭ 钉着"本页零下拉"（座位下拉删掉后的口径）。
+	# 两个主行动：邀请好友（建仅好友房 + 弹 Steam 邀请窗）/ 快速匹配（建公开房）
 	var host_row := HBoxContainer.new()
-	host_row.add_theme_constant_override("separation", 12)
+	host_row.add_theme_constant_override("separation", 10)
 	host_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_child(host_row)
 	_enter_btn = Button.new()
-	_enter_btn.text = "Steam 建房并进入"
-	_enter_btn.custom_minimum_size = Vector2(0.0, 40.0)
+	_enter_btn.text = "邀请 Steam 好友"
+	_enter_btn.custom_minimum_size = Vector2(0.0, 42.0)
 	_enter_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_page_button(_enter_btn)          # 主题色（未选态）；本页按钮都浮在页面底上
-	_enter_btn.pressed.connect(_host_enter_game)
+	_style_page_button(_enter_btn)
+	_enter_btn.pressed.connect(_invite_friend_flow)
 	host_row.add_child(_enter_btn)
-	_duel_friends_btn = CheckButton.new()
-	_duel_friends_btn.text = "仅好友"
-	_duel_friends_btn.custom_minimum_size = Vector2(0.0, 40.0)
-	_duel_friends_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
-	_duel_friends_btn.toggled.connect(_on_duel_friends_toggled)
-	host_row.add_child(_duel_friends_btn)
-	# 建房须知（两句合一）：① 双方都要点「准备」才开始落子；② 房间号在哪、怎么给好友。
-	#   ★ `_code_hint` 仍是这个 Label：`--steamuitest` ① 读它的 `.text` 找 "Steam"。
-	_code_hint = _ui_label("双方进入对局后各点一次「准备」，两人都准备好才开始落子\n"
-			+ "Steam 房间号：建房后显示在对局界面（右上角），把它发给好友", 16)
-	# ★★ 别用写死的浅灰（0.82,0.84,0.88）：那是**旧浮层**的配色 —— 旧面板自带深色底，
-	#   浅色系主题下浅灰字几乎看不见（目检实测就是一条淡痕）。
-	#   ⇒ 一律走 `_ui_label()` 的主题自适应墨色（与棋谱页/设置页同一条纪律）。
+	_quick_btn = Button.new()
+	_quick_btn.text = "快速匹配"
+	_quick_btn.custom_minimum_size = Vector2(0.0, 42.0)
+	_quick_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_page_button(_quick_btn)
+	_quick_btn.pressed.connect(_start_quick_match)
+	host_row.add_child(_quick_btn)
+	# 判据 ① 读这一行的 "Steam" 二字
+	_code_hint = _ui_label("好友可在 Steam 好友列表加入", 15)
 	_code_hint.add_theme_color_override("font_color", GameConfig.ink_color())
+	_code_hint.clip_text = true
+	_code_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(_code_hint)
 
-	# ── ③ 刷新行（大厅工具条）──
+	# 列表标题兼状态行：有房报条数与排序口径，空时报上次有人开房
 	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 12)
+	bar.add_theme_constant_override("separation", 10)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_child(bar)
+	_lobby_status = _ui_label("等待中的房间", 17)
+	_lobby_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# ★ clip 不能省：Label 会被长文案**撑大最小宽** ⇒ 把整页顶出右沿（与列表行同一族）。
+	_lobby_status.clip_text = true
+	_lobby_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	bar.add_child(_lobby_status)
 	_lobby_refresh_btn = Button.new()
 	_lobby_refresh_btn.text = "刷新"
-	_lobby_refresh_btn.custom_minimum_size = Vector2(92.0, 34.0)
+	_lobby_refresh_btn.custom_minimum_size = Vector2(68.0, 30.0)
 	_style_page_button(_lobby_refresh_btn)
 	_lobby_refresh_btn.pressed.connect(_refresh_lobby_list)
 	bar.add_child(_lobby_refresh_btn)
@@ -3190,15 +3204,54 @@ func _build_duel_ui() -> void:
 	if not GameConfig.lite:
 		_duel_records_btn = Button.new()
 		_duel_records_btn.text = "棋谱"
-		_duel_records_btn.custom_minimum_size = Vector2(92.0, 34.0)
+		_duel_records_btn.custom_minimum_size = Vector2(68.0, 30.0)
 		_style_page_button(_duel_records_btn)
 		_duel_records_btn.pressed.connect(func() -> void: _set_page(PAGE_RECORDS))
 		bar.add_child(_duel_records_btn)
-	_lobby_status = _ui_label("点「刷新」搜索正在等待的对手", 16)
-	_lobby_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# ★ clip 不能省：Label 会被长文案**撑大最小宽** ⇒ 把整页顶出右沿（与列表行同一族）。
-	_lobby_status.clip_text = true
-	bar.add_child(_lobby_status)
+
+	# ④ 快速匹配的候选卡（默认隐藏，在列表之上。不参与列表重建 ⇒ 不会跟着闪）
+	_match_card = PanelContainer.new()
+	_match_card.visible = false
+	var msb := StyleBoxFlat.new()
+	var mac: Color = GameConfig.accent_color()
+	msb.bg_color = Color(0, 0, 0, 0)
+	msb.border_color = Color(mac.r, mac.g, mac.b, 0.55)
+	msb.set_border_width_all(1)
+	msb.set_corner_radius_all(8)
+	msb.content_margin_left = 12.0
+	msb.content_margin_right = 10.0
+	msb.content_margin_top = 8.0
+	msb.content_margin_bottom = 8.0
+	_match_card.add_theme_stylebox_override("panel", msb)
+	col.add_child(_match_card)
+	var mrow := HBoxContainer.new()
+	mrow.add_theme_constant_override("separation", 8)
+	mrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_match_card.add_child(mrow)
+	var mcol := VBoxContainer.new()
+	mcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mcol.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mcol.add_theme_constant_override("separation", 2)
+	mrow.add_child(mcol)
+	_match_title = _ui_label("", 16)
+	_match_title.clip_text = true
+	_match_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	mcol.add_child(_match_title)
+	_match_sub = _ui_label("", 15)
+	_match_sub.add_theme_color_override("font_color", GameConfig.ink_color())
+	mcol.add_child(_match_sub)
+	var mjoin := Button.new()
+	mjoin.text = "加入"
+	mjoin.custom_minimum_size = Vector2(72.0, 32.0)
+	_style_page_button(mjoin)
+	mjoin.pressed.connect(_accept_match)
+	mrow.add_child(mjoin)
+	var mskip := Button.new()
+	mskip.text = "继续等"
+	mskip.custom_minimum_size = Vector2(84.0, 32.0)
+	_style_page_button(mskip)
+	mskip.pressed.connect(_skip_match)
+	mrow.add_child(mskip)
 
 	# ── ④ 对手列表（**直接列在下面**，占满剩余空间）──
 	_lobby_scroll = ScrollContainer.new()
@@ -3215,21 +3268,22 @@ func _build_duel_ui() -> void:
 	_lobby_scroll.add_child(box)
 	_lobby_list_box = box
 
-	# ── ⑤ 加入房间号（好友局的另一条路：房间号）──
-	#   ★ 与提示**同一行**（不另起一行）：常规大厅里"加入房间"是工具条上的一小块，
-	#     而本页 640 高视口的余量只有几十像素（`--menutest` ⑬ 的"最紧余量"）。
-	#   ⚠️ `_join_hint` **必须仍是 Label**：`--steamuitest` ① 读的是它的 `.text`。
+	# 用 4 位码加入。判据 ① 读 `_join_hint` 文本；⑭ 钉着本页零下拉。
 	var join_row := HBoxContainer.new()
 	join_row.add_theme_constant_override("separation", 8)
 	join_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_child(join_row)
-	_join_hint = _duel_section_title("输入 Steam 房间号加入")
+	_join_hint = _ui_label("Steam 房间号", 15)
 	_join_hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_join_hint.add_theme_color_override("font_color", GameConfig.ink_color())
 	join_row.add_child(_join_hint)
 	_ip_edit = LineEdit.new()
-	_ip_edit.placeholder_text = "房间号（数字）"
-	_ip_edit.custom_minimum_size = Vector2(220.0, 34.0)
-	_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# max_length 是硬闸：多敲一位进不去。占位文案要含「房间号」（判据 ①）。
+	_ip_edit.placeholder_text = "4 位房间号"
+	_ip_edit.max_length = 4
+	_ip_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ip_edit.custom_minimum_size = Vector2(110.0, 34.0)
+	_ip_edit.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_ip_edit.focus_mode = Control.FOCUS_ALL
 	join_row.add_child(_ip_edit)
 	_join_btn = Button.new()
@@ -3245,6 +3299,11 @@ func _build_duel_ui() -> void:
 	#   （量的是函数，不是"建页有没有调它"）⇒ 又一条"探针/判据/目检三件分工"（铁律 11）。
 	#   现已补 ⓪ 号判据专守"建页即自洽"。
 	_refresh_duel_status()
+	# ★ 2026-12-10：4 位码反查是**异步**的（结果走这条信号）。
+	#   连接放在建页里、带 `is_connected` 去重 —— 切页会重建控件，
+	#   重复 connect 会让同一个结果被处理两次（第二次数值已经空了，会误报"没有这个房间"）。
+	if not SteamNet.steam_lobby_code_result.is_connected(_on_lobby_code_result):
+		SteamNet.steam_lobby_code_result.connect(_on_lobby_code_result)
 	# 进页自动刷一次大厅（常规大厅的观感：打开就有列表）。
 	# ⚠️ 自动化运行**不刷**：自检不该依赖 Steam，也不该在日志里留联机痕迹。
 	if not _is_automated_run():
@@ -3268,11 +3327,10 @@ func _forget_duel_refs() -> void:
 	_duel_me = null
 	_duel_steam_lb = null
 	_duel_rule_lb = null
-	_duel_vis_lb = null
 	_duel_col = null
-	_duel_friends_btn = null
 	_code_hint = null
 	_enter_btn = null
+	_quick_btn = null
 	_join_hint = null
 	_ip_edit = null
 	_join_btn = null
@@ -3281,30 +3339,32 @@ func _forget_duel_refs() -> void:
 	_lobby_status = null
 	_lobby_scroll = null
 	_lobby_list_box = null
+	_match_card = null
+	_match_title = null
+	_match_sub = null
+	_match_lid = 0
 	# ⚰️ 2026-11-09 墓碑（名字不许回收）：这里原有 `_duel_tabs.clear()` /
 	#   `_duel_invite_box = null` / `_duel_invite_col = null` / `_duel_lobby_box = null`
 	#   —— 两档（好友联机 / 公开大厅）整族删除后，这三个成员与 `_duel_tabs` 一起没了。
 	#   ⇒ 清引用名单必须与成员声明**同步**（少清一个 = 访问已 queue_free 的节点）。
 
-## ⚰️ 2026-11-09 墓碑（名字不许回收）：这里原有 `_duel_find_tab_button(id)` ——
-##   按**档位 id** 从控件树里找出那个切换块（判据 ⑫a 用）。两档整族删除后没有"切换块"
-##   这个对象了 ⇒ 函数与它的调用点一起退役。
-##   ★ 取代它的新写法：`_duel_find_button()`（按**控件文本**找）—— 可见性勾选块
-##   是**唯一**的一个可按文本认的控件（`_duel_find_button()` 保留、继续用）。
+## 墓碑（2026-11-09）：`_duel_find_tab_button(id)` 随两档删除；`_duel_find_button()` 保留继续用。
+## 墓碑（2026-12-10）：`_duel_find_check()` 随「仅好友」勾选块删除。
 
-## 从**控件树**里按文本找出 `CheckButton`（判据用）。
-## ★ 与 `_duel_find_button()` 并存但**故意不合并**：那个找 `Button`、这个找 `CheckButton`
-##   —— 合并成一个"按文本找按钮"会在找不到时让人猜是哪一类（**静默选错分支**）。
-func _duel_find_check(node: Node, text: String) -> CheckButton:
-	if node == null or not is_instance_valid(node):
-		return null
-	if node is CheckButton and (node as CheckButton).text == text:
-		return node as CheckButton
-	for c in node.get_children():
-		var hit := _duel_find_check(c, text)
-		if hit != null:
-			return hit
-	return null
+## 按钮 `pressed` 连到了哪个方法 —— 判据 ⑫a 用它量接线，不调回调。
+func _pressed_target(btn: Button) -> String:
+	if btn == null or not is_instance_valid(btn):
+		return ""
+	for c in btn.pressed.get_connections():
+		var cb: Callable = c.get("callable", Callable())
+		if cb.is_valid():
+			return str(cb.get_method())
+	return ""
+
+
+## 建房类型由入口决定：邀请 ⇒ 仅好友（好友靠 overlay 进），匹配 ⇒ 公开。判据 ⑫b 量这一处。
+func _lobby_type_for_intent(intent: String) -> int:
+	return SteamNet.LOBBY_TYPE_FRIENDS_ONLY if intent == "invite" else SteamNet.LOBBY_TYPE_PUBLIC
 
 
 func _duel_find_button(node: Node, text: String) -> Button:
@@ -3340,7 +3400,7 @@ func _refresh_lobby_list(quiet: bool = false) -> void:
 func _do_refresh_lobby_list() -> void:
 	_clear_lobby_list()
 	if _lobby_status != null and is_instance_valid(_lobby_status):
-		_lobby_status.text = "正在搜索对手…"
+		_lobby_status.text = "正在刷新…"
 	if not SteamNet.steam_lobby_list_received.is_connected(_on_lobby_list_received):
 		SteamNet.steam_lobby_list_received.connect(_on_lobby_list_received)
 	SteamNet.request_lobby_list()
@@ -3356,17 +3416,68 @@ func _clear_lobby_list() -> void:
 
 func _on_lobby_list_received(ids: Array) -> void:
 	_clear_lobby_list()
-	if ids.is_empty():
-		if _lobby_status:
-			_lobby_status.text = "没有在等待的对手（点「刷新」重试）"
-		return
-	if _lobby_status:
-		_lobby_status.text = "找到 %d 位玩家" % ids.size()
+	var others: Array = []
 	for e in ids:
-		var lid := int(e)
-		if lid == 0:
+		var lid: int = int(e)
+		# 自己被 Steam 也返回一份（公开房自己能看见），跳过 —— 改用带「取消」的 self row
+		if lid == 0 or lid == _waiting_lobby:
 			continue
-		_lobby_list_box.add_child(_make_lobby_row(lid))
+		others.append(lid)
+	# 按建房时间戳升序：等最久的排最前。同秒按 id 兜底，否则每次刷新顺序会抖。
+	others.sort_custom(func(a, b) -> bool:
+		var ta: int = _lobby_created_ts(int(a))
+		var tb: int = _lobby_created_ts(int(b))
+		if ta == tb:
+			return int(a) < int(b)
+		return ta < tb)
+	if _waiting_lobby != 0:
+		_lobby_list_box.add_child(_make_self_row(_waiting_lobby))
+	for lid in others:
+		_lobby_list_box.add_child(_make_lobby_row(int(lid)))
+	if not others.is_empty():
+		_lobby_seen_touch()
+	if _lobby_status == null or not is_instance_valid(_lobby_status):
+		return
+	if not others.is_empty():
+		_lobby_status.text = "%d 间在等" % others.size()
+	elif _waiting_lobby != 0:
+		_lobby_status.text = "等待中 · 暂无其他房间"
+	else:
+		_lobby_status.text = _lobby_empty_hint()
+
+
+## 空态：没有房间，顺手报"多久前还有人开房"（本地 `user://lobby_seen.cfg`，不联网）。
+func _lobby_empty_hint() -> String:
+	_lobby_seen_load()
+	var ts: int = _lobby_seen_ts
+	if ts <= 0:
+		return "未发现等待中的房间"
+	var mins: int = int((Time.get_unix_time_from_system() - float(ts)) / 60.0)
+	if mins < 2:
+		return "未发现房间 · 刚刚还有人在等"
+	if mins < 60:
+		return "未发现房间 · %d 分钟前还有人开房" % mins
+	return "未发现等待中的房间"
+
+
+## 从本机读"最近一次看到有人开房"的时间（只读一次，之后走成员缓存）。
+func _lobby_seen_load() -> void:
+	if _lobby_seen_ts != 0:
+		return
+	var f := ConfigFile.new()
+	if f.load("user://lobby_seen.cfg") == OK:
+		_lobby_seen_ts = int(f.get_value("lobby", "last_seen", 0))
+
+
+## 记一笔"这一刻大厅里有人"（节流 60s 写盘，避免每 4 秒刷新都写文件）。
+func _lobby_seen_touch() -> void:
+	var now: int = int(Time.get_unix_time_from_system())
+	if now - _lobby_seen_ts < 60:
+		return
+	_lobby_seen_ts = now
+	var f := ConfigFile.new()
+	f.set_value("lobby", "last_seen", now)
+	f.save("user://lobby_seen.cfg")
 
 ## 大厅列表里的一行 = **两行**（昵称+加入 / 胜率），不是原来的一行三列。
 ## ★★ 为什么必须改结构（2026-10-02）：大厅面板搬进共用槽位后宽度只有 240（内宽 224），
@@ -3378,6 +3489,8 @@ func _on_lobby_list_received(ids: Array) -> void:
 ##   这与 `_fit_online_panel_children()` 里「输入框吃余量、按钮固定」是同一条纪律。
 const LOBBY_JOIN_W: float = 64.0
 const LOBBY_ROW_MIN_W: float = 60.0
+## 卡片最小高度（2026-12-10 卡片化）。40 头像 + 上下各 8 内边距 + 4 余量。
+const LOBBY_CARD_H: float = 64.0
 
 
 func _make_lobby_row(lid: int) -> Control:
@@ -3387,30 +3500,133 @@ func _make_lobby_row(lid: int) -> Control:
 	var rec := String(SteamNet.lobby_get_data(lid, SteamNet.LOBBY_RECORD_KEY))
 	if rec == "":
 		rec = "—"
+	# 卡片：左 Steam 头像 + 右两行。排版仍复用 `_lobby_row_*`（长昵称顶出按钮的老防线不动）。
+	var card := _lobby_card_shell(false)
+	var h: HBoxContainer = card[1]
+	h.add_child(_lobby_avatar(SteamNet.lobby_owner(lid)))
 	var row := _lobby_row_shell()
-	var name_lbl := _lobby_row_name(nm)
-	var rec_lbl := _lobby_row_record(rec)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(row)
 	var join := Button.new()
 	join.text = "加入"
 	join.custom_minimum_size = Vector2(LOBBY_JOIN_W, 30)
 	join.size = Vector2(LOBBY_JOIN_W, 30)
 	_style_page_button(join)
 	join.pressed.connect(_join_lobby.bind(lid))
-	_lobby_row_line1(row).add_child(name_lbl)
+	_lobby_row_line1(row).add_child(_lobby_row_name(nm))
 	_lobby_row_line1(row).add_child(join)
-	row.add_child(rec_lbl)
-	return row
+	# 第二行：战绩 + 等待时长（排序口径要看得见）
+	var sub: String = rec
+	var waited: String = _waited_text(_lobby_created_ts(lid))
+	if waited != "":
+		sub = "%s  ·  %s" % [rec, waited]
+	row.add_child(_lobby_row_record(sub))
+	return card[0]
 
-## 与 `_make_lobby_row()` 同构，但昵称/胜率**由参数给**（截图夹具专用，不读 Steam）。
-## ★ 刻意复制而不是给 `_make_lobby_row()` 加可选参数：那函数是生产路径，
-##   给它挂"只在截图时为真"的分支 = 往真源里塞一条测试专用岔路（铁律：判据/夹具不碰真源）。
-##   ⚠️ 但**排版部分共用** `_lobby_row_shell/_lobby_row_name/_lobby_row_record` ——
-##   排版是生产关注点（长昵称顶出「加入」是用户看得见的 bug），不该各写一份：
-##   两份排版各改一处 ⇒ 有一半概率"截图看着好、实机坏"（截图恰好是唯一目检件）。
+
+## 卡片外壳，返回 `[PanelContainer, HBoxContainer]`。描边：自己的房 0.55，别人 0.18。
+func _lobby_card_shell(self_row: bool) -> Array:
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	var ac: Color = GameConfig.accent_color()
+	sb.bg_color = Color(0, 0, 0, 0)
+	sb.border_color = Color(ac.r, ac.g, ac.b, 0.55 if self_row else 0.18)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 12.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 8.0
+	sb.content_margin_bottom = 8.0
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.custom_minimum_size = Vector2(0.0, LOBBY_CARD_H)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	h.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pc.add_child(h)
+	return [pc, h]
+
+
+## 卡片左边的 Steam 头像（40×40）。拿不到就留空位，保证两种行高度一致。
+func _lobby_avatar(sid: int) -> TextureRect:
+	var av := TextureRect.new()
+	av.custom_minimum_size = Vector2(40, 40)
+	av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	if sid != 0:
+		var tex: Texture2D = SteamNet.avatar_texture(sid, SteamNet.AVATAR_MEDIUM)
+		if tex != null:
+			av.texture = tex
+	return av
+
+
+## 自己的房：恒在最上面、描边更亮、按钮是「取消」。
+## ★ 仅好友房不进 Steam 列表，这一行是玩家唯一能看见"我的房还开着"的地方。
+func _make_self_row(lid: int) -> Control:
+	var code: String = SteamNet.lobby_get_data(lid, SteamNet.LOBBY_CODE_KEY)
+	var sub: String = "等待中"
+	if code != "":
+		sub = "房间号 %s" % code
+	var card := _lobby_card_shell(true)
+	var h: HBoxContainer = card[1]
+	h.add_child(_lobby_avatar(SteamNet.my_id()))
+	var row := _lobby_row_shell()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(row)
+	var nm: String = SteamNet.my_persona()
+	_lobby_row_line1(row).add_child(_lobby_row_name((nm if nm != "" else "我") + "（你）"))
+	var cancel := Button.new()
+	cancel.text = "取消"
+	cancel.custom_minimum_size = Vector2(LOBBY_JOIN_W, 30)
+	cancel.size = Vector2(LOBBY_JOIN_W, 30)
+	_style_page_button(cancel)
+	cancel.pressed.connect(_cancel_waiting)
+	_lobby_row_line1(row).add_child(cancel)
+	# 自己这行不能走 `_lobby_row_record()`（会加「胜率」前缀）
+	row.add_child(_lobby_row_note(sub))
+	return card[0]
+
+
+## 中性说明标签（卡片第二行，不带「胜率」前缀、不抢强调色）。
+func _lobby_row_note(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.custom_minimum_size = Vector2(LOBBY_ROW_MIN_W, 0)
+	l.clip_text = true
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l.add_theme_font_size_override("font_size", 15)
+	l.add_theme_color_override("font_color", GameConfig.ink_color())
+	return l
+
+
+## 房主写的建房时间戳。读不到返回 0（旧构建的房，排序视为等最久）。
+func _lobby_created_ts(lid: int) -> int:
+	var raw: String = String(SteamNet.lobby_get_data(lid, SteamNet.LOBBY_CREATED_KEY))
+	if raw == "" or not raw.is_valid_int():
+		return 0
+	return int(raw)
+
+
+## "已等 N 分钟"。房主时钟可能快 ⇒ 差值夹到 0，不打负号。
+func _waited_text(ts: int) -> String:
+	if ts <= 0:
+		return ""
+	var mins: int = int((Time.get_unix_time_from_system() - float(ts)) / 60.0)
+	if mins < 1:
+		return "刚开"
+	if mins < 60:
+		return "已等 %d 分钟" % mins
+	return "已等 %d 小时" % int(mins / 60)
+
+## 截图夹具：与生产行同构，昵称/战绩由参数给（不读 Steam）。排版共用上面那几个函数。
 
 
 func _make_lobby_row_shot(nm: String, rec: String) -> Control:
+	var card := _lobby_card_shell(false)
+	var h: HBoxContainer = card[1]
+	h.add_child(_lobby_avatar(0))          # 夹具没有 Steam id ⇒ 走"等宽空位"那一档
 	var row := _lobby_row_shell()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(row)
 	_lobby_row_line1(row).add_child(_lobby_row_name(nm if nm != "" else "玩家"))
 	_lobby_row_line1(row).add_child(Button.new())
 	var jb := _lobby_row_line1(row).get_child(1) as Button
@@ -3422,15 +3638,12 @@ func _make_lobby_row_shot(nm: String, rec: String) -> Control:
 	#   于是"实机已主题化"这件事在目检里反而看不出来（夹具与生产的外观分叉 = 目检说谎）。
 	_style_page_button(jb)
 	row.add_child(_lobby_row_record(rec))
-	return row
+	return card[0]
 
-## 行的外壳：VBox（两行之间 4px）。
-
-
-## 行的外壳：VBox（两行之间 4px）。
+## 行的外壳：VBox（两行之间 4px）。最小高 48 + 卡片上下内边距 8×2 = `LOBBY_CARD_H`。
 func _lobby_row_shell() -> VBoxContainer:
 	var row := VBoxContainer.new()
-	row.custom_minimum_size = Vector2(0, 58)
+	row.custom_minimum_size = Vector2(0, 48)
 	row.add_theme_constant_override("separation", 4)
 	var line1 := HBoxContainer.new()
 	line1.add_theme_constant_override("separation", 6)
@@ -3538,13 +3751,13 @@ func _menu_shot_lobby() -> void:
 	_set_page(PAGE_LOBBY)
 	_layout_setup()
 	if _lobby_status:
-		_lobby_status.text = "找到 4 位玩家"
+		_lobby_status.text = "4 间在等 · 按等待时间排序"
 	_clear_lobby_list()
 	var fake := [
-		["玩家甲", "80%（8胜2负）"],
-		["一个名字很长的陌生对手", "50%（1胜1负）"],
-		["玩家丙", ""],           # 无战绩 ⇒ 该行显示 "胜率 —"
-		["Steam游客_12345678", "0%（0胜3负）"],
+		["玩家甲", "80%（8胜2负）  ·  已等 6 分钟"],
+		["一个名字很长的陌生对手", "50%（1胜1负）  ·  已等 3 分钟"],
+		["玩家丙", "胜率 —  ·  刚开"],           # 无战绩 ⇒ 该行显示 "胜率 —"
+		["Steam游客_12345678", "0%（0胜3负）  ·  已等 12 分钟"],
 	]
 	for e in fake:
 		_lobby_list_box.add_child(_make_lobby_row_shot(String(e[0]), String(e[1])))
@@ -3983,12 +4196,12 @@ func _build_mic_group() -> VBoxContainer:
 	#   接受的理由：右边紧跟着一个动作按钮，短一截读起来是"给按钮让位"而不是"没对齐"。
 	#   ★ 别为了凑齐把「测试麦克风」挪走：它必须紧挨着电平条（要边说边看条）。
 	var r_lv := _ui_setting_row("说话音量",
-		"在这条上按住左右拖动 = 设置声音阈值（竖线所在位置）；说话时音量涨过竖线，对面才听得到；太吵就往右拖。")
+		"拖动竖线设置声音阈值；音量高于阈值时对方才能听到。")
 	_mic_bar = _MicBar.new()
 	_mic_bar.custom_minimum_size = Vector2(120.0, SET_ROW_H)
 	_mic_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mic_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_mic_bar.tooltip_text = "在这条上按住左右拖动 = 设置声音阈值（竖线所在位置）"
+	_mic_bar.tooltip_text = "拖动竖线设置阈值"
 	# 初值**直接写字段、不发信号**：建页时发 `value_changed` 会走一遍存盘（自检口径也不许）
 	_mic_bar.norm = clampf(GameConfig.voice_vad / _MicBar.VAD_MAX, 0.0, 1.0)
 	_mic_bar.value_changed.connect(_on_mic_vad_changed)   # 发的是**物理量** rms
@@ -4011,7 +4224,7 @@ func _build_mic_group() -> VBoxContainer:
 	# ★ 与标签列左沿对齐：它是这一组的"读数"，缩进到内容列起始处才不像正文说明。
 	# ★★ 走 `_ui_hint()`（自动换行）不是随手选：这句在**麦克风失败**时会拼进
 	#   `VoiceChat.mic_reason()`，而那串话长度不可控 —— 不换行就会把内容列顶宽（见该函数注）。
-	_mic_status = _ui_hint("状态：点「测试麦克风」可以试一下", 16)
+	_mic_status = _ui_hint("状态：可用「测试麦克风」试音", 16)
 	box.add_child(_mic_status)
 
 	# ⚰️ 2026-11-11 删除（用户口令「删掉设置页里的冗余说明」）：
@@ -4254,11 +4467,11 @@ func _tick_mic_debug(delta: float) -> void:
 ##   （"我说话才 8%，阈值 25%"）。两处都留着，玩家才能自己判断该拖多远。
 func _mic_status_line(vm: VoiceChat, alive: bool, rms: float) -> String:
 	if not alive:
-		return "状态：点「测试麦克风」可以试一下"
+		return "状态：可用「测试麦克风」试音"
 	if vm.mic_available():
-		return "麦克风正常 · 现在 %d%% · 阈值 %s" % [
+		return "麦克风正常 · 音量 %d%% · 阈值 %s" % [
 				int(round(clampf(rms, 0.0, 1.0) * 100.0)), _vad_text(GameConfig.voice_vad)]
-	return "麦克风用不了：%s" % vm.mic_reason()
+	return "麦克风不可用：%s" % vm.mic_reason()
 
 
 # ---------------------------------------------------------------- 自检（--mictest）
@@ -4574,7 +4787,7 @@ func _build_display_group() -> VBoxContainer:
 	#   压在两行控件中间，把「显示」这一节拉得又高又碎；而那句话是**补充知识**、
 	#   不是操作必需（三个按钮的名字已经说清选什么）。⇒ 屏幕上不出现，鼠标停「屏幕模式」才给。
 	var r_mode := _ui_setting_row("屏幕模式",
-		"全屏为独占模式；无边框全屏切出桌面更流畅，多屏/老显卡下更稳")
+		"全屏为独占模式；无边框全屏切换桌面更流畅，多屏或旧显卡下更稳定")
 	var btns: Array[Button] = []
 	var modes: Array[int] = [GameConfig.MODE_WINDOW, GameConfig.MODE_FULLSCREEN, GameConfig.MODE_BORDERLESS]
 	for m in modes:
@@ -4602,7 +4815,7 @@ func _build_display_group() -> VBoxContainer:
 	#     现在屏幕上仍有两处说状态 ——**开关态本身**（一眼看出开还是关）+ 进对局看到的样子。
 	#     删掉的是"开是什么意思"这句解释，不是状态显示。
 	var r_graph := _ui_setting_row("图模式",
-		"开：网格棋盘 + 圆形棋子（经典观感）；关：显示瓷砖面")
+		"开：网格棋盘与圆形棋子；关：显示瓷砖面")
 	_graph_cb = CheckButton.new()
 	_style_setting_toggle(_graph_cb)
 	# ★ 与 `_cursor_cb` 同一套写法：`toggled(bool)` + 回调开头的幂等守卫。
@@ -5895,44 +6108,42 @@ func _menu_shot_check(n: int) -> void:
 ##   就用不到了，删掉」⇒ `_board_opt` 下拉整族删除，原 ①②③ 守的"下拉 ⇄ 状态同源"
 ##   **被测物不存在了**（给不存在的东西做断言 = 恒真）。原 ④⑤ 里读下拉那一半也一样。
 ##   保留下来的、**仍然活着**的东西重新组成四条（每条都还有牙齿）：
-##   ① **随机位夹取（真源唯一）**：筝形传 true 必须被夹成 false；爱因斯坦传 false 必须
-##      落成 true —— 两条合起来才挡住"夹取规则散成两处"；
+## ★★ 2026-12-02 口径第五次重写（§127：口径变了就改判据、**不许删**）：
+##   爱因斯坦盘整族下线 ⇒ 原 ① 里"爱因斯坦传 false 必须落成 true"与 ④"爱因斯坦随机位不许外溢"
+##   这两个被测物不存在了。现在的四条：
+##   ① **随机位夹取（真源唯一）**：筝形传 true 必须被夹成 false；
 ##   ② **负对照（与 ① 成对）**：有随机版的普通盘**不许**被夹（立方体传 true 必须留成 true）
 ##      —— 只有 ① 的话，一个"把所有盘都夹成不随机"的实现照样全绿；
-##   ③ **大小行恒为三档**（项数 + 项文本），换盘往返之后**回显跟到当前 `_sel_size`**
-##      —— 这是原 ⑤ 的另一半，只验单向时"回程卡住"测不到；
-##   ④ **随机位不许外溢**：爱因斯坦的"恒随机"只属于它自己，切回普通固定盘必须收掉
-##      （否则会得到"彭罗斯随机"这种菜单里并不存在的项）。
+##   ③ **大小行恒为三档**（项数 + 项文本），换盘往返之后**回显跟到当前 `_sel_size`**；
+##   ④ **随机位不许外溢**：切回普通固定盘必须收掉（否则会得到"彭罗斯随机"这种不存在的项）。
 func _board_fold_test() -> void:
 	_set_page(PAGE_MAIN)
 	_layout_setup()
 	# 固定起点：彭罗斯 + 非随机（自检不许依赖上一次运行留下的选择）
 	_select_board_pair(BOARD_PENROSE, false)
-	# ① 随机位夹取（正反两个方向都要有样本）
+	# ① 随机位夹取
 	_select_board_pair(BOARD_KITE, true)
 	var ok_clamp_kite: bool = _sel_board == BOARD_KITE and not _sel_board_random
-	_select_board_pair(BOARD_PENROSE, false)
-	_select_board_pair(BOARD_HAT, false)          # 传 false 也必须落成随机盘
-	var ok_hat_random: bool = _sel_board == BOARD_HAT and _sel_board_random
+	_select_board_pair(BOARD_SNOWFLAKE, false)
+	var ok_keep_false: bool = _sel_board == BOARD_SNOWFLAKE and not _sel_board_random
 	# ② **负对照（与 ① 成对）**：有随机版的普通盘**不许被夹** —— 立方体传 true 必须留成 true。
-	#   只有"筝形被夹掉"这一半的话，一个"把所有盘都夹成不随机"的实现照样全绿。
 	_select_board_pair(BOARD_CUBE, true)
 	var ok_clamp_keep: bool = _sel_board == BOARD_CUBE and _sel_board_random
 	# ③ 大小行恒三档 + 回显跟到当前 `_sel_size`（换盘往返之后也成立）
 	var want_s: Array[String] = ["9×9", "13×13", "19×19"]
 	_sel_size = GameConfig.STANDARD             # 固定起点：档位也钉住（不依赖上一次运行）
-	_select_board_pair(BOARD_PENROSE, false)     # 从爱因斯坦切回普通盘（**不重建页面**）
+	_select_board_pair(BOARD_PENROSE, false)     # 从随机盘切回普通固定盘（**不重建页面**）
 	var row_n: int = _size_opt.item_count if _size_opt != null and is_instance_valid(_size_opt) else -1
 	var row_t: Array[String] = _size_opt_texts()
 	var sel_i: int = _size_opt.selected if _size_opt != null and is_instance_valid(_size_opt) else -99
 	var ok_row: bool = row_n == MenuModel.size_slots().size() and row_t == want_s \
 		and sel_i == MenuModel.size_slots().find(_sel_size)
-	# ④ 随机位不许外溢：爱因斯坦的"恒随机"只属于它自己
+	# ④ 随机位不许外溢
 	var ok_back: bool = not _sel_board_random and not MenuModel.board_random_effective(
 		_sel_board, _sel_board_random)
-	var ok: bool = ok_clamp_kite and ok_hat_random and ok_clamp_keep and ok_row and ok_back
-	print("[boardtest] 夹取筝=%s 爱恒随机=%s 普通盘保留随机位=%s 大小行项数=%d 行=%s 回显=%d/%d 随机位外溢=%s ｜ 结论 %s" % [
-		ok_clamp_kite, ok_hat_random, ok_clamp_keep, row_n, str(row_t), sel_i,
+	var ok: bool = ok_clamp_kite and ok_keep_false and ok_clamp_keep and ok_row and ok_back
+	print("[boardtest] 夹取筝=%s 雪花固定=%s 普通盘保留随机位=%s 大小行项数=%d 行=%s 回显=%d/%d 随机位外溢=%s ｜ 结论 %s" % [
+		ok_clamp_kite, ok_keep_false, ok_clamp_keep, row_n, str(row_t), sel_i,
 		MenuModel.size_slots().find(_sel_size), "无" if ok_back else "有", 
 		"通过 ✓" if ok else "失败 ✗"])
 	get_tree().quit()
@@ -6205,15 +6416,14 @@ func _shape_gen_get() -> Node:
 ##   —— 随卡片一起删了（背景要的就是真几何，不问随机与否，见 `_shape_gen_get()` 的说明）。
 func _shape_polys(ch: Dictionary, w: float, h: float) -> Array:
 	var g := _shape_gen_get()
-	var save: Array = [GameConfig.board_type, GameConfig.board_size, GameConfig.hat_kind,
+	var save: Array = [GameConfig.board_type, GameConfig.board_size,
 		GameConfig.board_random_shape]
 	GameConfig.board_type = int(ch["board"])
 	GameConfig.board_size = int(ch["size"])
-	GameConfig.hat_kind = int(ch["hat_kind"])
 	# ★★ 2026-11-09：随机位也要**显式摆好再还回去**。
 	#   之前这里不碰它 ⇒ 读的是"上一次点开始推过去的"那份值：玩家选了「彭罗斯随机」再去选
 	#   「彭罗斯」，背景仍会每重建一次就长出一张新盘（`_is_random_board()` 被历史状态污染）。
-	#   现在：按本次选择摆好（爱因斯坦恒真，见 `MenuModel.effective_choice()`），画完原样还回。
+	#   现在：按本次选择摆好（`MenuModel.effective_choice()` 的夹取后真值），画完原样还回。
 	GameConfig.board_random_shape = bool(ch["random"])
 	g.call("_apply_board_size", int(ch["size"]))
 	g.call("generate_board")
@@ -6221,8 +6431,7 @@ func _shape_polys(ch: Dictionary, w: float, h: float) -> Array:
 	var tiles: Array = g.get("tiles")
 	GameConfig.board_type = save[0]
 	GameConfig.board_size = save[1]
-	GameConfig.hat_kind = save[2]
-	GameConfig.board_random_shape = bool(save[3])
+	GameConfig.board_random_shape = bool(save[2])
 	# ① 盘面外接盒（所有瓷砖顶点）
 	var bb := Rect2()
 	var first := true
@@ -9426,13 +9635,14 @@ func _endgame_page_self_test() -> void:
 		% [_title.text, "✓" if c2 else "✗"])
 	if not c2:
 		ok = false
-	# —— ③a 行数 == 题库真源 ——
+	# —— ③a 行数 == 题库真源（内置教程关 + 玩家题库，同 id 去重）——
 	var all3: Array = EndGame.list_all()
+	var want3n: int = Levels.merge(all3).size()
 	var rows3: int = _eg_rows_box.get_child_count() \
 		if _eg_rows_box != null and is_instance_valid(_eg_rows_box) else -1
-	var c3a: bool = rows3 == all3.size() and not all3.is_empty()
-	print("[eguitest] ③a 题目行数 == `EndGame.list_all()`（自检盘题库须非空）：行=%d 题库=%d → %s"
-		% [rows3, all3.size(), "✓" if c3a else "✗"])
+	var c3a: bool = rows3 == want3n and not all3.is_empty()
+	print("[eguitest] ③a 题目行数 == `Levels.merge(EndGame.list_all())`（自检盘题库须非空）：行=%d 期望=%d（题库 %d + 内置 %d） → %s"
+		% [rows3, want3n, all3.size(), Levels.count(), "✓" if c3a else "✗"])
 	if not c3a:
 		ok = false
 	# —— ③b 点第二行真换题 + 选中行恰好一条 ——
@@ -9459,6 +9669,28 @@ func _endgame_page_self_test() -> void:
 	print("[eguitest] ③b 按某一行真的换题 · 选中行恰好一行：换题=%s 选中行=%d（题库 %d 道）→ %s"
 		% [str(pick3), sel3, _eg_list.size(), "✓" if c3b else "✗"])
 	if not c3b:
+		ok = false
+	# —— ③c 内置教程关的口径（用户："一步两步通关" / "按关键概念讲解"）——
+	#   ★ 纯数据判据：不建盘、不开局。三条各守一个用户口径：
+	#     ① `strict` 全开 ⇒ 走严格模式（限手 ≤2、只收正解、防守方不应手）；
+	#     ② `move_limit ≤ 2` ⇒ 一手或两手就能通关；
+	#     ③ `concept` + `teach` 非空 ⇒ 每关都在讲一个概念（不是只有名字）。
+	#   ⚠️ 别把它写成"取前 N 条"：内置关在合并列表的最前面，但行数会随题库增长，
+	#     按 `Levels.all()` 这一份只读包量才与玩家题库无关。
+	var lv3: Array = Levels.all()
+	var bad_lv: Array = []
+	for lp in lv3:
+		var d: Dictionary = lp
+		if not bool(d.get("strict", false)):
+			bad_lv.append("%s 未开严格模式" % str(d.get("id", "?")))
+		if int(d.get("move_limit", 99)) > 2:
+			bad_lv.append("%s 限手 %d（应 ≤2）" % [str(d.get("id", "?")), int(d.get("move_limit", 99))])
+		if str(d.get("concept", "")) == "" or str(d.get("teach", "")) == "":
+			bad_lv.append("%s 缺概念讲解" % str(d.get("id", "?")))
+	var c3c: bool = not lv3.is_empty() and bad_lv.is_empty()
+	print("[eguitest] ③c 内置教程关：%d 关 · 严格模式全开 · 限手 ≤2 · 每关有概念讲解 → %s"
+		% [lv3.size(), "✓" if c3c else "✗ " + "; ".join(PackedStringArray(bad_lv))])
+	if not c3c:
 		ok = false
 	# —— ④ 空题库：按钮置灰 + 不画棋谱空态浮字（量完立刻还原）——
 	var bak_list: Array = _eg_list.duplicate()
@@ -9801,6 +10033,13 @@ var _eg_root: Control = null
 var _eg_rows_box: VBoxContainer = null      # 题目行挂这里（重建列表 = 清掉它再填）
 var _eg_status: Label = null                # 动作条右侧那行「共 N 道 ｜ 已选：…」
 var _eg_go_btn: Button = null               # 「开始做题」（空题库时置灰）
+## 页头那行说明（默认是死活题口径；选中内置教程关时换成**这一关的概念讲解**）。
+## ★ 概念讲解走这里而不是状态行：状态行与按钮同一栏，宽度只够一句短话，
+##   而 `teach` 是整句 —— 塞进去会被裁掉半句，等于没讲。
+var _eg_hint: Label = null
+
+## 页头默认说明（无 `teach` 的题走它）。**单一真源**：建树与派生两处都读这句。
+const EG_HINT_TEXT: String = "黑先杀白：在限定手数内提净目标白棋；仅判定该块死活，不计目。"
 var _rec_rows_box: VBoxContainer = null      # 每行挂这里（重建列表 = 清掉它再填）
 var _rec_search: LineEdit = null
 var _rec_all_box: CheckBox = null            # 全选（只作用于**当前列出的**那些）
@@ -9895,7 +10134,7 @@ func _build_records_ui() -> void:
 	#   会不会没出口的问题）。页签拆掉、残局独立成页之后，这个理由消失 ⇒ 搬回工具条最左。
 	bar.add_child(_rec_make_action("返回大厅", func() -> void: _set_page(PAGE_LOBBY)))
 	_rec_search = LineEdit.new()
-	_rec_search.placeholder_text = "搜索（双方 / 盘型 / 模式 / 结果 / 手数 / 日期）"
+	_rec_search.placeholder_text = "搜索：双方 / 盘型 / 模式 / 结果 / 手数 / 日期"
 	_rec_search.custom_minimum_size = Vector2(clampf(vw * 0.30, 240.0, 420.0), 34.0)
 	# ★ 边打边筛：`text_changed` 而不是"回车才筛"——列表是原地重建的，没有回车那一步的负担，
 	#   而"输完了还得按一下"在小列表上纯属多余动作。
@@ -9984,8 +10223,13 @@ func _build_endgame_ui() -> void:
 	_eg_root = root
 
 	# 玩法说明：残局不是"另一种棋"，而是"从某个局面续下 + 一个目标"。
-	var hint := _ui_label("黑先杀白：限手数内把目标白棋提净。杀的判定只看那一块棋的死活，不算目。", 17)
+	# ★ 2026-12-07：选中内置教程关时这行改成**该关的概念讲解**（`_sync_eg_state()` 是唯一派生点）。
+	#   所以：自动换行 + 至少两行高度 —— 讲解是一整句，不换行会被裁掉后半句。
+	var hint := _ui_label(EG_HINT_TEXT, 17)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(0.0, 44.0)
 	root.add_child(hint)
+	_eg_hint = hint
 
 	# —— 题目列表（可滚动：题量是玩家自己攒的，不滚会把动作条挤出屏幕）——
 	var sc := ScrollContainer.new()
@@ -10023,6 +10267,7 @@ func _clear_endgame_ui() -> void:
 	_eg_rows_box = null
 	_eg_status = null
 	_eg_go_btn = null
+	_eg_hint = null
 	# ★ 题库**快照**随页面清空（它只是"这一页看到的题库"），而 `_eg_sel_id` **不清**：
 	#   玩家选的题不该因为回一趟练习页就忘掉。两者生命周期故意不同，见成员处的说明。
 	_eg_list.clear()
@@ -10060,6 +10305,18 @@ func _sync_eg_state() -> void:
 		_eg_status.text = _eg_info_text()
 	if _eg_go_btn != null and is_instance_valid(_eg_go_btn):
 		_eg_go_btn.disabled = _eg_current().is_empty()
+	if _eg_hint != null and is_instance_valid(_eg_hint):
+		_eg_hint.text = _eg_hint_text()
+
+
+## 页头说明的**唯一派生式**：选中内置教程关 ⇒ 讲它那一关的概念；其余 ⇒ 死活题口径。
+func _eg_hint_text() -> String:
+	var p: Dictionary = _eg_current()
+	var teach: String = str(p.get("teach", ""))
+	if teach == "":
+		return EG_HINT_TEXT
+	# ★ 与对局里的聊天框同一个人说话（署名「教练」），别在菜单里再换一种腔调。
+	return "教练（%s）：%s" % [str(p.get("concept", "关卡")), teach]
 
 
 # ---------------- 数据：读 / 筛 / 排 ----------------
@@ -10198,16 +10455,16 @@ func _rec_rebuild_rows() -> void:
 	if list.is_empty():
 		# ★ 空态也要**说出为什么空**：库是真空的、还是被搜索筛没了 —— 两者长得一样，
 		#   而用户按"搜错了"去改搜索框的前提是**知道**是搜索筛的。
-		var why: String = "（棋谱库是空的：对局结束后会自动入库）"
+		var why: String = "（棋谱库为空：对局结束后自动入库）"
 		if not _rec_idx.is_empty():
 			var q_now: String = _rec_search.text.strip_edges() \
 				if _rec_search != null and is_instance_valid(_rec_search) else ""
 			# ★ 分类筛选也可能把列表筛空（比如库里还没有机器对局）—— 那时不许印成
 			#   "没有匹配「」的"（空引号 = 用户会以为自己搜错了，而去改一个本来就没填的框）。
 			if q_now == "" and _rec_kind != REC_KIND_ALL:
-				why = "（%d 条棋谱里没有「%s」）" % [_rec_idx.size(), REC_KIND_LABELS[_rec_kind]]
+				why = "（%d 条棋谱中无「%s」记录）" % [_rec_idx.size(), REC_KIND_LABELS[_rec_kind]]
 			else:
-				why = "（%d 条棋谱里没有匹配「%s」的）" % [_rec_idx.size(), q_now]
+				why = "（%d 条棋谱中无匹配「%s」的记录）" % [_rec_idx.size(), q_now]
 		_rec_rows_box.add_child(_ui_label(why, 20))
 	else:
 		# ★ 上限（见 `REC_ROW_CAP` 的说明）：截断了就**明说**，别让用户以为棋谱丢了。
@@ -10216,7 +10473,7 @@ func _rec_rebuild_rows() -> void:
 			_rec_rows_box.add_child(_rec_row(list[i] as Dictionary))
 		if list.size() > shown:
 			_rec_rows_box.add_child(_ui_label(
-				"（只显示前 %d 条，共 %d 条 —— 用搜索缩小范围）" % [shown, list.size()], 18))
+				"（仅显示前 %d 条，共 %d 条。可用搜索缩小范围）" % [shown, list.size()], 18))
 	# 全选框跟着列表走（在闸内写，免得它的 `toggled` 反过来把逐行勾选改掉）
 	_rec_ui_lock = true
 	if _rec_all_box != null and is_instance_valid(_rec_all_box):
@@ -11485,7 +11742,7 @@ func _empty_hint() -> Dictionary:
 			#   残局拆成**独立页**之后，`_page` 就不再是 `PAGE_RECORDS` ⇒ 这道闸没有对象，
 			#   随页签机制一起删除。教训留在 `MEMORY.md`：自绘的浮字在控件树上看不见。
 			if _rec_idx.is_empty():
-				txt = "还没有棋谱 · 对局结束后会自动存档"
+				txt = "暂无棋谱，对局结束后自动存档"
 	if txt == "":
 		return {}
 	var fs: int = EMPTY_HINT_FS
@@ -11958,7 +12215,7 @@ func _show_quit_confirm() -> void:
 	vb.add_child(title)
 	var hint := Label.new()
 	hint.name = "DialogHint"
-	hint.text = "确定要退出吗？再按 ESC 可取消"
+	hint.text = "确认退出？按 ESC 取消"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_size_override("font_size", 15)
 	# 同理不能用 ink_color()：浅色主题下它是近黑 (0.10,0.10,0.12)，对面板底对比度实测 1.06（等于没字）
@@ -12122,6 +12379,9 @@ func _process(delta: float) -> void:
 	if _settings_root != null and is_instance_valid(_settings_root):
 		_tick_mic_debug(delta)
 		_refresh_settings_nav()     # 导航高亮跟着滚动走（见该函数：不派生 ⇒ 高亮会撒谎）
+	# ★ 2026-12-10：大厅"留页等人"的轮询（快速匹配 / 邀请好友建的房）。
+	#   只在等的时候跑；`_waiting_lobby == 0` 立刻返回 ⇒ 平时零开销。
+	_poll_waiting(delta)
 	# ⚰️ 2026-10-12：这里原有本函数**开头**的两段"黑砖动画推进"（`_stone_anims` / `_stone_outs`
 	#   逐帧递减、到点擦除）—— 随黑砖族整族删除。
 	#   ⚠️ 那两段当年的纪律值得留住（**别丢**）："动画计时的推进只允许在 `_process` 里"，因为
@@ -12861,14 +13121,12 @@ func _label_spacing_test() -> void:
 	# ★★ 2026-10-09：这里原有「场景1b 锚点标签避让」三条（`_anchor_avoid_test(...)`）
 	#   —— 随"文字放进按钮内部"整族删除（标签不再挂在按钮外 ⇒ 没有东西可避让；
 	#   判据若留着就是在量一个绘制端根本不用的位置，详见该函数处的删除说明）。
-	# 场景1c：爱因斯坦（4 个字，标签最长）+ 它的**种类行**（帽子/海龟/幽灵）。
-	# ★★ 2026-11-07：种类行也是下拉了 ⇒ 这里量的从"4 字标签的横向余量"变成
-	#   "种类三项的项文本非空/不重复"（横向余量由 `_board_static_test()` 的
-	#   「不出行带 + 居中 + 不越沿」覆盖，三个下拉逐档扫视口）。
-	_select_board(BOARD_HAT)
-	_set_page(PAGE_MAIN)              # 落定待切换项 + 按新棋盘重建大小行的项（种类三项）
+	# 场景1c：**最长标签**那一项（2026-12-02 起 = 「彭罗斯随机」5 字；爱因斯坦下线前是「爱因斯坦」4 字）。
+	# ★ 这条判据要的就是"最长的那个标签" —— 换盘型时要重新找最长项，别让判据失去牙齿。
+	_select_board_pair(BOARD_PENROSE, true)
+	_set_page(PAGE_MAIN)              # 落定待切换项 + 按新棋盘重建大小行的项
 	_layout_setup()
-	ok = _opt_label_test("爱因斯坦") and ok
+	ok = _opt_label_test("彭罗斯随机") and ok
 	# 场景2：彭罗斯 + 线上。★ 2026-09-30 §24 第 5 步：这一场景原有**三条**断言，
 	#   `_spread_test_group("netmode", Vector2(-1,0))` / `_cross_group_gap("boardsize","netmode")` /
 	#   `_anchor_avoid_test("mode","线上", …)`，逐条记明处置（**一删 / 一换组 / 一保留**）：
@@ -13707,18 +13965,16 @@ func _duel_page_one(vp: Vector2, fb: Rect2) -> bool:
 		#   否则这条就是"怎么都绿"的恒真式（铁律 4：判据要有牙齿）。
 		var neg_order_ok: bool = _duel_order_ok(i_list, i_status)
 		var owner_ok: bool = _duel_col.get_parent() == _duel_root \
-				and _is_under(_duel_friends_btn, _duel_col) \
+				and _is_under(_enter_btn, _duel_col) \
 				and _is_under(_join_btn, _duel_col) \
 				and _lobby_list_box != null and _lobby_list_box.get_parent() == _lobby_scroll
-		# 状态栏四行都要有字（"关键信息全部写清楚" ⇒ 空行 = 没写清）
+		# 状态栏三样都要有字（空行 = 没写清）
 		var txt_ok: bool = _duel_me != null and is_instance_valid(_duel_me) \
 				and _duel_me.text.strip_edges() != "" \
 				and _duel_steam_lb != null and is_instance_valid(_duel_steam_lb) \
 				and _duel_steam_lb.text.contains("Steam") \
 				and _duel_rule_lb != null and is_instance_valid(_duel_rule_lb) \
-				and _duel_rule_lb.text.strip_edges() != "" \
-				and _duel_vis_lb != null and is_instance_valid(_duel_vis_lb) \
-				and _duel_vis_lb.text.contains("可见性")
+				and _duel_rule_lb.text.strip_edges() != ""
 		c3_ok = order_ok and not neg_order_ok and owner_ok and txt_ok
 		c3_why = "顺序=%s 反序对照=%s 归属=%s 状态栏文案=%s（状态栏序号=%d 列表序号=%d）" % [
 				str(order_ok), str(neg_order_ok), str(owner_ok), str(txt_ok), i_status, i_list]
@@ -14040,58 +14296,260 @@ func _tile_label_pos(draw_center: Vector2, _poly: PackedVector2Array,
 #   ⇒ 顺带消失的还有两个副作用面：菜单不再可能拉起 node.exe、
 #     自检也不再需要"禁止自动建房"的夹具（那个夹具连同它守的 `--steamuitest` 判据 ⑱ 已删）。
 
-## 房间可见性 → `GameConfig`（**唯一写点**，被 `_host_enter_game()` 在切场景前调）。
-## ★ 为什么要抽成函数：判据要能**单独**量它（"勾了『仅好友』但建出来的房还是公开的"
-##   是**静默**的坏法 —— 页面写着「仅好友」，房里坐着一个陌生人）。
-##   真正的建行动作在**对局侧**（`steam_transport.gd::start()` 读 `GameConfig.lobby_visibility`），
-##   ⇒ 这里的写入时机必须在切场景**之前**（顺序由结构守卫 S108 钉住）。
+## 建房类型 → `GameConfig`（**唯一写点**，切场景前调）。对局侧读它建房。
 func _push_lobby_visibility() -> void:
-	GameConfig.lobby_visibility = _duel_visibility
+	GameConfig.lobby_visibility = LOBBY_VIS_FRIENDS \
+			if _lobby_intent == "invite" else LOBBY_VIS_PUBLIC
 
 
-## 「进入对局」按钮：Steam 建房并进入（第 5 步后只剩这一条通道）。
-## ★ 这里**不做任何网络动作**就进对局 —— 建房发生在对局场景的 `SteamTransport.start()`，
-##   房间号随后由 `lobby_ready` 回调回填到**对局 HUD**（菜单侧看不到它）。
-##   对局侧唯一真源：`game.gd::_on_steam_lobby_ready()`。
-func _host_enter_game() -> void:
-	# ★ Steam 建房前必须确认真的能用：插件缺失 / Steam 没开 / 没登录，都在这一道闸挡住，
-	#   失败给 toast 并**留在菜单** —— 绝不"进对局之后才发现"（那时玩家已离开菜单，提示看不到）。
-	#   第 5 步删掉通道按钮后，这道闸是**唯一**的降级拦截点（原先是"按钮 disabled + 这里的闸"两层）。
+## 墓碑（2026-12-10）：`_host_enter_game()` 删除 —— 建房已前移到菜单（`_begin_menu_lobby()`），
+## 进对局的尾部改为 `_enter_game_as_host()`（复用菜单建好的房，不建第二间）。
+## S108 顺序纪律未变：可见性必须先于切场景写入。
+
+
+# ====== 菜单内建房 → 留页等人（2026-12-10）======
+## 建房在菜单里完成，自己的房挂列表顶部，留在本页等对手；`_process` 轮询到 2 人就切场景。
+## ⚠️ 对局侧必须**复用**这间房（见 `SteamTransport.start()` 的 host 分支）。
+## 「邀请」建仅好友房 + 弹邀请窗；「匹配」建公开房 —— 玩家不再选可见性。
+
+## 建房来源："invite" / "quick"。
+var _lobby_intent: String = ""
+## 建房请求已发出、回调未回（防止连点建出两间房 —— 第一间会没人关）。
+var _lobby_pending: bool = false
+
+
+## 「邀请 Steam 好友」的真实入口（`_enter_btn.pressed`）。
+## ★ 已在等的时候再点 = **再弹一次邀请窗**（玩家最常见的二次动作），不重复建房。
+func _invite_friend_flow() -> void:
 	if not SteamNet.ensure_init():
 		_show_error_toast("Steam 不可用：%s" % SteamNet.reason())
 		return
+	if _waiting_lobby != 0:
+		SteamNet.open_invite_dialog()
+		return
+	_begin_menu_lobby("invite")
+
+
+## 「快速匹配」的真实入口（`_quick_btn.pressed`）。等待中再点 = 取消。
+func _start_quick_match() -> void:
+	if not SteamNet.ensure_init():
+		_show_error_toast("Steam 不可用：%s" % SteamNet.reason())
+		return
+	if _waiting_lobby != 0:
+		_cancel_waiting()
+		return
+	_begin_menu_lobby("quick")
+
+
+## 建房（异步，结果走 `steam_lobby_created`）。
+func _begin_menu_lobby(intent: String) -> void:
+	if _lobby_pending or _waiting_lobby != 0:
+		return
+	_lobby_pending = true
+	_lobby_intent = intent
+	if not SteamNet.steam_lobby_created.is_connected(_on_menu_lobby_created):
+		SteamNet.steam_lobby_created.connect(_on_menu_lobby_created)
+	if not SteamNet.create_lobby(_lobby_type_for_intent(intent), 2):
+		_lobby_pending = false
+		_show_error_toast("建房失败：Steam 没响应")
+		return
+	if _lobby_status != null and is_instance_valid(_lobby_status):
+		_lobby_status.text = "正在建房…"
+
+
+## 建好了：写 lobby data → 挂到列表顶部 → 等人。
+## ★ `created` 必写：列表按它升序排，空态信号也读它。
+## ★ `code` 只给公开房写 —— 仅好友房 `RequestLobbyList` 查不到。
+func _on_menu_lobby_created(ok: bool, lobby_id: int) -> void:
+	_lobby_pending = false
+	if not ok:
+		_show_error_toast("建房失败：Steam 没给房间号")
+		return
+	var lid: int = int(lobby_id)
+	if lid == 0:
+		return
+	_waiting_lobby = lid
+	_wait_poll = 0.0
+	_wait_list_poll = 0.0
+	SteamNet.lobby_set_data(lid, SteamNet.LOBBY_GAME_KEY, SteamNet.LOBBY_GAME_TAG)
+	SteamNet.lobby_set_data(lid, SteamNet.LOBBY_NAME_KEY, SteamNet.my_persona())
+	SteamNet.lobby_set_data(lid, SteamNet.LOBBY_RECORD_KEY, GameConfig.record_str())
+	SteamNet.lobby_set_data(lid, SteamNet.LOBBY_CREATED_KEY, str(int(Time.get_unix_time_from_system())))
+	var code: String = ""
+	if _lobby_intent != "invite":
+		code = SteamNet.make_short_code()
+		SteamNet.lobby_set_data(lid, SteamNet.LOBBY_CODE_KEY, code)
+	_push_lobby_visibility()
+	if _lobby_status != null and is_instance_valid(_lobby_status):
+		if code != "":
+			_lobby_status.text = "房间 %s · 等待中" % code
+		else:
+			_lobby_status.text = "房间已建 · 等待中"
+	_refresh_lobby_list(true)
+	_refresh_duel_status()
+	if _lobby_intent == "invite":
+		SteamNet.open_invite_dialog()
+
+
+## 取消等待（离开房间、清状态）。
+func _cancel_waiting() -> void:
+	if _waiting_lobby != 0:
+		SteamNet.leave_lobby(_waiting_lobby)
+	_waiting_lobby = 0
+	_wait_poll = 0.0
+	_wait_list_poll = 0.0
+	_lobby_pending = false
+	_lobby_intent = ""
+	_refresh_lobby_list(true)
+	_refresh_duel_status()
+	if _lobby_status != null and is_instance_valid(_lobby_status):
+		_lobby_status.text = "等待中的房间"
+
+
+## 对手进来了 ⇒ 以房主身份进对局（transport 复用 `_waiting_lobby`）。
+func _enter_game_as_host() -> void:
 	GameConfig.online = true
 	GameConfig.is_host = true
 	GameConfig.mode = MODE_ONLINE
-	# ★★ 2026-11-09：房间可见性（公开大厅 / 仅好友）**在建房这一刻**落进配置 ——
-	#   好友联机不再是"另一页"，而是建房时的一个选项（用户口令）。
-	#   ⚠️ 必须在切场景**之前**写：真正建房的动作在对局侧（`SteamTransport.start()`），
-	#   它读的就是这个值 ⇒ 写晚了就变成"永远公开"（好友局被陌生人看见）。
-	_push_lobby_visibility()      # ★ S108：可见性先写、切场景在后（守卫 S108 钉住这条链）
-	# 房主侧房间号恒为 0（由 `createLobby` 的异步回调给出）；顺手清掉上一局残留，
-	# 免得 UI 上还挂着那串**已经失效**的旧号（"量具说谎"比空着更坏）。
+	# 房间号留 0：房主真源是 `SteamNet.current_lobby_id()`
 	GameConfig.steam_lobby = 0
-	_push_board_choice()     # ★ 通道在这一处落进 `GameConfig.net_channel`（所有开局路径的唯一必经点）
-	Transition.change_scene("res://game.tscn")    # ★ S108：房间可见性（`_push_lobby_visibility()`）必须先于这一行写入
+	_push_lobby_visibility()
+	_push_board_choice()
+	Transition.change_scene("res://game.tscn")
 
-## 联机：输入房间号加入（Steam 大厅 id，执白）。
-## ★★ 2026-09-30 §24 第 5 步：这里原是铁律 7 的样板 —— 同一个输入框承载"中继邀请码 / 对方 IP"
-##   与"Steam 房间号"两种语义，所以回调必须**点击时现判**（`if _sel_channel == CHAN_STEAM`）。
-##   自建联机删除后只剩一种语义 ⇒ 分派消失；但那半边纪律没有失效：
-##   校验顺序仍必须是 **格式 ⇒ 环境 ⇒ 落参数 ⇒ 请求转场**（顺序错就会留下"参数写脏了但
-##   没进对局"的静默状态），这一点由 `--steamuitest` 守着。
+
+## 等待期的轮询（`_process` 调）。0.5s 查成员数；快速匹配每 3s 扫一次对手。
+func _poll_waiting(delta: float) -> void:
+	if _waiting_lobby == 0:
+		return
+	_wait_poll += delta
+	if _wait_poll >= 0.5:
+		_wait_poll = 0.0
+		if SteamNet.lobby_member_count(_waiting_lobby) >= 2:
+			_enter_game_as_host()
+			return
+	# 只有快速匹配才找人；邀请局是给好友留的房
+	if _lobby_intent != "quick" or _match_lid != 0:
+		return
+	_wait_list_poll += delta
+	if _wait_list_poll >= 3.0:
+		_wait_list_poll = 0.0
+		if not SteamNet.steam_lobby_match_scan.is_connected(_on_match_scan):
+			SteamNet.steam_lobby_match_scan.connect(_on_match_scan)
+		SteamNet.request_lobby_list_for_match()
+
+
+## 快速匹配扫描结果：挑胜率最接近的一间，弹候选卡（不自动加入）。
+func _on_match_scan(ids: Array) -> void:
+	if _waiting_lobby == 0:
+		return
+	var mine: int = _record_rate(GameConfig.record_str())
+	var best: int = 0
+	var best_d: int = 999
+	for e in ids:
+		var lid: int = int(e)
+		if lid == 0 or lid == _waiting_lobby or lid == _match_skip_lid:
+			continue
+		if SteamNet.lobby_member_count(lid) >= 2:
+			continue
+		var theirs: int = _record_rate(
+				String(SteamNet.lobby_get_data(lid, SteamNet.LOBBY_RECORD_KEY)))
+		# 双方都有战绩才比；没战绩的排最后（差值记为最大）
+		var d: int = 999 if (mine < 0 or theirs < 0) else absi(mine - theirs)
+		if d <= best_d:
+			best_d = d
+			best = lid
+	if best != 0:
+		_show_match_candidate(best, best_d)
+
+
+## 战绩串里的胜率（"80%（8胜2负）" ⇒ 80；"—" ⇒ -1）。
+func _record_rate(s: String) -> int:
+	var i: int = s.find("%")
+	if i <= 0:
+		return -1
+	var head: String = s.substr(0, i)
+	return int(head) if head.is_valid_int() else -1
+
+
+func _show_match_candidate(lid: int, diff: int) -> void:
+	if _match_card == null or not is_instance_valid(_match_card):
+		return
+	var nm: String = String(SteamNet.lobby_get_data(lid, SteamNet.LOBBY_NAME_KEY))
+	if nm == "":
+		nm = "玩家"
+	var rec: String = String(SteamNet.lobby_get_data(lid, SteamNet.LOBBY_RECORD_KEY))
+	if rec == "":
+		rec = "—"
+	_match_lid = lid
+	_match_title.text = "找到对手：%s（%s）" % [nm, rec]
+	_match_sub.text = "实力接近" if diff < 999 else "暂无战绩可比"
+	_match_card.visible = true
+
+
+func _hide_match_card() -> void:
+	_match_lid = 0
+	if _match_card != null and is_instance_valid(_match_card):
+		_match_card.visible = false
+
+
+## 加入候选：先收自己的房，再以客机身份进对方的房。
+## ⚠️ 不能走 `_cancel_waiting()`：它会顺手刷一次大厅列表，而紧接着就切场景了。
+func _accept_match() -> void:
+	var lid: int = _match_lid
+	if lid == 0:
+		return
+	if _waiting_lobby != 0:
+		SteamNet.leave_lobby(_waiting_lobby)
+	_waiting_lobby = 0
+	_hide_match_card()
+	_join_lobby(lid)
+
+
+func _skip_match() -> void:
+	_match_skip_lid = _match_lid
+	_hide_match_card()
+
+
+## 输入 4 位房间号加入（执白）。
 func _start_join() -> void:
 	var txt := _ip_edit.text.strip_edges()
 	if txt == "":
-		_show_error_toast("请输入房间号")
+		_show_error_toast("请输入 4 位房间号")
 		return
-	_steam_join_by_id(txt)
+	# 长度也要查：只查"是不是数字"的话，"12" 会去反查然后静默等一个永远没有的大厅
+	if not txt.is_valid_int() or txt.length() != 4:
+		_show_error_toast("房间号必须是 4 位纯数字")
+		return
+	if not SteamNet.ensure_init():
+		_show_error_toast("Steam 不可用：%s" % SteamNet.reason())
+		return
+	# 反查是异步的：这里不落参数、不转场，等 `_on_lobby_code_result()` 拿到真 id
+	if not SteamNet.find_lobby_by_code(txt):
+		_show_error_toast("Steam 不可用：%s" % SteamNet.reason())
+		return
+	_code_lookup_code = txt
+	if _lobby_status != null and is_instance_valid(_lobby_status):
+		_lobby_status.text = "正在查找房间 %s…" % txt
 
-## Steam 加入：输入的是**房间号**（`lobby_id`，纯数字，形如 `109775243422783190`）。
-## ★ 校验必须严：输错一位就会去一个**不存在的房间**干等，而 Steam 那边**不会报错**
-##   —— 症状是"永远等不到人"，没有任何提示。宁可在这里挡住并把格式说清楚。
-## ★ 也不吞掉"看起来像邀请码"的输入（6 位字母数字是中继的格式）：直接报格式错，
-##   不做任何"猜测通道"的自动回退（自动回退 = 静默改写玩家意图）。
+
+## 4 位码反查回来了。空结果有三种可能，一次写全：码错 / 房主走了 / 那是仅好友局。
+func _on_lobby_code_result(code: String, ids: Array) -> void:
+	# 迟到的结果（玩家已经改了输入/离开了本页）不处理
+	if code != _code_lookup_code:
+		return
+	_code_lookup_code = ""
+	if ids.is_empty():
+		if _lobby_status != null and is_instance_valid(_lobby_status):
+			_lobby_status.text = "没有房间 %s｜码错了、房主走了，或者那是仅好友局" % code
+		return
+	var lid: int = int(ids[0])
+	if _lobby_status != null and is_instance_valid(_lobby_status):
+		_lobby_status.text = "找到房间 %s，正在加入…" % code
+	_join_lobby(lid)
+
+## Steam 加入：参数是**真 lobby_id**（来自列表点「加入」/ 好友邀请 / 4 位码反查）。
+## 校验要严：输错一个 id 会去不存在的房干等，而 Steam 不报错。
 func _steam_join_by_id(txt: String) -> void:
 	var s := txt.strip_edges()
 	if not s.is_valid_int():
@@ -14174,182 +14632,9 @@ func _on_steam_join_requested(lobby_id: int, friend_id: int) -> void:
 #     也随之无人引用，一并删除 —— 否则会留下一个"看着有用、其实没有任何入口"的函数
 #     （GDScript 不会报未使用函数，静默残留）。
 
-## 自检（--einsteintest）：爱因斯坦这一档的**三条菜单口径**（2026-11-09 用户口令）。
-##
-## 口令原文：「由于三种爱因斯坦盘图相同，只留下一种海龟就好，然后默认随机棋盘，
-##          大小三档跟随系统」⇒ 判据与三条一一对应：
-##   ① 只剩一种类别：`HAT_KINDS` 只有海龟一项；「种类」二级行**整行已删**（不存在的行没法测，
-##      所以这里改测它的两个可观测后果：类别表项数、以及旧种类 id 的收口值）。
-##   ② 默认随机：选爱因斯坦后菜单随机位与 `GameConfig.board_random_shape` 必须都为真 ——
-##      而且**传 false 也必须落成随机**（旧记录 / 手改文件走的是同一条收口）；
-##      棋盘清单里**不许**出现「爱因斯坦随机」这个别名项（它本来就是随机的）。
-##      ⚰️ 2026-11-12：原判据里"下拉回显到爱因斯坦那一项"那一半随棋盘下拉删除
-##      （被测物不存在了 —— 删掉的东西不需要守卫，见 2) 的注）。
-##   ③ 大小三档跟随系统：爱因斯坦的二级行必须是 9×9/13×13/19×19，逐档**真选**之后
-##      `_sel_size` 与 `GameConfig.board_size` 一起走，且换档不许把随机位吃掉。
-##
-## 为什么必须单独钉一遍：这一格是全菜单**口径改过最多**的一项
-##   （11-06 删别名项 → 11-07 下拉化 → 11-09 删种类行），三次都伴随着
-##   「标签 / 选中态 / 回调 / 写 GameConfig」四处里至少一处没跟上 ——
-##   就是 2026-09-19 那个 bug 的同型（标签换了、回调没换，静默）。
-## 全部是纯状态，headless 下可精确断言，不用截图。
-func _einstein_slot_test() -> bool:
-	# 「大小」那一行是原生下拉 ⇒ 两把尺子统一走 `_size_opt_texts()` / `_size_opt_text()`。
-	# ⚠️ 别写回 `_boardsize_labels()` 那一族（已随瓷砖行删除）：它们读 `_items` 里
-	#   group=="boardsize" 的瓷砖，而这一行现在是 0 块瓷砖 ⇒ 恒返回空，判据变成"拿空比空"。
-	var row_items := func() -> Array[String]:
-		return _size_opt_texts()
-	var row_sel := func() -> String:
-		return _size_opt_text()
-
-	var ok := true
-	var want_s: Array[String] = ["9×9", "13×13", "19×19"]
-	_set_page(PAGE_MAIN)
-
-	# 0) 类别表只剩海龟一项 —— 谁把帽子/幽灵加回菜单，这里当场红
-	var kind_n: int = HAT_KINDS.size()
-	var kind_id: int = int(HAT_KINDS[0]["id"]) if kind_n > 0 else -1
-	var c0: bool = kind_n == 1 and kind_id == GameConfig.HAT_TURTLE
-	ok = c0 and ok
-	print("[einsteintest] 0) 菜单类别表项数=%d 首项 id=%d（期望 1 / 海龟=%d）%s"
-		% [kind_n, kind_id, GameConfig.HAT_TURTLE, "✓" if c0 else "✗ 种类没有收口到一种"])
-
-	# 1) 棋盘清单：爱因斯坦只有**一项**、且是随机项、且仍叫「爱因斯坦」
-	var lbl: String = MenuModel.board_label(BOARD_HAT)
-	var hat_opts: int = 0
-	for k in MenuModel.board_options():
-		if int(k["id"]) == BOARD_HAT:
-			hat_opts += 1
-	var c1: bool = lbl == "爱因斯坦" and hat_opts == 1 and MenuModel.board_has_random(BOARD_HAT)
-	ok = c1 and ok
-	print("[einsteintest] 1) 棋盘名=%s 清单里该项个数=%d 是随机项=%s（期望 爱因斯坦 / 1 / true）%s"
-		% [lbl, hat_opts, str(MenuModel.board_has_random(BOARD_HAT)), "✓" if c1 else "✗"])
-
-	# 2) **恒随机**：故意先摆一颗"脏起点"（彭罗斯 + 非随机 + 旧种类帽子），
-	#    再传 false 切到爱因斯坦 —— 随机位必须自己立起来。
-	#    ★ 为什么用 `_select_board_pair(HAT, false)` 而不是 `(HAT, true)`：
-	#      用户口令是「默认随机棋盘」，而**真实来源恰恰是 false** ——
-	#      旧记录 / 旧配置里 `rand_shape=0`、手改过的 last_match.cfg 都是 0。
-	#      传 true 再断言 true 只是"把输入念一遍"，测不出收口（§136 出题与判分同源的反面）。
-	_select_board_pair(BOARD_PENROSE, false)
-	_sel_hatkind = GameConfig.HAT_HAT          # 脏状态：旧种类（帽子的 id 仍在 GameConfig 里）
-	_select_board_pair(BOARD_HAT, false)
-	_push_board_choice()
-	# ⚰️ 2026-11-12：这里原有 `echo_ok`（"下拉回显下标 == 爱因斯坦那一项"）—— 棋盘下拉已删，
-	#   回显这件事不存在了。**被测物消失就删那一半、不留恒真断言**（§127 的另一面：
-	#   "口径变了改判据"指的是**还有对象可测**时；对象没了就只能删，并在这里记明）。
-	var c2: bool = _sel_board_random \
-		and GameConfig.board_type == BOARD_HAT and GameConfig.board_random_shape \
-		and GameConfig.hat_kind == GameConfig.HAT_TURTLE
-	ok = c2 and ok
-	print("[einsteintest] 2) 选爱因斯坦(传 false) 菜单随机位=%s | GameConfig 随机位=%s 种类=%d %s"
-		% [str(_sel_board_random), str(GameConfig.board_random_shape), GameConfig.hat_kind,
-			"✓" if c2 else "✗ 没有落成随机盘"])
-
-	# 3) **大小三档跟随系统**：爱因斯坦的二级行就是 9×9/13×13/19×19，逐档真选
-	#    （走控件自己的信号 `item_selected`，与用户点选同一条链）。
-	#    ★ 换档不许把随机位吃掉 —— 这四件事分头各写一遍就正好是"下拉显示随机、开局却固定盘"的鬼状态。
-	var labs: Array[String] = row_items.call()
-	var c3_row: bool = labs == want_s
-	var c3: bool = c3_row
-	var step_log: Array[String] = []
-	for i in MenuModel.size_slots().size():
-		var sid: int = int(MenuModel.size_slots()[i])
-		var sname: String = String(want_s[i])
-		if _size_opt == null or not is_instance_valid(_size_opt):
-			c3 = false
-			step_log.append("%s:下拉不在" % sname)
-			continue
-		_size_opt.item_selected.emit(i)         # 真选
-		_push_board_choice()
-		var step_ok: bool = _sel_size == sid and row_sel.call() == sname \
-			and GameConfig.board_size == sid and GameConfig.board_random_shape \
-			and GameConfig.board_type == BOARD_HAT
-		if not step_ok:
-			c3 = false
-		step_log.append("%s→菜单%d/配置%d%s" % [sname, _sel_size, GameConfig.board_size,
-			"" if GameConfig.board_random_shape else "(随机位丢了)"])
-	ok = c3 and ok
-	print("[einsteintest] 3) 爱因斯坦的大小行=%s (期望 %s) 逐档真选=%s %s"
-		% [str(labs), str(want_s), str(step_log), "✓" if c3 else "✗ 三档没跟着系统"])
-
-	# 4) **真实路径（不重建页面）** —— 用户实际踩到的就是这条。
-	#    `_set_page` 只在启动/切页时跑一次；用户换棋盘只走 `_refresh_selection()`，
-	#    所以「先在普通棋盘下把行建出来 → 再切到爱因斯坦 → 再换档」必须单独验。
-	#    ★ 2026-11-09：口径变了（种类行删除），要守的事**反而多了一条** ——
-	#      换盘时那一行要重建（`_rebuild_size_opt_items()` 的现场）、回显要跟到当前 `_sel_size`、
-	#      而且**随机位要在这一次换盘里自己立起来**（以前它由"选种类"捎带，现在只由
-	#      `_select_board_pair()` 收口；漏掉就得到"菜单看着随机、开局却是固定盘"）。
-	_sel_size = GameConfig.STANDARD
-	_select_board_pair(BOARD_PENROSE, false)
-	_set_page(PAGE_MAIN)                       # 行按「普通棋盘」建
-	_push_board_choice()
-	var pen_row0: Array[String] = row_items.call()
-	var pen_rs0: bool = GameConfig.board_random_shape
-	_select_board(BOARD_HAT)                   # 只切棋盘（**不重建页面**）
-	_layout_setup()
-	_push_board_choice()
-	var lanes_h: Array[String] = row_items.call()
-	var sel_h: String = row_sel.call()
-	# ★ 这里的 `_sel_board_random` 必须**当场**取下来存成变量：它下面还会被回程那一步改掉，
-	#   直接在 print 里读会印出回程后的值（日志于是显示"切爱因斯坦随机位=false"，读者会以为漏了收口）。
-	var rs_h: bool = _sel_board_random
-	var c4: bool = pen_row0 == want_s and not pen_rs0 \
-		and lanes_h == want_s and sel_h == "13×13" and rs_h \
-		and GameConfig.board_random_shape and GameConfig.board_size == GameConfig.STANDARD
-	if c4:
-		# 不重建页面的情况下真选一档：必须同时落到菜单状态与配置上
-		_size_opt.item_selected.emit(MenuModel.size_slots().find(GameConfig.ENHANCED))
-		_push_board_choice()
-		c4 = _sel_size == GameConfig.ENHANCED and GameConfig.board_size == GameConfig.ENHANCED \
-			and row_sel.call() == "19×19" and GameConfig.board_random_shape
-	# 反向：再切回**固定**彭罗斯（同样不重建页面）→ 随机位必须收掉、行不许残留、回显跟着 `_sel_size`
-	#   ⚠️ 这里必须用 `_select_board_pair(PENROSE, false)`，**不能**用 `_select_board(PENROSE)`：
-	#      后者"保留随机位"（`_select_board` 的既定语义），而此刻随机位是 true ⇒ 会落成
-	#      「彭罗斯随机」，判据就此变红。那不是 bug —— 是这条判据**问错了问题**
-	#      （§71：判据与数据矛盾时先疑判据）。本段要问的是"爱因斯坦的恒随机**不会**外溢到别的盘"。
-	_select_board_pair(BOARD_PENROSE, false)
-	_layout_setup()
-	_push_board_choice()
-	var lanes_s: Array[String] = row_items.call()
-	var back_ok: bool = lanes_s == want_s and not _sel_board_random \
-		and not GameConfig.board_random_shape and row_sel.call() == "19×19" \
-		and GameConfig.board_type == BOARD_PENROSE and GameConfig.board_size == GameConfig.ENHANCED
-	c4 = c4 and back_ok
-	ok = c4 and ok
-	print("[einsteintest] 4) 不重建页面：彭罗斯行=%s 随机位=%s → 切爱因斯坦行=%s 回显=%s 随机位=%s | 回程行=%s 回显=%s 随机位=%s %s"
-		% [str(pen_row0), str(pen_rs0), str(lanes_h), sel_h, str(rs_h),
-			str(lanes_s), row_sel.call(), str(GameConfig.board_random_shape),
-			"✓" if c4 else "✗ 换盘后行/随机位不同步"])
-
-	# 5) 阴性对照（**旧记录 / 手改文件**这条真实来源，不是假想的坏输入）：
-	#    a. `_hat_kind_label(99)` 必须退回「海龟」而不是空串（空串会把标签清掉）；
-	#    b. `effective_choice()` 收到旧种类 id=2（幽灵）⇒ 必须收口海龟、且随机位为真；
-	#    c. `restore_state()` 收到 `rand_shape=0` 的旧记录 ⇒ 也必须落成随机盘 + 海龟。
-	#    ★ 为什么必须验 c：`rand_shape` 是 11-06 才加的字段，**此前所有台账里都是缺省/0**，
-	#      老玩家升级上来走的就是这一条；它错了的症状是"每局都一模一样"，极难察觉。
-	#    ⚠️ 反面对照在 `--boardtest` ④（筝形传 true 必须被夹掉）—— 两条合起来才能证明
-	#      "夹取"不是把所有盘都夹成随机。
-	var fb_name: String = _hat_kind_label(99)
-	var ch_bad: Dictionary = MenuModel.effective_choice(BOARD_HAT, GameConfig.STANDARD, 2, false)
-	var rs_bad: Dictionary = MenuModel.restore_state({
-		"board": BOARD_HAT, "size": GameConfig.STANDARD, "hat_kind": 2, "rand_shape": 0,
-		"diff": 1, "mode": GameConfig.LOCAL, "xg": 0,
-	})
-	var c5: bool = fb_name == "海龟" \
-		and int(ch_bad.get("hat_kind", -1)) == GameConfig.HAT_TURTLE and bool(ch_bad.get("random", false)) \
-		and not rs_bad.is_empty() and int(rs_bad.get("hat_kind", -1)) == GameConfig.HAT_TURTLE \
-		and bool(rs_bad.get("random", false))
-	ok = c5 and ok
-	print("[einsteintest] 5) 阴性对照：名字回退=%s(期望 海龟) 旧种类 id=2 收口=%d 随机=%s | 旧记录 rand_shape=0 → 种类=%d 随机=%s %s"
-		% [fb_name, int(ch_bad.get("hat_kind", -1)), str(ch_bad.get("random", false)),
-			int(rs_bad.get("hat_kind", -1)), str(rs_bad.get("random", false)),
-			"✓" if c5 else "✗ 旧口径没被收口"])
-
-	_sel_hatkind = GameConfig.HAT_TURTLE   # 复原，别把自检里的坏状态留给后续
-	print("[einsteintest] 结论：", "通过 ✓" if ok else "失败 ✗")
-	get_tree().quit()
-	return ok
+## ⚰️ 2026-12-02 墓碑（名字不许回收）：`--einsteintest` / `_einstein_slot_test()` 已整族删除。
+##   爱因斯坦盘（帽子家族）下线 ⇒ 「只剩一种类别 / 默认随机 / 种类收口」三条判据的被测物全都不存在了。
+##   ⚠️ 对空集合的判据 = 没测（本工程老坑），所以删函数而不是留个恒真的壳。
 
 ## 自检 --lastmatchtest：「上一局选项」的 **落盘 → 读回 → 应用到菜单状态** 闭环。
 ##
@@ -14372,9 +14657,10 @@ func _last_match_test() -> bool:
 	#      `mode=VS_AI` + `xg=1` 仍是"上一局选了疾风"的唯一写法，哨兵 100 不许进文件。
 	#    ★★ 2026-11-06 加第 7 个 `rand_shape`（棋盘「XX随机」）—— 同样**必须非零**：
 	#      给 0 的话"写进去了"与"压根没写"读回来一样都是 0 ⇒ 判据瞎（字段级的 §106）。
+	#    ★★ 2026-12-02：`hat_kind` 字段整族删除（爱因斯坦盘下线，文件格式随之少一栏）。
 	var want := {
 		"board": BOARD_SNOWFLAKE, "size": GameConfig.ENHANCED,
-		"hat_kind": GameConfig.HAT_SPECTRE, "diff": DIFF_HARD, "mode": MODE_VS_AI, "xg": 1,
+		"diff": DIFF_HARD, "mode": MODE_VS_AI, "xg": 1,
 		"rand_shape": 1,
 		# ★ 2026-11-24 加第 8 个 `side`（主菜单「执色」）—— 同样**必须非零**：
 		#   给 0 的话"写进去了"与"压根没写"读回来一样都是 0 ⇒ 判据瞎（字段级的 §106）。
@@ -14384,7 +14670,7 @@ func _last_match_test() -> bool:
 	#   不包的话静态检查会把它当 `String` 而报
 	#   「Invalid argument for save_last_match(): argument 6 should be int but is String」
 	#   （2026-10-14 实测：`--lastmatchtest` 直接 Parse Error ⇒ exit=124 卡到超时）。
-	GameConfig.save_last_match(int(want["board"]), int(want["size"]), int(want["hat_kind"]),
+	GameConfig.save_last_match(int(want["board"]), int(want["size"]),
 		int(want["diff"]), int(want["mode"]), int(want["xg"]),
 		int(want["rand_shape"]), int(want["side"]), TEST_PATH)
 	var back: Dictionary = GameConfig.load_last_match(TEST_PATH)
@@ -14402,7 +14688,7 @@ func _last_match_test() -> bool:
 	#      （它会把「磐石恒最难」变成"上一局是什么就是什么"）。
 	_sel_board = BOARD_PENROSE
 	_sel_size = GameConfig.STANDARD
-	_sel_hatkind = GameConfig.HAT_HAT
+	# 2026-12-02：_sel_hatkind 已删（爱因斯坦盘下线）
 	_sel_mode = MODE_LOCAL
 	# ★ 2026-10-15：疾风档（`xg`）转正 ⇒ 它也要**一字不差落到状态上**。
 	# ★★ 2026-10-15b 并列化：它**不再是第 5 项独立状态** —— 合并进 `_sel_mode` 那一项
@@ -14423,15 +14709,15 @@ func _last_match_test() -> bool:
 	GameConfig.practice_side = 0
 	var applied: bool = _apply_last_match(back)
 	var hit: bool = applied and _sel_board == BOARD_SNOWFLAKE \
-		and _sel_size == GameConfig.ENHANCED and _sel_hatkind == GameConfig.HAT_TURTLE \
+		and _sel_size == GameConfig.ENHANCED \
 		and _sel_mode == MODE_XGAI and GameConfig.practice_side == 1
 	ok = hit and ok
 	#    ⚠️ 判据行的 ✗ **必须出现在第一个全角括号之前**：阴性对照仪判"哪条红了"靠的是
 	#      `line.split("（")[0].endswith("✗")`（S26 同族的运行时口径）——
 	#      把 ✗ 写在括号**后面**的判据，刀砍下去也不会被认成红。本行原版就是那个写法，
 	#      2026-10-15b 顺手改成 `名字 ✗（明细）`。
-	print("[lastmatchtest] 2) 应用：五项状态一字不差落上 %s（采纳=%s 棋盘=%s 大小档=%d 种类=%d 对战方式=%d=%s 执色=%d · 难度不采纳）" % [
-		"✓" if hit else "✗", str(applied), _board_label(_sel_board), _sel_size, _sel_hatkind,
+	print("[lastmatchtest] 2) 应用：四项状态一字不差落上 %s（采纳=%s 棋盘=%s 大小档=%d 对战方式=%d=%s 执色=%d · 难度不采纳）" % [
+		"✓" if hit else "✗", str(applied), _board_label(_sel_board), _sel_size,
 		_sel_mode, _mode_label(_sel_mode), GameConfig.practice_side])
 
 	# 3) 阴性对照（每条都必须被挡住）。每条都先把四项状态设成**与坏记录全都不同**的哨兵值，
@@ -14439,15 +14725,15 @@ func _last_match_test() -> bool:
 	#    a) 棋盘 id 已不存在（-1 是「敬请期待」占位 id）→ 整份作废，四项状态一个都不许动
 	_sel_board = BOARD_PENROSE
 	_sel_size = GameConfig.SMALL          # 哨兵档（三档改号后 0 不再是尺寸档，见 `_migrate_size()`）
-	_sel_hatkind = GameConfig.HAT_HAT
+	# 2026-12-02：_sel_hatkind 已删（爱因斯坦盘下线）
 	# ★ 2026-10-15b：哨兵改成 `MODE_XGAI` —— 并列化之后它就是"第四档"这个**最难被误改的值**
 	#   （坏记录里写的是 MODE_VS_AI，若"作废"那道闸漏了，`_sel_mode` 会被写成 VS_AI ⇒ 当场红）。
 	#   ⚰️ 改前这里靠 `_sel_xgai = true` 来钉同一件事，那个成员已退役。
 	_sel_mode = MODE_XGAI
 	var rejected: bool = not _apply_last_match({"board": -1, "size": GameConfig.ENHANCED,
-		"hat_kind": GameConfig.HAT_TURTLE, "diff": DIFF_HARD, "mode": MODE_VS_AI})
+		"diff": DIFF_HARD, "mode": MODE_VS_AI})
 	var untouched: bool = _sel_board == BOARD_PENROSE and _sel_size == GameConfig.SMALL \
-		and _sel_hatkind == GameConfig.HAT_HAT and _sel_mode == MODE_XGAI
+		and _sel_mode == MODE_XGAI
 	var c3a: bool = rejected and untouched
 	ok = c3a and ok
 	print("[lastmatchtest] 3a) 棋盘 id 已下线：拒绝=%s 四项状态全未动=%s %s" % [
@@ -14465,20 +14751,20 @@ func _last_match_test() -> bool:
 	#      在数值上已经没有意义，`_migrate_size()` 改成**显式查表**、越界一律退默认档。
 	#      于是本条守的是"**脏值不许被照抄**"：99 必须被换成一个合法枚举。
 	var clamped: bool = _apply_last_match({"board": BOARD_KITE, "size": 99,
-		"hat_kind": 99, "diff": 99, "mode": 1})
+		"diff": 99, "mode": 1})
 	var sz_cl: int = _sel_size
 	var sz_legal: bool = sz_cl == GameConfig.SMALL or sz_cl == GameConfig.STANDARD \
 		or sz_cl == GameConfig.ENHANCED
 	var c3b: bool = clamped and _sel_board == BOARD_KITE and sz_legal and sz_cl != 99 \
-		and _sel_hatkind == GameConfig.HAT_TURTLE and _sel_mode == MODE_VS_AI
+		and _sel_mode == MODE_VS_AI
 	ok = c3b and ok
-	print("[lastmatchtest] 3b) 越界脏数据被夹回 %s（大小=%d 种类=%d 对战方式=%d · 缺 xg ⇒ 磐石非疾风）" % [
-		"✓" if c3b else "✗", _sel_size, _sel_hatkind, _sel_mode])
+	print("[lastmatchtest] 3b) 越界脏数据被夹回 %s（大小=%d 对战方式=%d · 缺 xg ⇒ 磐石非疾风）" % [
+		"✓" if c3b else "✗", _sel_size, _sel_mode])
 	#    c) 对战方式=线上 → 必须退回「本地」（恢复线上会在菜单一打开就建房/进排队队列）
 	#    ⚠️ 记录里那个 `diff` 字段**仍要写**（文件格式没变、手机菜单还在读写它），
 	#      只是桌面菜单不采纳它 ⇒ 用当前唯一在用的那一档。
 	var c3c: bool = _apply_last_match({"board": BOARD_KITE, "size": GameConfig.STANDARD,
-		"hat_kind": GameConfig.HAT_HAT, "diff": DIFF_HARD, "mode": GameConfig.ONLINE}) \
+		"diff": DIFF_HARD, "mode": GameConfig.ONLINE}) \
 		and _sel_mode == MODE_LOCAL
 	ok = c3c and ok
 	print("[lastmatchtest] 3c) 上一局是「线上」→ 必须退回本地 %s（恢复成对战方式=%d 期望=%d）" % [
@@ -14496,7 +14782,7 @@ func _last_match_test() -> bool:
 	#       ⚠️ 哨兵先设成 **`MODE_VS_AI`**（不是 MODE_LOCAL）—— 这样"两边都没被写"也会被抓到。
 	_sel_mode = MODE_VS_AI
 	var c3e: bool = _apply_last_match({"board": BOARD_KITE, "size": GameConfig.STANDARD,
-		"hat_kind": GameConfig.HAT_HAT, "diff": DIFF_HARD, "mode": GameConfig.LOCAL, "xg": 1}) \
+		"diff": DIFF_HARD, "mode": GameConfig.LOCAL, "xg": 1}) \
 		and _sel_mode == MODE_XGAI
 	ok = c3e and ok
 	print("[lastmatchtest] 3e) xg=1 压过 mode=本地 %s（对战方式=%d 期望=%d 疾风 · 手改文件才有的组合）" % [
@@ -14513,7 +14799,7 @@ func _last_match_test() -> bool:
 	for pair in [[1, MODE_XGAI], [2, MODE_LIUSHUI], [3, MODE_YEMA]]:
 		_sel_mode = MODE_LOCAL
 		var applied_f: bool = _apply_last_match({"board": BOARD_KITE, "size": GameConfig.STANDARD,
-			"hat_kind": GameConfig.HAT_HAT, "diff": DIFF_HARD, "mode": GameConfig.VS_AI,
+			"diff": DIFF_HARD, "mode": GameConfig.VS_AI,
 			"xg": int(pair[0])})
 		if not applied_f or _sel_mode != int(pair[1]):
 			c3f_bad.append("xg=%d ⇒ 对战方式=%d（期望 %d）" % [
@@ -14545,7 +14831,7 @@ func _last_match_test() -> bool:
 	# ★ 显式传 `xg=0`：`xg` 插在 `path` 之前（有默认值），**传了路径的调用点必须补这一位**，
 	#   否则路径字符串落到 `xg: int` 上 ⇒ Parse Error（本轮实测就是这么栽的第二次）。
 	#   ★ 2026-11-24：又多了 `side` 这一位 ⇒ 传路径的调用点要补到 `…, 0, 0, 0, LAST_MATCH_PATH`。
-	GameConfig.save_last_match(BOARD_KITE, GameConfig.STANDARD, GameConfig.HAT_HAT,
+	GameConfig.save_last_match(BOARD_KITE, GameConfig.STANDARD,
 		DIFF_HARD, MODE_LOCAL, 0, 0, 0, GameConfig.LAST_MATCH_PATH)
 	#     ★★ 判据变量 `lm_intact` 只在**还原之前**判一次：**判据不许被自己的善后动作抹平**。
 	#       首版就踩了 —— 还原之后又比了一次、把结果写回同一个变量 ⇒ 判据恒真，
@@ -14626,7 +14912,7 @@ func _last_match_test() -> bool:
 	# 状态复原（别把自检里的状态留给后续代码）
 	_sel_board = BOARD_PENROSE
 	_sel_size = GameConfig.STANDARD
-	_sel_hatkind = GameConfig.HAT_HAT
+	# 2026-12-02：_sel_hatkind 已删（爱因斯坦盘下线）
 	_sel_mode = MODE_LOCAL
 	GameConfig.practice_side = side_bak     # 自检把真源设成过 0（见第 2 段的哨兵）
 	print("[lastmatchtest] 结论：", "通过 ✓" if ok else "失败 ✗")
@@ -14908,13 +15194,13 @@ func _bg_ensure() -> void:
 	if _page != PAGE_MAIN:
 		return
 	var box := Vector2(maxf(size.x, 64.0) * BG_TILE_SCALE, maxf(size.y, 64.0) * BG_TILE_SCALE)
-	var ch: Dictionary = MenuModel.effective_choice(_menu_bg_board, _menu_bg_size, _sel_hatkind)
-	var key: Array = [int(ch["board"]), int(ch["size"]), int(ch["hat_kind"]),
+	var ch: Dictionary = MenuModel.effective_choice(_menu_bg_board, _menu_bg_size)
+	var key: Array = [int(ch["board"]), int(ch["size"]), bool(ch["random"]),
 		roundi(box.x), roundi(box.y)]
 	if key == _bg_key:
 		return
 	# ★ 命中缓存 ⇒ 直接套结果，跳过 `_shape_polys()` 的全量生成（慢盘 0.6~1.9s 就在那一步）。
-	var ck := "%d|%d|%d|%d|%d" % [int(ch["board"]), int(ch["size"]), int(ch["hat_kind"]),
+	var ck := "%d|%d|%d|%d|%d" % [int(ch["board"]), int(ch["size"]), 1 if bool(ch["random"]) else 0,
 		roundi(box.x), roundi(box.y)]
 	if _bg_cache.has(ck):
 		var hit: Dictionary = _bg_cache[ck]
@@ -15068,14 +15354,16 @@ func _draw_menu_bg_tiling() -> void:
 ## 与改前的下发结果**逐字节相同**（铁律 §111）。两个读点：`_start_from_setup()` 与落盘。
 func _sel_mode_for_config() -> int:
 	return MODE_VS_AI if (_sel_mode == MODE_XGAI or _sel_mode == MODE_LIUSHUI
-		or _sel_mode == MODE_YEMA) else _sel_mode
+		or _sel_mode == MODE_YEMA or _sel_mode == MODE_TGN) else _sel_mode
 
 
-## `_sel_mode` → `last_match.cfg` 的 `xg` 字段编码（0=磐石 / 1=疾风 / 2=流水 / 3=野马）。
+## `_sel_mode` → `last_match.cfg` 的 `xg` 字段编码（0=磐石 / 1=疾风 / 2=流水 / 3=野马 / **4=天工**）。
 ## ★ 单一真源：存档那行与读档那条各写一遍 `if elif` 必然漂移，而漂移的症状是**静默的**
 ##   —— 存进去 1、读回来当磐石，只有"重启后档位变了"才看得见（§113）。
 ## ⚠️ 字段名仍叫 `xg`（历史名）：改名要动文件格式、破坏旧记录兼容，收益为零。
 func _sel_kind_code() -> int:
+	if _sel_mode == MODE_TGN:
+		return 4
 	if _sel_mode == MODE_YEMA:
 		return 3
 	if _sel_mode == MODE_LIUSHUI:
@@ -15100,6 +15388,7 @@ func _start_config_plan() -> Dictionary:
 		"xg": _sel_mode == MODE_XGAI,   # 写进 `GameConfig.xg_opponent`
 		"liushui": _sel_mode == MODE_LIUSHUI,   # 写进 `GameConfig.liushui_opponent`
 		"yema": _sel_mode == MODE_YEMA,   # 写进 `GameConfig.yema_opponent`
+		"tgn": _sel_mode == MODE_TGN,     # 写进 `GameConfig.tgn_opponent`
 		"ai_cfg": cfg_mode == MODE_VS_AI,   # 要不要 `_apply_ai_config()`（疾风/流水/野马**也要**）
 		"kind": _sel_kind_code(),   # 写进 `last_match.cfg` 的 `xg` 字段
 	}
@@ -15118,6 +15407,8 @@ func _start_from_setup() -> void:
 	GameConfig.liushui_opponent = bool(plan["liushui"])
 	# ★ 2026-10-23：野马档标记。同上，每次开局无条件覆盖写（不存在残留 true 的窗口）。
 	GameConfig.yema_opponent = bool(plan["yema"])
+	# ★ 2026-12-01：天工档标记。同上（每次开局无条件覆盖写）。
+	GameConfig.tgn_opponent = bool(plan["tgn"])
 	_push_board_choice()
 	if bool(plan["ai_cfg"]):
 		_apply_ai_config()               # 磐石 / 疾风同走"恒最难"（见 `DIFF_HARD` 的注）

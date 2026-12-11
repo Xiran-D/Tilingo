@@ -23,6 +23,12 @@ var liushui_opponent: bool = false
 ## ⚠️ 同样是**随局下发**的瞬时值（菜单开局无条件覆盖写一次、game `_ready` 读一次转成
 ##   `yema_play_mode`），自己不落盘；落盘的是 `last_match.cfg` 的 `xg` 字段（0/1/2/**3**）。
 var yema_opponent: bool = false
+## 「天工」档标记（2026-12-01）：白方由图神经网络引擎 `TGNAI`（`ai_engine_tgn.gd`）接管。
+## ★ 与前三档**逐字同构**（同样的折叠方式、同样的生命周期）：随局下发、自己不落盘，
+##   落盘的是 `last_match.cfg` 的 `xg` 字段（0/1/2/3/**4**）。
+## ⚠️ 与前几档的唯一结构差异：`TGNAI` 是纯 GDScript 推理（权重在 `res://ai/tgn_weights.*`），
+##   零外部服务依赖；权重缺失时该档 push_error + 弹窗并停手，**不静默改道**。
+var tgn_opponent: bool = false
 # ⚠️ 本字段是**随局下发**的瞬时值（菜单开局写一次、game `_ready` 读一次转成
 #   `xg_play_mode`），**自己不落盘**；落盘的是菜单的「选没选疾风」= `last_match.cfg`
 #   的 `xg` 字段（见 `save_last_match()`）。两件事别混。
@@ -92,12 +98,7 @@ const BOARD_CUBE: int = 2    # 立方体棋盘：每 3 块菱形拼成一个正�
 const BOARD_KITE: int = 3    # 筝形棋盘：每 3 块筝形**钝角相对**拼成一个等边三角形，等边三角形再密铺
 const BOARD_SNOWFLAKE: int = 4   # 雪花棋盘：Ammann-Beenker 密铺（octagrid 四格网对偶）——
                                  # 45° 胖菱形 + 正方形桥；盘心 8 块菱形锐角共点成一朵雪花；圆窗裁剪
-const BOARD_HAT: int = 5         # 爱因斯坦棋盘（帽子家族 / 非周期单瓦片密铺）。
-                                 # 造盘：H7/H8 替换系统迭代出池，再按共享边 BFS 取 N 片（见 game.gd）。
-                                 # 编号 5 沿用被它取代的「宝石盘」（同日下线），不另开新号。
-                                 # ★ 2026-09-19 起它不再是「一种盘」，而是**一族三档**（见下面的 HAT_*）：
-                                 #   盘的中心概念是「爱因斯坦瓦片 = 同一个 Tile(a,b) 连续族」，
-                                 #   a/b 取不同值就得到帽子/海龟/幽灵，角谱与替换系统完全相同。
+const BOARD_HAT: int = 5         # ⚰️ 墓碑：已废弃的盘型 id，保留编号，任何代码不得再用
 const BOARD_HEPTA: int = 7       # 七曜棋盘（heptagrid 七格网对偶 → 七重旋转对称的菱形密铺）。
                                  # 三种菱形，全是四边形 ⇒ **每点恒 4 气**（这是七重唯一的一条，
                                  # 见 game.gd::_heptagrid_tiles 头注）。相位取 γ=0.35：
@@ -127,14 +128,9 @@ const BOARD_NONA: int = 8        # 向日葵棋盘（nanogrid 九格网对偶 �
 #   ⚠️ 号码 6 **不许复用**：旧 `last_match.cfg` / 旧棋谱里可能留着 `board=6`，
 #     复用它会让"上一局是随机"静默变成另一张盘。旧值由 `MenuModel.restore_state()`
 #      按"棋盘 id 无效 ⇒ 整份作废"处理（退回默认盘），这是安全方向。
-const HAT_HAT: int = 0           # 帽子 the hat     = Tile(1, √3)：长边 8 条 + 短边 6 条，面积 8√3
-const HAT_TURTLE: int = 1        # 海龟 the turtle  = Tile(√3, 1)：把长短边对调，面积 10√3
-const HAT_SPECTRE: int = 2       # 幽灵 the spectre = Tile(1, 1) ：等边 14 边形，面积 (3+√3)√3 ≈ 8.196
-                                 #   （论文里的 chiral spectre 的**直线版**；我们用带镜像的替换系统，
-                                 #    三档都已用精确算术验证「无缝无叠 + 无 T 型接点」，见 game.gd 注释）
-## 当前种类（菜单「爱因斯坦」下那一行三瓣选择写入；联机时随快照同步）。
-## ★ 它只影响**边长比例**，不影响任何拓扑 → 池/邻接/装配代码只写一份。
-var hat_kind: int = HAT_HAT
+# ⚰️ 2026-12-02 墓碑：这里原有爱因斯坦盘（帽子家族）的三种瓦片种类常量与「当前种类」状态
+#   （帽子 / 海龟 / 幽灵，只改边长比例、不改拓扑）。用户裁决「这张盘不要了」⇒ 生成器与
+#   菜单项整族删除，种类这个概念随之消失。盘型 id 5 的编号**不许复用**（见 `BOARD_HAT`）。
 # ⚠️ 编号 1 原是「经典 19×19 网格棋盘（BOARD_GRID）」，2026-09-15 下线：
 #    我们的 AI（唯一位置先验 = w_center·_cent）对它有系统性劣势 —— 角/边被当成负价值，
 #    而 19×19 的棋理恰恰建立在占角起手上。与其为它单做一套模型，不如砍掉、把位置让给新棋盘。
@@ -2484,16 +2480,16 @@ func save_appearance(path: String = APPEARANCE_PATH) -> void:
 # 用途：菜单开局时把当前选择记下来，下次打开菜单（含"下完棋返回菜单"）自动恢复。
 # 存的是**菜单自己的选择状态**，不是这里 board_size / mode 那种派生值 —— 理由见下面注释。
 #
-# ⚠️ 为什么不能直接存 `board_size`：棋盘走帽子家族（BOARD_HAT）时，菜单会把 `board_size`
-#    强制成 RANDOM，而"非帽子盘用的大小档"另有其值（_sel_size）并存着；存派生字段就会丢信息，
-#    切回彭罗斯时大小档莫名变随机。所以五个字段都存菜单的选择状态。
+# ⚠️ 为什么不能直接存 `board_size`：菜单的「大小档」（`_sel_size`）与派生给生成器的
+#    `board_size` 并不是同一个东西（随机档下生成器自己按目标格数现算）；
+#    存派生字段会丢信息，切盘时大小档莫名变随机。所以字段都存菜单的选择状态。
 #
 # ⚠️ 为什么**不存联机方式**（邀请好友 / 随机匹配）：恢复「线上·邀请好友」会让菜单一打开就建房
 #    （`_ensure_invite_room` → `_auto_create_room`，甚至拉起信令服务器），恢复「随机匹配」
 #    会直接进排队队列 —— 都不是"回到菜单"该发生的事。详见 menu.gd `_apply_last_match()`。
 #
 # path 参数只为**自检**留缝：`--lastmatchtest` 用独立路径跑文件往返，不碰用户的真配置。
-func save_last_match(board: int, size: int, hat_kind: int, diff: int, mode: int,
+func save_last_match(board: int, size: int, diff: int, mode: int,
 		xg: int = 0, rand_shape: int = 0, side: int = 0,
 		path: String = LAST_MATCH_PATH) -> void:
 	# ★★ 与 `save_appearance()` 同一道闸、同一套理由（见那里的长注释）：自动化运行不写用户的
@@ -2507,12 +2503,11 @@ func save_last_match(board: int, size: int, hat_kind: int, diff: int, mode: int,
 	var cf := ConfigFile.new()
 	cf.set_value("last_match", "board", board)
 	cf.set_value("last_match", "size", size)
-	cf.set_value("last_match", "hat_kind", hat_kind)
 	cf.set_value("last_match", "diff", diff)
 	cf.set_value("last_match", "mode", mode)
 	# ★ 2026-10-15（「测试AI」转正为「疾风」）：多存一位"是否用骨架引擎那档"。
 	#   它**不进 `load_last_match()` 的必需字段检查** —— 理由是"新增"与"写坏"的区别：
-	#   `board/size/hat_kind/diff/mode` 缺一个说明**记录写坏了**（整份作废）；
+	#   `board/size/diff/mode` 缺一个说明**记录写坏了**（整份作废）；
 	#   而 `xg` 缺只说明**这份记录是上一版写的**（默认 0 即可，别作废用户的选项）。
 	cf.set_value("last_match", "xg", xg)
 	# ★ 2026-11-06：棋盘「XX随机」那一半（= `GameConfig.board_random_shape`）。
@@ -2538,7 +2533,7 @@ func load_last_match(path: String = LAST_MATCH_PATH) -> Dictionary:
 	if not cf.has_section("last_match"):
 		return {}
 	var out := {}
-	for key in ["board", "size", "hat_kind", "diff", "mode"]:
+	for key in ["board", "size", "diff", "mode"]:
 		if not cf.has_section_key("last_match", key):
 			return {}                                    # 缺字段 = 记录不完整，整份作废
 		out[key] = int(cf.get_value("last_match", key, 0))
