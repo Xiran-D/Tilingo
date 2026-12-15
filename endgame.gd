@@ -259,10 +259,12 @@ static func hud_text(p: Dictionary, plies_played: int, alive: int) -> String:
 	var left: int = maxi(limit - plies_played, 0)
 	var head: String = "死活 · %s · %d/%d 手" % [goal_label(p), left, limit]
 	# 教程关：HUD 这一栏留给**概念名**（玩家一眼知道这一关在讲什么），
-	#   限手照旧跟着 —— 一步两手的题，"还剩几手"本身就是提示。
+	#   限手照旧跟着 —— 长题靠"还剩几手"提醒节奏。
 	#   ★ 长度卡在 20 字以内：这一行与「目标 N 子」同栏，超了会折行压到下一行。
+	#   ★ 2026-12-12：判据从 `strict` 换成"教程关身份"（`builtin` / `tutorial`）——
+	#     内建关默认已不是严格模式，可它照样要显示概念名。
 	var concept: String = str(p.get("concept", ""))
-	if bool(p.get("strict", false)) and concept != "":
+	if (bool(p.get("builtin", false)) or bool(p.get("tutorial", false))) and concept != "":
 		head = "教程·%s｜%d/%d 手" % [concept, left, limit]
 	if alive <= 0:
 		return "%s · 目标已提净" % head

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "note": "统一台词库（2026-11-02 v2）。所有对战 AI 共用这一份，不按 ai_engine / liushui / yema 分开。两类用途：① pool 里的 brilliant_* = AI **主动**开口（只在出现妙手时）；② chat_* = 玩家说话后的**回话**（由 chat_rules 关键词命中）。槽位：{diff}=目数差整数，{n}=提子数。改文案只改这里，不动代码。",
+  "note": "统一台词库（2026-11-02 v2）。所有对战 AI 共用这一份。两类用途：① pool 里的 brilliant_* = AI **主动**开口（只在出现妙手时）；② chat_* = 玩家说话后的**回话**（由 chat_rules 关键词命中）。槽位：{diff}=目数差整数，{n}=提子数。改文案只改这里，不动代码。",
   "cooldown_moves": 3,
   "life_sec": 4.0,
   "brilliant_delta": 8.0,

@@ -33,11 +33,6 @@ const EMPTY := 0
 const BLACK := 1
 const WHITE := 2
 
-## `prior_of()` 给"非候选点"（非空点 / 劫点）的哨兵。
-## 必须远低于任何真实分：级 1 里最狠的惩罚是单点眼位的 −20，所以 −1e9 保证它们排在
-## 一切候选之后。★ 为什么不直接留 0.0：0 在级 1 分里是**中等偏好**，留 0 会让
-## "这个点压根不能下"和"这个点一般般"长得一模一样。
-const PRIOR_NON_CANDIDATE := -1.0e9
 
 # ---------------------------------------------------------------------------
 # 渗流尺度：三档随机游走视野（迭代次数 = 随机游走步数上限）
@@ -992,78 +987,6 @@ func choose_move(board_dict: Dictionary, ko: int, ai: int = -1) -> int:
 
 	last_ms = Time.get_ticks_msec() - t0
 	return best_p
-
-
-# ===========================================================================
-# 对外只读入口：渗流先验（2026-11-13，供野马 `YemaAI.prior_source` 使用）
-# ===========================================================================
-## **只评估、不搜索**：给每个点一个"渗流视角"的分数，交给磐石当根层外部先验。
-##
-## 复用本引擎的前三步 —— 级 1 廉价预筛、级 2 局部势场精算、尺度分歧 —— **到"分数"为止**。
-## **不跑级 4（对手应手）**：那是流水自己的深度来源，而磐石会读深，重复一遍只是白烧预算
-## （同时也守住"一次只动一个轴"：本轮要量的是**先验来源**，不是给野马再叠一层应手）。
-##
-## 返回长度 **n**（`AIEngine.ext_prior` 的契约是"size 必须等于盘点数"，不等就**静默不混合**）：
-##   · 精算过的点 = 流水真实排序分（含 `w_scale × 尺度分歧`），越大越好
-##   · 只过了级 1 的点 = 级 1 分
-##   · 非空点 / 劫点 = `PRIOR_NON_CANDIDATE`
-##
-## ★ 为什么不是裸 φ：φ 是"归属势"（越大 = 越归己方），而落子价值是"走在势力边界"。
-##   拿 φ 当先验会让 AI 往自己最厚的地方下。
-## ★ `width` 默认取 `prefilter_width`（30）而不是 `root_width`（10）：磐石的根层剪枝先按
-##   自己的 `_root_score` 取前 K，先验只在**这之后**重排 ⇒ 先验必须覆盖得比 K 更宽，
-##   否则"渗流想下的点落在磐石 K 个之外"这件事会被静默吞掉 —— 那正是
-##   `nn_after_prune = false` 时期的伤害来源。
-## ★ `budget_ms` 是**先验自己的**预算，与 `time_budget_ms`（搜索）无关：先验不许吃掉搜索。
-func prior_of(board_dict: Dictionary, ko: int, ai: int, width: int = -1, budget_ms: int = 40) -> PackedFloat32Array:
-	var out := PackedFloat32Array()
-	out.resize(n)
-	out.fill(PRIOR_NON_CANDIDATE)
-	var color: int = ai if ai != -1 else ai_color
-	# 先定 `ai_color` 再 `_load_board`：后者用 `ai_color` 写 `_turn`，顺序反了会带着上一位
-	# 调用者的行棋方进去（渗流评估本身不看 `_turn`，但这种"隐式残留"迟早被别的路径读到）。
-	ai_color = color
-	_load_board(board_dict, ko)
-	var t0 := Time.get_ticks_msec()
-
-	var f_own := _field(color, iters_far)
-	var f_near := _field(color, iters_near)
-	_frontier_dist(f_own)
-	_mark_weak(color)
-
-	var plain: Array[int] = []
-	for i in n:
-		if _b[i] == EMPTY and i != _ko:
-			plain.append(i)
-	if plain.is_empty():
-		return out
-
-	# ---- 级 1：所有合法空点先各得一个分（进不了精算的那些就停在这里）----
-	var cheap: Array = []
-	for v in plain:
-		var cs := _cheap(v, color, f_own)
-		out[v] = cs
-		cheap.append([cs, v])
-	cheap.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
-	var lim := mini(cheap.size(), width if width > 0 else prefilter_width)
-	var pool: Array[int] = []
-	for i in lim:
-		pool.append(int(cheap[i][1]))
-	if tactical_roots:
-		# 与 `choose_move` 同规矩：1 气块的气点不许被级 1 的"远离分水岭"项扣出候选池
-		for tv in _tactical_points(color):
-			if not pool.has(tv):
-				pool.append(tv)
-
-	# ---- 级 2 + 尺度分歧：精算结果**覆盖**级 1 分 ----
-	for v in pool:
-		if Time.get_ticks_msec() - t0 > budget_ms:
-			break
-		var r := _eval_move(v, color, f_own)
-		if r.is_empty():
-			continue
-		out[v] = float(r["score"]) + w_scale * absf(f_own[v] - f_near[v])
-	return out
 
 
 ## 在兄弟局面下找对手最佳应手的分（只做一级，宽度 reply_width）。

@@ -49,62 +49,6 @@ const WHITE := 2
 ## `root_width = 0`（自动）时的根候选上限。默认 14：实测这个数量下每个候选能拿到
 ## 15~120 次真实访问，搜索才真正收敛（详见 `_effective_root_width` 的注释与 `--aibud`）
 @export var auto_root_width: int = 14
-## ---- 外部先验注入（2026-10-23，为「野马」`YemaAI` 而加）----
-## `ext_prior` 非空且 `w_external_prior > 0` 时，`_prepare_root()` 会把根候选的排序与这份
-## 按格点索引的分数**按名次混合**。空数组 + 0.0 = 完全走原路径，逐位等价于改动前。
-##
-## ★ 为什么是「名次混合」而不是「分数加权」：`_root_score()` 的量纲是几万（还含 `-0.5e9`
-##   这种非法哨兵值），而神经网络输出只有 −4.5~−1.6。直接把两者相加，网络的贡献会被完全
-##   吞掉，看起来"接上了"却一点效果都没有 —— 而且不报错。名次混合对量纲免疫。
-## ★ 这个钩子只影响**根层候选顺序**，不碰 playout 评估、不碰硬过滤
-##   （`_sealed_by_opp_hard` 等安全阀照旧先跑）。所以最坏情况是"先验更差"，不会下出非法手。
-var ext_prior := PackedFloat32Array()
-@export_range(0.0, 1.0, 0.01) var w_external_prior: float = 0.0
-## 外部先验混合发生在 Top-K 剪枝**之前**（false，历史行为）还是**之后**（true）。
-## true ⇒ 候选集完全由磐石决定，网络只重排这 K 个的内部顺序。
-## ★ 为什么要有这个开关：2026-11-06 实测「剪枝前混合」在**任何** `w>0` 下都把野马
-##   拖到 2:14 / 1:12 / 0:12（`w=0` 对照 7:9 未定）⇒ 需要把"选哪些候选"和"怎么排"
-##   两件事分开量。默认 false ⇒ 历史行为逐位不变。
-var ext_prior_after_prune: bool = false
-## 上一次 `_prepare_root()` 实际参与混合的候选数（0 = 没注入）。探针读它判"钩子到底跑没跑"。
-var ext_prior_last_mix: int = 0
-## 上一次混合**有没有真的换掉根层首选**（1 = 换人了，0 = 没换）。
-## ★ 为什么光有 `ext_prior_last_mix` 不够：它只证明"钩子跑了"，**不证明网络对排序有任何影响**。
-##   若 `ext_prior` 退化成常数（例如网络加载失败却返回全 0、或权重全零），混合后顺序
-##   与原顺序逐位相同，`last_mix` 照样 > 0 —— 而实际是"装了网络等于没装"，**静默**。
-## ⚠️ 但**这个量本身不能当判据**（2026-10-24 更正）：请改读下面的 `top1_is_net` /
-##   `order_diff`。本量现在只是**信息量**（"网络把首选换掉过几次"），原因见下方 ★★。
-var ext_prior_last_top1_moved: int = 0
-## 新首选在**原始磐石排序**里的名次（0 = 磐石本来就这么选；-1 = 本次没混合）。
-## 用于读"网络把一块原本排第 N 的候选顶上来"到底有多常见（信息量，不作单独判据）。
-var ext_prior_last_top1_rank: int = -1
-## ★★ 上面那个 `top1_moved` **不能单独当判据**（2026-10-24 踩到）：它只说明"首选换了人"，
-##   而"没换人"有两种完全相反的原因 ——
-##     ① 网络退化/写不回去（真故障，要红）；
-##     ② 网络学得好、与磐石在首选上**判断一致**（正品，必须绿）。
-##   本工程的训练标签就是**教师（`AIEngine`）自己的选点**（`GNN,L,` 行的 `teacher_v`）⇒
-##   网络是磐石的学生 ⇒ 它会**越来越常**与磐石首选一致。用 `top1_moved` 当红条件，
-##   等于"学生学得越像越判它坏"（§71 判据与数据矛盾 → 先疑判据 / §137 Goodhart）。
-##   ⇒ 拆成下面两个**方向无关**的量：一个量"是否忠于网络"，一个量"排序是否真的动了"。
-## 混合后的根层首选是否 = **网络自己的首选**（1=是）。`w=1` 时按名次混合的定义必然成立；
-## 若为 0 则说明 `scores` 没写回 / `w` 没生效 / 排序口径被改坏 —— 都是静默故障。
-var ext_prior_last_top1_is_net: int = 0
-## 混合后排序与**磐石原排序**名次不同的点数（0 = 排序逐位没变 ⇒ 网络一个字的判断都没进来）。
-## 与 `top1_moved` 的区别：它不看名次 0 那一个位置，所以"首选恰好一致"不会把它压成 0。
-var ext_prior_last_order_diff: int = 0
-## 本次实际用的混合权重（回调时读，供判据决定断言分支；-1 = 本次没混合）。
-var ext_prior_last_w: float = -1.0
-## 网络首选是否与磐石首选**本来就是同一个点**（1=一致，-1=本次没混合）。
-## ★ 为什么要有这一位：`top1_is_net` 的**有效分母**就是"两者不一致"的局面。
-##   若一批局面全是"一致"，`top1_is_net` 恒为 1、永远绿 —— 看着像通过、其实一次都没测到
-##   （§106 有效分母=0 / §138 无输出型判据）。判据侧必须能把这个分母打出来。
-##   2026-10-24 实测：`--yematest` 的 3 个固定局面恰好全一致（网络是磐石的学生）。
-var ext_prior_last_top1_agree: int = -1
-## 磐石分数的**形状归一**是否被迫退回名次映射（1 = 退回了，0 = 正常，-1 = 本次没混合）。
-## ★ 为什么必须留一位：退回后行为等于旧实现（丢弃量级信息），而那是本轮实测里
-##   「w=0.1 也全败」的元凶 ⇒ 退回必须是**可观测**的，不能静默（§113 的同族）。
-## 触发条件：跨度退化（< 1e-6）或跨度爆炸（≥ 5e8，说明候选里混进了非法点哨兵）。
-var ext_prior_mix_span_fallback: int = -1
 ## rollout 最长手数上限（0 = 自动 min(n, 220)）。
 ## 大盘下完满一盘要数百手，截断后单次模拟明显变快（未定型的空区不计分）
 @export var max_playout_moves: int = 0
@@ -3836,31 +3780,6 @@ func _prepare_root(opp_last: int) -> Dictionary:
 			sealed_hard_fallback_last = 0
 	sealed_hard_blocked_last = blocked.size()
 
-	# ---- 外部先验注入（野马）----
-	# ★ 默认放在下面 Top-K 剪枝**之前**：剪枝按 `scores` 排序取前 K 个，所以要影响
-	#   "**哪些**候选能进搜索"，只能在这之前改 `scores`。
-	# ★★ 2026-11-06 新增 `ext_prior_after_prune`（默认 false，行为与历史逐位相同）：
-	#   剪枝**之后**再混合 ⇒ 候选集完全由磐石决定，网络只改内部顺序。
-	#   为什么要这个开关：实测「任何 w>0 的先验都把野马拖成 2:14 / 1:12 / 0:12，
-	#   而 w=0 对照是 7:9（未定、仪器无偏）」—— 在剪枝前混合太多，任何网络都会
-	#   把磐石本来要搜的点挤出前 K。这个开关就是用来把"选候选"和"排顺序"两件事分开量。
-	#   ⚠ 两种模式**只能二选一**：剪枝前混过了、剪枝后再混一次是双重混合（参数会失真）。
-	var do_mix: bool = ext_prior.size() == n and w_external_prior > 0.0 and cands.size() >= 2
-	if not do_mix or ext_prior_after_prune:
-		# ★ 探针必须**每手清零**：只在混合分支里写、不清零的话，上一手留下的 `last_mix`
-		#   会让"这一手根本没注入"读起来像"注入了 m 个候选"（探针撒谎，且是静默的）。
-		#   同族事故：§105「探测→静音」与 §134「探针≠派生函数」。
-		ext_prior_last_mix = 0
-		ext_prior_last_top1_moved = 0
-		ext_prior_last_top1_rank = -1
-		ext_prior_last_top1_is_net = 0
-		ext_prior_last_order_diff = 0
-		ext_prior_last_w = -1.0
-		ext_prior_last_top1_agree = -1
-		ext_prior_mix_span_fallback = -1
-	if do_mix and not ext_prior_after_prune:
-		_mix_external_prior(cands, scores)
-
 	# 先验剪枝：分支因子远大于模拟预算时，全宽展开只会让每个子节点分到 1~2 次访问，
 	# 统计差异完全被方差掩盖。只保留评分最高的 K 个候选，搜索才真正起作用
 	var k := _effective_root_width(cands.size())
@@ -3878,10 +3797,6 @@ func _prepare_root(opp_last: int) -> Dictionary:
 		cands = kcands
 		scores = kscores
 
-	# ★ `ext_prior_after_prune`：候选集已定，现在只让网络重排这 K 个的内部顺序。
-	if do_mix and ext_prior_after_prune:
-		_mix_external_prior(cands, scores)
-
 	# 剪枝后先验重新归一化：直接在全集上算出的 softmax 会因被删去的候选而失真
 	var priors := _softmax_priors(scores)
 	return {"cands": cands, "priors": priors}
@@ -3895,103 +3810,6 @@ func prepare_root_for_dump(board_dict: Dictionary, ko: int = -1) -> Dictionary:
 	_load_board(board_dict, ko)
 	return _prepare_root(_infer_opp_move())
 
-
-## 把外部先验（神经网络分数）与 `_root_score` 混合，**原地改写** `scores`。
-##
-## 为什么不能直接把两者的分数相加：量纲差约 4 个数量级（`_root_score` 是几万量级，
-## 网络 logit 只有 −4.5~−1.6）。直接相加时网络的贡献会被完全吞掉 —— 而且**不报错**，
-## 只表现成"接了个网络但强度一点没变" ⇒ 两边都先映射到 [0,1] 再混。
-##
-## ★★ 2026-11-06 修（这一版之前是"两边都按名次混"，见下面的实测）：
-##   旧实现把**磐石的原始分整个丢掉**、只留名次（`1 - r/(m-1)`），于是只要 `w > 0`，
-##   根层 `scores` 的形状就从"磐石的真实偏好差"变成"按名次线性下降"。
-##   `_softmax_priors()` 会先按跨度归一，所以**量纲无害**，但**形状**变了：
-##   线性名次再过 softmax ⇒ 12 个候选上的先验被**压平**，100 次模拟被摊开，
-##   磐石"这个点明显更差"的判断力直接消失。
-##   实测（`--yemaduel=r8:pw100`，170 格，pw=100，换色）：
-##     · `w=0`（= 纯磐石，阴性对照）七胜六负 ⇒ **仪器无偏**；
-##     · `w=0.10` **0:6**、`w=0.30` 1:12、`w=0.50` 0:12 —— 全败。
-##     `w=0.10` 时名次几乎等于磐石（九成权重在磐石名次上），**排序几乎没变**却照样全败
-##     ⇒ 输的不是"网络排得差"，而是"磐石分的量级被丢了"。
-##   修法：磐石侧**保留原始分的形状**（保序地线性归一到 [0,1]），网络侧仍用名次
-##   （量纲无关）。`w=1` 时结果与旧实现**逐位相同**（纯网络名次），只有中间档变了。
-##   ⚠ `w=1` 的语义仍是"完全采用外部排序"：那时磐石的信息确实一点不留 ——
-##     要磐石的信息就必须给 `w < 1`（这也是本轮实测的结论：`w=1` 只在
-##     "网络就是磐石的复读机"时才好，换个更强的老师反而更差）。
-##
-## `w_external_prior = 1` ⇒ 完全采用外部排序；`0` ⇒ 调用方不会进来（有守卫）。
-func _mix_external_prior(cands: Array[int], scores: Array[float]) -> void:
-	var m := cands.size()
-	var idx_r: Array[int] = []
-	var idx_e: Array[int] = []
-	for i in m:
-		idx_r.append(i)
-		idx_e.append(i)
-	# 降序排列 ⇒ 名次 0 = 最好
-	idx_r.sort_custom(func(a: int, b: int) -> bool: return scores[a] > scores[b])
-	idx_e.sort_custom(func(a: int, b: int) -> bool:
-		return ext_prior[cands[a]] > ext_prior[cands[b]])
-	var inv := 1.0 / float(maxi(m - 1, 1))
-	var w := clampf(w_external_prior, 0.0, 1.0)
-	# ---- 磐石侧：保序归一到 [0,1]，**保留分数形状** ----
-	# 哨兵（`_root_score` 对非法点会给 −1e9 量级）会让跨度爆炸 ⇒ 检出后退回名次映射，
-	# 并把这件事记在 `ext_prior_mix_span_fallback` 里（静默退回是上一版的老毛病）。
-	var s_mn := 1.0e30
-	var s_mx := -1.0e30
-	ext_prior_mix_span_fallback = 0
-	for i in m:
-		var sv: float = scores[i]
-		s_mn = minf(s_mn, sv)
-		s_mx = maxf(s_mx, sv)
-	var s_span: float = s_mx - s_mn
-	var span_ok: bool = s_span > 1.0e-6 and s_span < 5.0e8
-	if not span_ok:
-		ext_prior_mix_span_fallback = 1
-	var blended := PackedFloat32Array()
-	blended.resize(m)
-	for r in m:
-		var i_r: int = idx_r[r]
-		blended[i_r] = ((scores[i_r] - s_mn) / s_span) if span_ok else (1.0 - r * inv)
-	# 再按 w 混入网络**名次**分（注意 `blended[i]` 此刻装的是磐石分的形状）
-	for r in m:
-		var i: int = idx_e[r]
-		blended[i] = (1.0 - w) * blended[i] + w * (1.0 - r * inv)
-	for i in m:
-		scores[i] = blended[i]
-	ext_prior_last_mix = m
-	# ---- 探针：混合到底有没有改变根层首选（2026-10-23，野马接入用）----
-	# 口径：`idx_r[0]` 是**混合前**磐石的首选（名次 0）。混合后重新取一次最大 ⇒
-	#   两者不同就是"网络真的推翻了磐石"。同时记下新首选在原始排序里的名次，
-	#   用于区分"网络把第 1 名顶掉"（rank=1，差一点）与"网络把第 9 名顶上来"（rank=9，强证据）。
-	var new_top: int = 0
-	for i in m:
-		if scores[i] > scores[new_top]:
-			new_top = i
-	ext_prior_last_top1_moved = int(new_top != idx_r[0])
-	var orig_rank := -1
-	for r in m:
-		if idx_r[r] == new_top:
-			orig_rank = r
-			break
-	ext_prior_last_top1_rank = orig_rank
-	# ---- 探针（方向无关版，2026-10-24）：见字段声明处 ①② 的说明 ----
-	# `top1_is_net`：混合后的首选必须是**网络的首选**（`idx_e[0]`）。`w=1` 时由构造保证；
-	#   为 0 ⇒ 写回/权重/排序口径三者之一坏了。
-	# `order_diff`：混合后排序与磐石原排序逐位比较、数名次不同的点。**不看名次 0**，
-	#   所以"网络与磐石首选一致但其余位置不同"照样 > 0（这正是 v2 权重的实际情况，
-	#   见 2026-10-24 日志：⑥b 换进/换出 9 个，而 top1_moved=0）。
-	ext_prior_last_top1_is_net = int(new_top == idx_e[0])
-	ext_prior_last_top1_agree = int(idx_e[0] == idx_r[0])
-	ext_prior_last_w = w
-	var idx_a: Array[int] = []
-	for i in m:
-		idx_a.append(i)
-	idx_a.sort_custom(func(a: int, b: int) -> bool: return scores[a] > scores[b])
-	var odiff := 0
-	for r in m:
-		if idx_a[r] != idx_r[r]:
-			odiff += 1
-	ext_prior_last_order_diff = odiff
 
 ## 自适应根宽度。实测结论（多组对照）：**不剪枝最强**。
 ## 早期版本把根宽压到 8~24，想让预算集中在少数候选上；实测却大败给「全宽 + 纯先验」——
@@ -4408,8 +4226,8 @@ func _pick_merged(cands: Array[int], priors: Array[float], agg: Dictionary, envs
 ##      当叶子分收进 `_dc_sum` ⇒ 下一手的动态分中心锚点被污染（静默、只影响棋力不报错）。
 ##   ② `rng.state` / `_logn` / `_ply` **用完必须恢复**：复核里的 `_prepare_root()` 若哪天
 ##      开始掷骰，不恢复就会让同种子的 A/B 两侧走出不同随机流（§117 串行纪律）。
-##   ③ 复核里的 `_prepare_root()` 会覆写 `sealed_hard_*` / `ext_prior_last_*` 这些**诊断**
-##      成员变量 ⇒ 一并存回去，否则 `--sealhard` / 先验探针读到的是"对手那一手"的数。
+##   ③ 复核里的 `_prepare_root()` 会覆写 `sealed_hard_*` 这些**诊断**成员变量 ⇒ 一并存回去，
+##      否则 `--sealhard` 读到的是"对手那一手"的数。
 ##   ④ 只许在 `_pick_merged()` **之后**、`_after_move()` **之前**调用（此时 `_ply == 0`，
 ##      盘面 = 根局面）。`_after_move()` 会提子树为新根，再复核就盘面不对了。
 func _root_check(best_v: int, cands: Array[int], priors: Array[float],
@@ -4496,9 +4314,6 @@ func _rc_state_save() -> Dictionary:
 		"dc": _dc_collect,
 		"sh_b": sealed_hard_blocked_last,
 		"sh_f": sealed_hard_fallback_last,
-		"ep": [ext_prior_last_mix, ext_prior_last_top1_moved, ext_prior_last_top1_rank,
-			ext_prior_last_top1_is_net, ext_prior_last_order_diff, ext_prior_last_w,
-			ext_prior_last_top1_agree],
 	}
 
 
@@ -4515,14 +4330,6 @@ func _rc_state_restore(d: Dictionary) -> void:
 	_dc_collect = bool(d["dc"])
 	sealed_hard_blocked_last = int(d["sh_b"])
 	sealed_hard_fallback_last = int(d["sh_f"])
-	var ep: Array = d["ep"]
-	ext_prior_last_mix = int(ep[0])
-	ext_prior_last_top1_moved = int(ep[1])
-	ext_prior_last_top1_rank = int(ep[2])
-	ext_prior_last_top1_is_net = int(ep[3])
-	ext_prior_last_order_diff = int(ep[4])
-	ext_prior_last_w = float(ep[5])
-	ext_prior_last_top1_agree = int(ep[6])
 
 
 ## 一个候选手的**最坏情况效用**（我方视角 [0,1]，越大越好）；−1 = 该手非法。

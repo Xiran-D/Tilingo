@@ -12,10 +12,11 @@ extends RefCounted
 ##
 ## 【速度这笔账（本机实测，不是估算）】
 ##   GDScript 稠密乘加约 **14.9 M/s**（`_bench_gd.gd`：170×96×96 用时 105 ms）。
-##   整网一次前向约 **82 M 乘加** ⇒ 单线程 ~5.5 s。所以本实现把**每一层矩阵乘按行切给
-##   `WorkerThreadPool`**（16 核本机实测压到 0.4~0.7 s），并且**每手只做一次前向**
-##   （取策略头 argmax + 停手门），不做 48 次模拟的树搜索 —— 那是 45 s/手，打不了。
-##   ⇒ 棋力弱于对局报告里那个 48 次模拟的版本，这一点必须写明（见 `ai_engine_tgn.gd` 顶部）。
+##   整网一次前向约 **82 M 乘加** ⇒ 单线程 ~5.5 s。多线程可压到 0.4~0.7 s。
+##   **2026-12-14 起优先走 ONNX Runtime 原生后端**（`res://ai/tgn.onnx` +
+##   `addons/tgn_native`，C++ GDExtension）：同一盘面实测 **2~4 ms/次**，
+##   是 GDScript 的 ~1000 倍；原生后端缺失/换盘时自动回退本文件 GDScript 实现。
+##   因此每手一次前向不再是瓶颈，32 sims 搜索约 80 ms，已可讨论游戏内搜索。
 ##
 ## 【与训练侧的一致性（唯一真源）】
 ##   权重由 `bohrium/tilego2/_export_tgn_for_gd.py` 从 `tgn_penrose_m.pt` 导出成
@@ -59,6 +60,35 @@ var dist_bin := PackedInt32Array()     # n*n
 # 张量缓存（一次性从 _blob 切片）
 var _T := {}
 
+# ---- 原生推理后端（ONNX Runtime + GDExtension）----
+# GDScript 前向单线程约 5.5 s；ORT 在 0.47M 网络上通常到毫秒级。
+# 后端缺失/模型缺失/形状不符时自动回退到 GDScript，不影响无扩展环境。
+var _native = null
+var native_enabled := true
+var native_threads := 0
+var last_backend := "gdscript"
+
+func _try_native() -> void:
+	_native = null
+	if not native_enabled:
+		return
+	if not ClassDB.class_exists("TGNBackend"):
+		return
+	if not FileAccess.file_exists("res://ai/tgn.onnx"):
+		return
+	var obj = ClassDB.instantiate("TGNBackend")
+	if obj == null:
+		return
+	var nt := native_threads
+	if nt <= 0:
+		nt = maxi(1, mini(OS.get_processor_count() - 2, 8))
+	if bool(obj.load_model(ProjectSettings.globalize_path("res://ai/tgn.onnx"), nt)):
+		_native = obj
+		last_backend = "onnxruntime"
+		print("[TGNNet] 原生后端就绪：ONNX Runtime，线程 %d" % nt)
+	else:
+		push_warning("[TGNNet] 原生后端装载失败，回退 GDScript：%s" % str(obj.get_last_error()))
+
 func load_weights(bin_path: String, json_path: String) -> bool:
 	var f := FileAccess.open(bin_path, FileAccess.READ)
 	if f == null:
@@ -86,6 +116,7 @@ func load_weights(bin_path: String, json_path: String) -> bool:
 		var off := int(e["offset"])
 		var cnt := int(e["n"])
 		_T[k] = _blob.slice(off, off + cnt)
+	_try_native()
 	return true
 
 ## 绑定盘面拓扑（`adj_pad`/`nb_mask`/`dist_bin` 由引擎算好传进来）。
@@ -96,6 +127,10 @@ func set_topology(p_adj_pad: PackedInt32Array, p_nb_mask: PackedByteArray,
 	dist_bin = p_dist_bin
 	n = p_n
 	deg_max = p_deg_max
+	if _native != null and n != 170:
+		# 当前 ONNX 是按 penrose_m 170 点固定导出的；换盘回退 GDScript。
+		_native = null
+		last_backend = "gdscript"
 
 # ---------------------------------------------------------------- 基础算子
 ## 多线程配置：`threads<=1` 或不划算时走单线程原路（数值完全一致，只影响耗时）。
@@ -226,6 +261,16 @@ func _erf(x: float) -> float:
 # ---------------------------------------------------------------- 前向
 ## x: [n*F_IN]，g: [G_IN]。返回 {logits: [n+1], value: float, own: [n]}
 func forward(x: PackedFloat32Array, g: PackedFloat32Array) -> Dictionary:
+	if _native != null:
+		var nr = _native.forward(x, g)
+		if not nr.has("error"):
+			last_backend = "onnxruntime"
+			last_usec = int(float(nr["ms"]) * 1000.0)
+			var nv = nr["value"]
+			return {"logits": nr["logits"], "value": float(nv[0]), "own": nr["own"]}
+		push_warning("[TGNNet] 原生前向失败，回退 GDScript：%s" % str(nr["error"]))
+		_native = null
+		last_backend = "gdscript"
 	var t_start := Time.get_ticks_usec()
 	# h = inp(x) + ginp(g)
 	var h := _linear_x(x, _T["inp.weight"], _T["inp.bias"], n, F_IN, D)

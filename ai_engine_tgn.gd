@@ -156,8 +156,15 @@ func export_board() -> Dictionary:
 func scramble(_moves: int) -> void:
 	pass
 
+## 场景退出前收尾（`game.gd::_exit_tree()` 调）：等掉在飞的 WorkerThreadPool 任务。
+## 不等的话任务活过场景销毁，协程醒来还会去碰已释放的 host。
+var _closed: bool = false
+
 func join_async_thread() -> void:
-	pass
+	_closed = true
+	if _job != -1:
+		WorkerThreadPool.wait_for_task_completion(_job)
+		_job = -1
 
 ## 同步入口：本档会算 2~3 s，必须走异步（否则主线程卡住）。
 func choose_move(_board_dict: Dictionary, _ko: int, ai: int = -1) -> int:
@@ -173,24 +180,38 @@ func choose_move_async(board_dict: Dictionary, ko: int, ai: int = -1) -> int:
 		ai_color = ai
 	var t0 := Time.get_ticks_msec()
 	var waited := 0
+	var tree := Engine.get_main_loop() as SceneTree
 	while not _ensure_net():
+		if _closed or host == null or not is_instance_valid(host):
+			return -1
 		if waited >= int(wait_board_s * 1000.0):
 			_fail("等了 %.0f 秒仍没有盘面拓扑：adjacency=%d，tiles=%d" % [
 				wait_board_s, _host_adj_size(), _host_tiles_size()])
 			return -1
-		await host.get_tree().create_timer(0.10).timeout
+		if tree != null:
+			await tree.create_timer(0.10).timeout
+		else:
+			OS.delay_msec(100)
 		waited += 100
+	if _closed:
+		return -1
 	# ① 特征（2~3 ms，主线程即可）
 	var fb: Dictionary = _tk.build(board_dict, ai_color, ko, komi, _ply_of(board_dict))
 	var X: PackedFloat32Array = fb["X"]
 	var G: PackedFloat32Array = fb["G"]
-	# ③ 前向放线程里（不能占主线程）
+	# ③ 前向放线程里（不能占主线程）；不 await host（场景可能已释放）
 	_job_result = {}
 	_job = WorkerThreadPool.add_task(_run_forward.bind(X, G), false, "tgn-forward")
-	while not WorkerThreadPool.is_task_completed(_job):
-		await host.get_tree().create_timer(0.03).timeout
-	WorkerThreadPool.wait_for_task_completion(_job)
-	_job = -1
+	while not _closed and not WorkerThreadPool.is_task_completed(_job):
+		if tree != null:
+			await tree.process_frame
+		else:
+			OS.delay_msec(4)
+	if _job != -1:
+		WorkerThreadPool.wait_for_task_completion(_job)
+		_job = -1
+	if _closed:
+		return -1
 	if _job_result.is_empty():
 		_fail("前向没有返回结果")
 		return -1

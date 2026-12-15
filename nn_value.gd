@@ -22,8 +22,8 @@ extends RefCounted
 ##   ★ 已用 `nn/export_value_golden.py` + torch 双向核对：24 个局面最大差 1.5e-5。
 ##
 ## 【为什么自带拓扑】`deg` / `d_rim` / 邻接表**只与盘型有关**，与局面无关 ⇒
-##   一次 `setup()` 全部预计算。`d_rim` 的判定与 `nn_score.gd::_compute_d_rim()`
-##   完全一致（盘缘 = 度数 < 最大度数的点，多源 BFS），不是几何距离 —— 这样
+##   一次 `setup()` 全部预计算。`d_rim` 的判定用盘缘 = 度数 < 最大度数的点、
+##   多源 BFS，不是几何距离 —— 这样
 ##   "换了盘型"也不会让推理层依赖几何（§同名纪律）。
 ##
 ## 【速度设计】h=8 很小，瓶颈在 GDScript 的循环开销而不是乘加数。因此：
@@ -130,7 +130,7 @@ func _alloc_bufs() -> void:
 
 
 ## 盘缘 = 度数 < 最大度数的点（不规则密铺的边界点），到最近盘缘点的图距离。
-## ★ 与 `nn_score.gd::_compute_d_rim()` 同口径；不用几何坐标，推理层与盘型无关。
+## ★ 不用几何坐标，推理层与盘型无关。
 func _compute_d_rim() -> PackedInt32Array:
 	var dist := PackedInt32Array()
 	dist.resize(n)
@@ -244,7 +244,7 @@ func _pack_vec(src: Variant, k: int) -> PackedFloat32Array:
 	return out
 
 
-## 把 `nn_score.gd::_pack_lin` 同形的 `{W: [nout][nin], b: [nout]}` 展平成行主序。
+## 把 `{W: [nout][nin], b: [nout]}` 展平成行主序。
 func _pack_lin(d: Variant, nin: int, nout: int) -> PackedFloat32Array:
 	var W: Array = d["W"]
 	var out := PackedFloat32Array()

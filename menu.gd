@@ -146,23 +146,11 @@ const MODE_XGAI: int = 100
 ##   · **持久化复用 `xg` 字段**（0=磐石 / 1=疾风 / 2=流水）：`last_match.cfg` 格式**一个字节不变**，
 ##     旧记录的 0/1 语义完全不动（铁律 §111：换口径要让新式在旧工况下退化成旧式）。
 const MODE_LIUSHUI: int = 101
-## 「野马」档（2026-10-23）：白方由**神经网络先验引擎** `YemaAI`（`ai_engine_yema.gd`）接管。
-##
-## ★ 与「疾风」「流水」**同构的并列取值**，不是 `VS_AI` 的子档 —— 理由全部照抄上面两段：
-##   · 编号 **102**（不与 100/101 撞）；
-##   · 同样**永不写进 `GameConfig.mode`**（那里只收 LOCAL/VS_AI/ONLINE）
-##     ⇒ 折叠点仍**只有** `_sel_mode_for_config()` 一处（野马 ⇒ VS_AI）；
-##   · 下发标记走 `GameConfig.yema_opponent`（bool，与另两个平级）；
-##   · **持久化复用 `xg` 字段**（0=磐石 / 1=疾风 / 2=流水 / **3=野马**）：
-##     `last_match.cfg` 格式一个字节不变，旧记录的 0/1/2 语义完全不动（铁律 §111）。
-## ★ 「野马」与「流水」的区别只在**先验从哪来**：流水是渗流（离散调和测度），
-##   野马是神经网络（17 维点级特征 + 手上这点权重）+ 磐石搜索读深。
-const MODE_YEMA: int = 102
 ## 「天工」档（2026-12-01）：白方由**图神经网络** `TGNAI`（`ai_engine_tgn.gd`）接管。
 ## ★ 与前几档**同构的并列取值**，不是 `VS_AI` 的子档（理由全部照抄 `MODE_XGAI` 那一段）：
 ##   · **永不写进 `GameConfig.mode`**（折叠点仍只有 `_sel_mode_for_config()` 一处，
 ##     天工 ⇒ VS_AI）；下发标记走 `GameConfig.tgn_opponent`；
-##   · **持久化复用 `xg` 字段**（0=磐石 / 1=疾风 / 2=流水 / 3=野马 / **4=天工**）。
+##   · **持久化复用 `xg` 字段**（0=磐石 / 1=疾风 / 2=流水 / **4=天工**）。
 ## ★ 与前三档的本质区别：它的前向**在本进程内**（纯 GDScript，权重 `res://ai/tgn_weights.*`），
 ##   零外部服务 —— 这也是"选得到、下得动"的前提。
 const MODE_TGN: int = 103
@@ -744,7 +732,7 @@ const DIFF_HARD: int = GameConfig.AI_HARD
 ## 但枚举值 STANDARD(1) 仍是中档 —— 保留号、换语义，避免动 record 格式）。
 var _sel_size: int = GameConfig.STANDARD
 											# （随机档 = 每局现场生成约 200 格，见 game.gd random_target_tiles）
-var _sel_mode: int = MODE_LOCAL   # 取值域 = MODE_LOCAL / MODE_VS_AI / MODE_XGAI / MODE_LIUSHUI / MODE_YEMA（五块瓷砖一一对应）
+var _sel_mode: int = MODE_LOCAL   # 取值域 = MODE_LOCAL / MODE_VS_AI / MODE_XGAI / MODE_LIUSHUI / MODE_TGN（五块瓷砖一一对应）
 ## 建房时的**房间可见性**（`LOBBY_VIS_PUBLIC` / `LOBBY_VIS_FRIENDS`）。
 ## 墓碑（2026-12-10）：`_duel_visibility` 删除 —— 「仅好友」不再是玩家选项，
 ## 建房类型由入口决定（`_lobby_intent` → `_lobby_type_for_intent()`）。
@@ -1638,6 +1626,15 @@ func _ready() -> void:
 
 	_set_page(PAGE_MAIN)
 
+	# ★ 2026-12-12：对局侧把"回菜单落哪一页"带过来（打完一关回棋谱，接着往下读）。
+	#   **读完就清**：它是一次交接，不是偏好（留着会让下次普通回菜单也跑到棋谱页）。
+	#   ⚠️ 必须在 `_set_page(PAGE_MAIN)` **之后** —— 这里两个 `_set_page` 的顺序就是最终落点。
+	if GameConfig.pending_menu_page != "":
+		var want_page: String = GameConfig.pending_menu_page
+		GameConfig.pending_menu_page = ""
+		if want_page == "endgame":
+			_set_page(PAGE_ENDGAME)
+
 	# 好友邀请落地（详见 `_bootstrap_steam_invites`）：延后一帧，别卡住菜单首次绘制。
 	_bootstrap_steam_invites.call_deferred()
 
@@ -1916,6 +1913,9 @@ func _forget_menu_items() -> void:
 	# ⚰️ 2026-10-16：这里原有 `_board_slots.clear()`（循环行的槽位下标链）—— 同上，整族退役。
 
 func _set_page(page: int) -> void:
+	# 精简版不接关卡系统：PAGE_ENDGAME 无入口，任何路径切进来都落回首页
+	if GameConfig.lite and page == PAGE_ENDGAME:
+		page = PAGE_MAIN
 	# ★★ 2026-12-10：离开大厅页 = **收房**。菜单里建的房是"留页等人"的（`_waiting_lobby`），
 	#   而轮询在 `_process` 里、不认页面 ⇒ 不收房的话会出现：玩家在大厅建了房、去设置页调音效，
 	#   然后**突然被切进对局**（对手从列表点进来了）。收房比"后台偷偷等着"更符合玩家的心智。
@@ -1984,7 +1984,7 @@ func _set_page(page: int) -> void:
 			#     半径走 `_row_fit(cnt, tileR)` 而它是"先保半径"的 ⇒ 块数与棋盘行一致时
 			#     半径逐像素相同（`--labeltest` 的 [对齐] 一直断这条）。
 			# ★★ 2026-11-07：「对战方式」也改成**下拉**（用户口令「干脆…也改成下拉菜单」）。
-			#   五档 本地 / 磐石 / 疾风 / 流水 / 野马，标签一律走 `_mode_label()` 单一真源。
+			#   五档 本地 / 磐石 / 疾风 / 流水 / 天工，标签一律走 `_mode_label()` 单一真源。
 			#   ⚠️ 身份字段 `mode_id` 随瓷砖一起退役：下拉用**下标**定位，值从
 			#   `_mode_opt_values()` 现取（与 `_mode_label()` 同源，不会出现"标签一变认不出"）。
 			_build_mode_opt()
@@ -2036,14 +2036,14 @@ func _set_page(page: int) -> void:
 			# ★ 2026-10-04：面板标题跟着入口名一起改（「棋谱库」→「棋谱」）—— 入口与落地面板
 			#   叫两个名字时，用户会以为点进去的是别的地方。改名要**成对**改。
 			# ⚠️ 面板名与底栏那块砖**必须同名**，而这条由 ⑥d 逐块比标签来守（不是靠注释）。
-			_title.text = "棋谱"
+			_title.text = "对局记录"
 			descriptors.append_array(_footer_entry_descriptors())
 		PAGE_ENDGAME:
 			# ★ 2026-11-15：残局独立页。标题与底栏那瓣**同名**（「残局」）—— 入口与落地面板
 			#   叫两个名字时，用户会以为点进去的是别的地方（改名要成对改）。
 			# ★ 本页**没有**「返回」按钮：底栏五档就在下面露着，按「练习」即回 ——
 			#   与设置页同一个口径（那里也是靠"底栏没被盖住"当回程）。
-			_title.text = "死活题"
+			_title.text = "棋谱"
 			descriptors.append_array(_footer_entry_descriptors())
 		PAGE_LOBBY:
 			# ★ 同上：入口「对弈」↔ 本面板标题必须同名。
@@ -2228,9 +2228,9 @@ func _model_self_test() -> void:
 		{"board": GameConfig.BOARD_PENROSE, "size": GameConfig.RANDOM})
 	# ★ 2026-10-15 `xg`（疾风档）的夹取：超界给 5 必须夹到上限，**缺省**必须给 0。
 	#   ⚠️ **两半都要断**：只断"夹到上限"的话，把 `restore_state()` 里那行写成常量也照样绿。
-	# ★★ 2026-11-24：上限从 **1 改成 3**（`xg` 现在是档位号 0=磐石/1=疾风/2=流水/3=野马）。
+	# ★★ 2026-11-24：上限从 **1 改成 4**（`xg` 现在是档位号 0=磐石/1=疾风/2=流水/4=天工）。
 	#   当年这里断的是 "5 → 1"，那是只有两档时的口径；档位号扩容后没人跟着改，
-	#   于是 `restore_state()` 把 2/3 夹成 1 ⇒ 流水/野马**复盘不了自己上一局的选择**。
+	#   于是 `restore_state()` 把 2/4 夹成 1 ⇒ 流水/天工**复盘不了自己上一局的选择**。
 	#   ⇒ 现在三段都断：`5 → 上限`（夹上限）、`2 → 2`（中档不许被抹）、缺省 `→ 0`。
 	# ★★ 2026-12-01：上限再 **3 → 4**（新增 4=天工）。这段断言里的期望值必须跟着档位数走，
 	#   否则"加一档"就会被自己的自检判红（那正是上一次扩容漏改的那个坑）。
@@ -2413,14 +2413,9 @@ func _apply_last_match(d: Dictionary) -> bool:
 	#     新式必须在旧工况下退化成旧式）。
 	# ★ 2026-10-22：`xg` 字段升级成**档位号**（0=磐石 / 1=疾风 / 2=流水）。
 	#   旧记录只有 0/1 ⇒ 逐字节退化成旧行为（§111）；新增的 2 只由 `_sel_kind_code()` 产生。
-	# ★ 2026-10-23：再加 **3=野马**（同样只由 `_sel_kind_code()` 产生，旧记录 0/1/2 语义不动）。
-	#   ⚠️ 四个 `if` 的顺序有意义：数值分支必须排在 `else`（`mode`）之前。
-	#   写成 `== 3 else ...` 那种链式会让漏掉的号落进 `mode` ⇒ 静默恢复成磐石。
 	var kind := int(s.get("xg", 0))
 	if kind == 4:
 		_sel_mode = MODE_TGN
-	elif kind == 3:
-		_sel_mode = MODE_YEMA
 	elif kind == 2:
 		_sel_mode = MODE_LIUSHUI
 	elif kind == 1:
@@ -2700,10 +2695,10 @@ func _on_size_opt_selected(index: int) -> void:
 		return
 	_select_size(int(tbl[index]))
 
-# ---------------- ② 对战方式（6 档） ----------------
+# ---------------- ② 对战方式（5 档） ----------------
 ## 下拉项的顺序 = 值数组的顺序（**取值的唯一真源**）。
 func _mode_opt_values() -> Array:
-	return [MODE_LOCAL, MODE_VS_AI, MODE_XGAI, MODE_LIUSHUI, MODE_YEMA, MODE_TGN]
+	return [MODE_LOCAL, MODE_VS_AI, MODE_XGAI, MODE_LIUSHUI, MODE_TGN]
 
 func _build_mode_opt() -> void:
 	var opt := OptionButton.new()
@@ -2807,8 +2802,6 @@ func _mode_label(id: int) -> String:
 		return "疾风"
 	if id == MODE_LIUSHUI:
 		return "流水"
-	if id == MODE_YEMA:
-		return "野马"
 	if id == MODE_TGN:
 		return "天工"
 
@@ -2826,7 +2819,7 @@ func _mode_label(id: int) -> String:
 #   ⚰️ 2026-11-14～11-15 那一版是练习页右栏的一个下拉，已随两栏机制删除（见 §墓碑）。
 #
 # ★★ 「残局」与「对战方式」是**两根不同的轴**（别把残局塞进对战方式下拉）：
-#   战方式选的是"跟谁下"（本地 / 磐石 / 疾风 / 流水 / 野马），残局选的是"从哪儿开始"。
+#   战方式选的是"跟谁下"（本地 / 磐石 / 疾风 / 流水 / 天工），残局选的是"从哪儿开始"。
 #   合并成一维就无法表达"用疾风下一道残局" —— 而那正是练习残局最自然的用法。
 #
 # ⚠️ 残局页签里**没有**对战方式下拉：`_start_endgame()` 读的是**练习页**当前的对战方式
@@ -2847,9 +2840,20 @@ func _eg_reload() -> void:
 		return
 	for p in _eg_list:
 		if str((p as Dictionary).get("id", "")) == _eg_sel_id:
+			# ★ 2026-12-12：选中的那一章**已经通了** ⇒ 落到「继续」指向的那一关。
+			#   否则进页看到的是"高亮第 1 章、页头讲气、而按钮写着继续第 4 章"，三处打架。
+			#   （只对内置关：玩家自存的题没有"通关"这回事，选了就是选了。）
+			if bool((p as Dictionary).get("builtin", false)) \
+					and GameConfig.is_tutorial_cleared(_eg_sel_id):
+				var nxt0: Dictionary = _eg_next_level()
+				if not nxt0.is_empty():
+					_eg_sel_id = str(nxt0.get("id", ""))
 			return
-	# 上次选的题没了（被删 / 换了题库）⇒ 落到第一条，并让 id 跟着改（一个真源）。
-	_eg_sel_id = str((_eg_list[0] as Dictionary).get("id", ""))
+	# 上次选的题没了（被删 / 换了题库）⇒ 落到**还没通的那一章**（与「继续」同一真源），
+	#   而不是死板地落回第 1 关 —— 玩家回到这一页想干的就是"接着上次那章走"。
+	var nxt: Dictionary = _eg_next_level()
+	_eg_sel_id = str(nxt.get("id", "")) if not nxt.is_empty() \
+		else str((_eg_list[0] as Dictionary).get("id", ""))
 
 ## 选一道题（**唯一写点**）。残局页签的行按钮回调走这里，然后只重建列表行（不重建页）。
 func _eg_select(id: String) -> void:
@@ -2863,16 +2867,22 @@ func _eg_select(id: String) -> void:
 	_sync_eg_state()
 	_eg_rebuild_rows.call_deferred()
 
-## 行文本：`序号 · 题名 ｜ 限 N 手 · 目标 +M 目 · 执黑`。
-## ★ 参数**必须写在这一行里**：残局页是列表，没有"某一道题的说明行"这种位置
+## 行文本。两种行，读法不同：
+##   · 内置关（棋谱主线）：`第 N 章 · 标题 ｜ 概念`，通了在后面接「· 已通」；
+##   · 玩家自存的题：`序号 · 题名 ｜ 限 N 手 · 目标 +M 目 · 执黑`。
+## ★ 参数**必须写在这一行里**：这一页是列表，没有"某一道题的说明行"这种位置
 ##   （旧版练习页有一行专门写它，那是单题语境才成立的排版）。
 func _eg_row_text(p: Dictionary, idx: int) -> String:
-	# 内置教程关排在最前，行首带「教程」二字 —— 否则它和玩家自存的题长得一样，
-	#   而两者的玩法不同（教程关严格限手、只收正解）。
-	var head: String = "教程" if bool(p.get("builtin", false)) else str(idx + 1)
-	return "%s · %s ｜ %s" % [head, str(p.get("name", "死活题")), EndGame.describe(p)]
+	if bool(p.get("builtin", false)):
+		var pid: String = str(p.get("id", ""))
+		var ch: Dictionary = Lore.for_level(pid)
+		var no: int = int(ch.get("no", idx + 1)) if not ch.is_empty() else idx + 1
+		var title: String = str(ch.get("title", p.get("name", "")))
+		var done: String = " ｜ 已通" if GameConfig.is_tutorial_cleared(pid) else ""
+		return "第 %d 章 · %s ｜ %s%s" % [no, title, str(p.get("concept", "")), done]
+	return "%d · %s ｜ %s" % [idx + 1, str(p.get("name", "棋谱")), EndGame.describe(p)]
 
-## 当前选中的题目（`{}` = 题库空 / 没选）。**唯一读口**：开始做题、状态行都读它。
+## 当前选中的题目（`{}` = 列表空 / 没选）。**唯一读口**：开始、状态行都读它。
 func _eg_current() -> Dictionary:
 	if _eg_sel_id == "":
 		return {}
@@ -2881,14 +2891,93 @@ func _eg_current() -> Dictionary:
 			return p as Dictionary
 	return {}
 
-## 残局页签的状态行（页头那行小字）。空题库时给"怎么造题"的一句话
+## 内置关 / 玩家题**分两段**取（折叠那一行只管前一段）。
+## ★ 用 `builtin` 字段分而不是"取前 N 条"：`Levels.count()` 以后会变（用户还要加关），
+##   按下标切会在加关那天悄悄把玩家题当成关卡吞进折叠块。
+func _eg_builtin() -> Array:
+	var out: Array = []
+	for p in _eg_list:
+		if bool((p as Dictionary).get("builtin", false)):
+			out.append(p)
+	return out
+
+
+func _eg_user() -> Array:
+	var out: Array = []
+	for p in _eg_list:
+		if not bool((p as Dictionary).get("builtin", false)):
+			out.append(p)
+	return out
+
+## 「继续」指向哪一关 = **第一道还没通的**；九章全通 ⇒ 回到第一章重读。
+## ★ 与 `_eg_reload()` 的默认选中**同一真源**：进页时高亮的那一条，就是「继续」要去的那一关，
+##   否则会出现"按钮写着继续第 4 章、高亮的却是第 1 章"。
+func _eg_next_level() -> Dictionary:
+	var bl: Array = _eg_builtin()
+	if bl.is_empty():
+		return {}
+	var cleared: Array = GameConfig.tutorial_cleared()
+	for p in bl:
+		if not cleared.has(str((p as Dictionary).get("id", ""))):
+			return p as Dictionary
+	return bl[0] as Dictionary
+
+## 「继续」那一行的文字（进度落盘后要立刻变 ⇒ 只在 `_sync_eg_state()` 里派生）。
+func _eg_continue_text() -> String:
+	var bl: Array = _eg_builtin()
+	if bl.is_empty():
+		return ""
+	var cleared: Array = GameConfig.tutorial_cleared()
+	var done: int = 0
+	for p in bl:
+		if cleared.has(str((p as Dictionary).get("id", ""))):
+			done += 1
+	var nxt: Dictionary = _eg_next_level()
+	if nxt.is_empty():
+		return ""
+	var ch: Dictionary = Lore.for_level(str(nxt.get("id", "")))
+	var where: String = str(nxt.get("name", ""))
+	if not ch.is_empty():
+		where = "第 %d 章 · %s" % [int(ch.get("no", 1)), str(ch.get("title", where))]
+	if done >= bl.size():
+		return "重温 %s ｜ %s 九章已毕" % [where, Lore.TITLE]
+	return "继续 %s ｜ 已通 %d/%d" % [where, done, bl.size()]
+
+## 状态行（动作条右侧那行小字）。空列表时给"怎么造题"的一句话
 ## （否则玩家永远不知道题从哪来 —— 空列表 + 一颗灰按钮是讲不清这件事的）。
 func _eg_info_text() -> String:
 	var p: Dictionary = _eg_current()
 	if p.is_empty():
-		return "题库为空：在对弈中复盘一局，再选「存为死活题」"
-	return "共 %d 道（教程 %d）｜ 已选：%s" % [
-		_eg_list.size(), Levels.count(), str(p.get("name", "死活题"))]
+		return "棋谱是空的：在对弈里复盘一局，再选「存入棋谱」"
+	var bl: Array = _eg_builtin()
+	var done: int = 0
+	for q in bl:
+		if GameConfig.is_tutorial_cleared(str((q as Dictionary).get("id", ""))):
+			done += 1
+	var sel: String = str(p.get("name", "棋谱"))
+	var ch: Dictionary = Lore.for_level(str(p.get("id", "")))
+	if not ch.is_empty():
+		sel = "第 %d 章 · %s" % [int(ch.get("no", 1)), str(ch.get("title", ""))]
+	var extra: String = ""
+	var nu: int = _eg_user().size()
+	if nu > 0:
+		extra = "（另有自存 %d 道）" % nu
+	return "已通 %d/%d ｜ 已选：%s%s" % [done, bl.size(), sel, extra]
+
+## 换一关并**直接开局**（折叠那行的回调）。不经过"先选中、再按开始"那两步。
+func _eg_start_level(id: String) -> void:
+	if id == "":
+		return
+	_eg_sel_id = id
+	_start_endgame()
+
+## 折叠/展开内置关（**唯一写点**）。★ `call_deferred` 重建：本函数由那一行的按钮回调进来，
+##   就地重建 = 在信号源上删它自己（与 `_eg_select()` 同一个坑）。
+func _eg_set_fold(v: bool) -> void:
+	if _eg_fold == v:
+		return
+	_eg_fold = v
+	_eg_rebuild_rows.call_deferred()
 
 ## 「开始做题」：把选中题目下发给对局侧，然后转场。
 ##
@@ -2903,13 +2992,21 @@ func _start_endgame() -> void:
 	GameConfig.mode = GameConfig.VS_AI
 	GameConfig.xg_opponent = bool(plan["xg"])
 	GameConfig.liushui_opponent = bool(plan["liushui"])
-	GameConfig.yema_opponent = bool(plan["yema"])
 	GameConfig.tgn_opponent = bool(plan["tgn"])
 	# ★ 棋盘规格由**题目**决定，不走 `_push_board_choice()`：那道题是在某张具体的盘上截出来的
 	#   （种子/盘型/尺寸都定了），换成菜单上的那张盘 ⇒ 手顺一格都对不上（落子直接被拒）。
 	#   盘规格在 `game.gd` 里由 `replay_apply_board_spec(_endgame)` 应用。
 	_apply_ai_config()
 	GameConfig.request_endgame(p)
+	Transition.change_scene("res://game.tscn")
+
+## 进关卡编辑器（2026-12-12）。`p` 为空 = 新建；非空 = 改这一关（编辑器会派生新题）。
+## ★ 编辑器不碰 `_apply_ai_config()` / `_push_board_choice()`：它不开 AI（`game_mode` 在里面是 -1），
+##   盘规格只用来"新建时选一张盘"（`game_config` 里当前那张）。
+func _start_level_editor(p: Dictionary) -> void:
+	if GameConfig.lite:
+		return
+	GameConfig.request_level_editor(p)
 	Transition.change_scene("res://game.tscn")
 
 ## 房间可见性 → 文案（**单一真源**）。状态栏那一行、勾选块的说明都读它。
@@ -3199,11 +3296,15 @@ func _build_duel_ui() -> void:
 	bar.add_child(_lobby_refresh_btn)
 	# ★★ 2026-11-14：「棋谱」进门（原底栏那瓣）。用户口令「把棋谱从主菜单剔除，移到对弈内部」
 	#   ⇒ 与「刷新」并排、同一尺寸 —— 两者都是"大厅的工具条动作"，读起来是一行。
-	#   ⚠️ 精简版没有棋谱页（`request_replay()` 在写入口就拦了、`PAGE_RECORDS` 也不建列表）
+	#   ★ 2026-12-12：「棋谱」这个词让给**底栏第二档的关卡页**（用户口径「把死活题改叫棋谱」）
+	#     ⇒ 本按钮改叫「记录」，落地页标题「对局记录」。这里放的是**对局历史**，
+	#     与主线关卡不是一件事；两个都叫棋谱会让玩家点错（而这个错是静默的）。
+	#     ⚠️ 68px 宽只放得下两个字，别写回四字。
+	#   ⚠️ 精简版没有记录页（`request_replay()` 在写入口就拦了、`PAGE_RECORDS` 也不建列表）
 	#     ⇒ `lite` 下**不建这颗按钮**（建了就是一条点进去空白的死路）。
 	if not GameConfig.lite:
 		_duel_records_btn = Button.new()
-		_duel_records_btn.text = "棋谱"
+		_duel_records_btn.text = "记录"
 		_duel_records_btn.custom_minimum_size = Vector2(68.0, 30.0)
 		_style_page_button(_duel_records_btn)
 		_duel_records_btn.pressed.connect(func() -> void: _set_page(PAGE_RECORDS))
@@ -7032,13 +7133,17 @@ func _menu_layout_self_test() -> void:
 	#     入口数变了，这条判据的期望值必须跟着变（否则它红得毫无信息）。
 	#   ⚠️ 顺序也钉：`练习 / 残局 / 对弈 / 设置 / 退出` —— 两个"下棋"的入口在前，
 	#     联机与系统在后，「退出」（动作砖）恒在末尾。
-	var want1: Array[String] = ["练习", "死活题", "对弈", "设置", "退出"]
+	# ★★ 2026-12-12：「死活题」改叫「棋谱」（用户口令「把死活题改叫棋谱」）⇒ 期望清单跟着改。
+	#   ⚠️ 同时「记录」页（对弈页那颗按钮）从「棋谱」改名 —— 否则底栏会出现两个"棋谱"，
+	#     而这条判据只看底栏、看不见那种重名（另一个在别的页）⇒ 必须靠人记住两处一起改。
+	var want1: Array[String] = ["练习", "棋谱", "对弈", "设置", "退出"]
 	# ★ 精简版没有棋谱/联机两个面板 ⇒ 期望值跟着 `GameConfig.lite` 走。
 	#   这是**同一份判据**的两种工况，不是另写一条：`row_labels` 仍由 `_footer_row_items()` 派生。
 	# ★ 2026-11-09：「退出」（动作砖）**两档都有**，且**恒在末尾** —— 它是"从最靠近开局
 	#   排到最远离对局"那句话的终点（用户口令「和底下四按钮并列」）。
 	if GameConfig.lite:
-		want1 = ["练习", "死活题", "设置", "退出"]
+		# 精简版不接关卡系统 ⇒ 棋谱（关卡页）也不在底栏
+		want1 = ["练习", "设置", "退出"]
 	var c1a: bool = row_labels == want1
 	checks.append(["①a 底部一行入口齐备且次序固定", c1a,
 		"实际 %s 期望 %s" % [str(row_labels), str(want1)]])
@@ -7157,10 +7262,6 @@ func _menu_layout_self_test() -> void:
 		#     旧口径下棋盘 5 块里只有 ③ 抽验的那 1 块被验过可点。
 		#   · 2026-10-22：对战方式加第四块「流水」（渗流引擎入口）⇒ 12 → **13 块**。
 		#     当场变红（本条按设计咬住），数字随结构一起更新。首次加行时跑出了 13 —— 与预期一致。
-		#   · 2026-10-23：对战方式加第五块「野马」（神经网络先验引擎入口）⇒ 13 → **14 块**。
-		#     当场变红（实测参数 `设置区 14 块`，与 13 的差恰好是那一块），数字随结构一起更新。
-		#     ⚠️ 同日又一次验证了"精确计数"的价值：若当初放宽成 `>= 6`，这块新瓷砖
-		#       布局失败也**不会**报红。
 		#   ⚠️ 这一条**改成了精确计数**（`>= 6` 换成实际值），与上面"留一点余量"的口径相反
 		#     —— 理由：块数降到 6 之后"余量"就没有意义了（余量就是"允许少一块"，而少一块
 		#     正是本条要抓的那种坏法）。本条守的仍是「**别一块都不建 / 别只建一半**」。
@@ -7481,8 +7582,9 @@ func _menu_layout_self_test() -> void:
 	var nav_pages: Array[int] = [PAGE_MAIN, PAGE_SETTINGS, PAGE_ENDGAME]
 	var nav_count: int = 5
 	if GameConfig.lite:
-		nav_pages = [PAGE_MAIN, PAGE_SETTINGS, PAGE_ENDGAME]
-		nav_count = 4
+		# 精简版不接关卡系统：底栏只有 练习 / 设置 / 退出（PAGE_ENDGAME 不可达）
+		nav_pages = [PAGE_MAIN, PAGE_SETTINGS]
+		nav_count = 3
 	# ★ 2026-11-09：4/2 → **5/3**（底栏新增动作砖「退出」，用户口令「和底下四按钮并列」）。
 	#   ⚠️ 这个数**刻意数的是"底栏这一行有几块"**，不是"有几个面板入口" —— 它进的是
 	#     ⑥d 的 `fit.size() != nav_count` 与 `foot_samples == 面板数 × nav_count`
@@ -7577,6 +7679,9 @@ func _menu_layout_self_test() -> void:
 	#   （⑥b 的整条价值就在"逐页"上，漏一页不是少测一点，而是那页**没有任何覆盖**）。
 	var pages_all: Array[int] = [PAGE_MAIN, PAGE_SETTINGS, PAGE_RECORDS, PAGE_LOBBY,
 		PAGE_ENDGAME]
+	if GameConfig.lite:
+		# 精简版不接关卡系统：PAGE_ENDGAME 被 `_set_page()` 闸回首页 ⇒ 不算"可达页"
+		pages_all.erase(PAGE_ENDGAME)
 	var pages_ok: Array[String] = []
 	var not_laid: Array[String] = []
 	var not_hit: Array[String] = []
@@ -9600,23 +9705,33 @@ func _records_ui_self_test() -> void:
 # ====== 自检（--eguitest）：残局页（底栏第二档） ======
 ##
 ## 用户口令「这样不是很容易找到，还是按照之前的在底栏放5个按钮吧」⇒ 残局从"棋谱页的页签"
-## 改成**底栏第二档的独立页**。本自检守"入口 → 页面 → 列表 → 开局"这条链上的四件事：
-##   ① 底栏那瓣真的在、且**真按它**能走到残局页（从底栏回调出发，不直呼 `_set_page`）；
+## 改成**底栏第二档的独立页**；2026-12-12 用户口令「把死活题改叫棋谱」「教程关默认折叠成一条，
+## 可以直接点击继续」⇒ 入口与页标题都叫「棋谱」，内置关折成一行「继续」。
+## 本自检守"入口 → 页面 → 折叠 → 选关 → 开局"这条链：
+##   ① 底栏那瓣真的在、且**真按它**能走到本页（从底栏回调出发，不直呼 `_set_page`）；
 ##   ② 入口名 == 落地页标题（叫两个名字时用户会以为点进去的是别的地方）；
-##   ③ 题目行数 == `EndGame.list_all()` 条数（读题库真源、不写死 5）+ 点行真换题、选中唯一；
-##   ④ 空题库 ⇒「开始残局」置灰，且残局页**不画**棋谱空态那行浮字
+##   ③a 折叠态行数 = 1 + 玩家题数、展开态 = 1 + 内置关数 + 玩家题数（量控件树，不量数据）；
+##   ③a2 「继续」行接了活、且指向**第一道未通关**；
+##   ③b 展开后点某一章真换题、选中唯一（折叠态点不到逐章行，这条同时守"展开真的放出了行"）；
+##   ③c 内置关的口径（严格模式 / 限手 ≤2 / 有讲解）；
+##   ④ 空列表 ⇒「开始」置灰，且本页**不画**记录页那行空态浮字
 ##      （那行字走 `_draw()`，控件树上看不见 —— 11-15 上一版就是这么漏掉一道碎字的）。
 ## ★ 与 `--rectest` 的分工：那边管棋谱库，这边管残局页。**别把这条塞进 `--rectest`**：
 ##   残局已经不是棋谱页的一部分了，塞过去就是"判据范围 ≠ 被测量物范围"（绿着错）。
 ## ⚠️ 全在自检盘上跑（`endgames_selftest/`），不碰玩家题库。
 func _endgame_page_self_test() -> void:
+	if GameConfig.lite:
+		# 精简版不接关卡系统：入口砖都不建 ⇒ 本页不可达，不是"没测"也不假装通过
+		print("[eguitest] 精简版不接关卡系统（底栏无「棋谱」砖）⇒ 跳过 ⊘")
+		get_tree().quit(0)
+		return
 	var ok := true
-	print("[eguitest] ===== 死活题页（底栏第二档）=====")
-	# —— ① 底栏那瓣：存在 + 真按它走到残局页 ——
+	print("[eguitest] ===== 棋谱页（底栏第二档）=====")
+	# —— ① 底栏那瓣：存在 + 真按它走到棋谱页 ——
 	_set_page(PAGE_MAIN)
 	var nav_eg: Dictionary = {}
 	for it in _footer_row_items():
-		if str(it["label"]) == "死活题":
+		if str(it["label"]) == "棋谱":
 			nav_eg = it
 			break
 	var hit1: bool = not nav_eg.is_empty() and int(nav_eg.get("page_id", -1)) == PAGE_ENDGAME
@@ -9625,70 +9740,109 @@ func _endgame_page_self_test() -> void:
 		(nav_eg["cb"] as Callable).call()      # 走**真实回调** —— 底栏砖按下去走的就是它
 		went1 = _page == PAGE_ENDGAME
 	var c1: bool = hit1 and went1
-	print("[eguitest] ① 底栏「死活题」砖在位（page_id=%s）且按下真到死活题页：在=%s 到了=%s → %s"
+	print("[eguitest] ① 底栏「棋谱」砖在位（page_id=%s）且按下真到棋谱页：在=%s 到了=%s → %s"
 		% [str(nav_eg.get("page_id", "无")), str(hit1), str(went1), "✓" if c1 else "✗"])
 	if not c1:
 		ok = false
-	# —— ② 入口名 == 落地页标题 ——
-	var c2: bool = _title.text == "死活题"
-	print("[eguitest] ② 入口叫「死活题」，落地页标题也是「死活题」：实际「%s」→ %s"
+	# —— ② 入口名 == 落地页标题（叫两个名字，用户会以为点进去的是别处）——
+	var c2: bool = _title.text == "棋谱"
+	print("[eguitest] ② 入口叫「棋谱」，落地页标题也是「棋谱」：实际「%s」→ %s"
 		% [_title.text, "✓" if c2 else "✗"])
 	if not c2:
 		ok = false
-	# —— ③a 行数 == 题库真源（内置教程关 + 玩家题库，同 id 去重）——
-	var all3: Array = EndGame.list_all()
-	var want3n: int = Levels.merge(all3).size()
-	var rows3: int = _eg_rows_box.get_child_count() \
+	# —— ③a 折叠/展开两种行数（用户口令「教程关默认折叠成一条」）——
+	#   ★ 量的是**控件树里真实存在的行**，不是 `_eg_list.size()` ——
+	#     折叠本来就是"列表比数据短"，拿数据当期望值等于没验折叠。
+	var all3: Array = Levels.merge(EndGame.list_all())
+	var nb3: int = Levels.count()
+	var nu3: int = all3.size() - nb3
+	var rows_fold: int = _eg_rows_box.get_child_count() \
 		if _eg_rows_box != null and is_instance_valid(_eg_rows_box) else -1
-	var c3a: bool = rows3 == want3n and not all3.is_empty()
-	print("[eguitest] ③a 题目行数 == `Levels.merge(EndGame.list_all())`（自检盘题库须非空）：行=%d 期望=%d（题库 %d + 内置 %d） → %s"
-		% [rows3, want3n, all3.size(), Levels.count(), "✓" if c3a else "✗"])
+	var lv_fold: int = _eg_level_rows_count()
+	var fold_default: bool = _eg_fold
+	# 展开 → 每一章都得有自己的行
+	_eg_set_fold(false)
+	_eg_rebuild_rows()
+	var rows_open: int = _eg_rows_box.get_child_count() \
+		if _eg_rows_box != null and is_instance_valid(_eg_rows_box) else -1
+	var lv_open: int = _eg_level_rows_count()
+	_eg_set_fold(true)
+	_eg_rebuild_rows()
+	var c3a: bool = fold_default and not all3.is_empty() \
+		and rows_fold == 1 + nu3 and lv_fold == nu3 \
+		and rows_open == 1 + nb3 + nu3 and lv_open == nb3 + nu3
+	print("[eguitest] ③a 默认折叠成一条 / 展开逐章：折叠 行=%d(应%d) 关卡行=%d(应%d) · 展开 行=%d(应%d) 关卡行=%d(应%d) → %s"
+		% [rows_fold, 1 + nu3, lv_fold, nu3, rows_open, 1 + nb3 + nu3, lv_open, nb3 + nu3,
+			"✓" if c3a else "✗"])
 	if not c3a:
 		ok = false
-	# —— ③b 点第二行真换题 + 选中行恰好一条 ——
-	var btns3: Array = []
-	if _eg_rows_box != null and is_instance_valid(_eg_rows_box):
-		for c3 in _eg_rows_box.get_children():
-			if c3 is Button:
-				btns3.append(c3)
+	# —— ③a2 「继续」那一行：接线 + 指向第一道未通关 ——
+	#   ★ 不在这里 emit `pressed`（它会真的开局、换场景），只断"接上了活"与"指对了关"。
+	#     真正的开局链由 `--endgametest` 与探针守。
+	var cont_wired: bool = _eg_continue_btn != null and is_instance_valid(_eg_continue_btn) \
+		and not _eg_continue_btn.pressed.get_connections().is_empty()
+	var nxt3: Dictionary = _eg_next_level()
+	var cleared3: Array = GameConfig.tutorial_cleared()
+	var want_next: String = ""
+	for p3 in _eg_builtin():
+		if not cleared3.has(str((p3 as Dictionary).get("id", ""))):
+			want_next = str((p3 as Dictionary).get("id", ""))
+			break
+	var c3a2: bool = cont_wired and want_next != "" \
+		and str(nxt3.get("id", "")) == want_next
+	print("[eguitest] ③a2 「继续」行已接线且指向第一道未通关：接线=%s 指向=%s 期望=%s → %s"
+		% [str(cont_wired), str(nxt3.get("id", "无")), want_next, "✓" if c3a2 else "✗"])
+	if not c3a2:
+		ok = false
+	# —— ③b 点某一章真的换题 + 选中行恰好一条 ——
+	#   ★ 必须先展开：折叠态下逐章行不存在，点不到它们（这条同时守"展开真的放出了可点的行"）。
+	_eg_set_fold(false)
+	_eg_rebuild_rows()
+	var btns3: Array = _eg_level_buttons()
 	var pick3: bool = false
-	if btns3.size() >= 2 and _eg_list.size() >= 2:
-		var want3: String = str((_eg_list[1] as Dictionary).get("id", ""))
+	if btns3.size() >= 2:
+		var want3: String = str((btns3[1] as Button).get_meta("eg_id", ""))
 		(btns3[1] as Button).pressed.emit()
 		# 行重建是 `call_deferred`（不在信号源上删自己）⇒ 判据自己补一次同步重建；
 		# `_eg_rebuild_rows()` 幂等（先清后填），补这一下不会造出第二份状态。
 		_eg_rebuild_rows()
-		pick3 = _eg_sel_id == want3 and not _eg_current().is_empty()
+		pick3 = want3 != "" and _eg_sel_id == want3 and not _eg_current().is_empty()
 	var sel3: int = 0
-	if _eg_rows_box != null and is_instance_valid(_eg_rows_box):
-		for c3 in _eg_rows_box.get_children():
-			if c3 is Button and String((c3 as Button).get_meta(
-					GameConfig.BTN_META_STATE, "")) == GameConfig.BTN_STATE_SELECTED:
-				sel3 += 1
+	for b3 in _eg_level_buttons():
+		if String((b3 as Button).get_meta(GameConfig.BTN_META_STATE, "")) \
+				== GameConfig.BTN_STATE_SELECTED:
+			sel3 += 1
+	_eg_set_fold(true)
+	_eg_rebuild_rows()
 	var c3b: bool = pick3 and sel3 == 1
-	print("[eguitest] ③b 按某一行真的换题 · 选中行恰好一行：换题=%s 选中行=%d（题库 %d 道）→ %s"
-		% [str(pick3), sel3, _eg_list.size(), "✓" if c3b else "✗"])
+	print("[eguitest] ③b 按某一行真的换题 · 选中行恰好一行：换题=%s 选中行=%d（合并列表 %d 道）→ %s"
+		% [str(pick3), sel3, all3.size(), "✓" if c3b else "✗"])
 	if not c3b:
 		ok = false
-	# —— ③c 内置教程关的口径（用户："一步两步通关" / "按关键概念讲解"）——
+	# —— ③c 内置教程关的口径（2026-12-12 用户："教程关不能一次下好几子，还是需要 AI 引擎对打"）——
 	#   ★ 纯数据判据：不建盘、不开局。三条各守一个用户口径：
-	#     ① `strict` 全开 ⇒ 走严格模式（限手 ≤2、只收正解、防守方不应手）；
-	#     ② `move_limit ≤ 2` ⇒ 一手或两手就能通关；
-	#     ③ `concept` + `teach` 非空 ⇒ 每关都在讲一个概念（不是只有名字）。
+	#     ① `tutorial` / `builtin` ⇒ 它进「继续」这条主线（有讲解 / 有进度 / 结算有下一关）；
+	#     ② `move_limit ≥ 20` ⇒ 留够"玩家 + AI 应手"来回走的余量（旧口径是 ≤2 的收官题，
+	#        那种题在开放对局里一手就完，AI 一次都没机会还手）；
+	#     ③ `concept` + `teach` 非空 + `target` 非空 ⇒ 每关都在讲一个概念、都有明确的靶子。
 	#   ⚠️ 别把它写成"取前 N 条"：内置关在合并列表的最前面，但行数会随题库增长，
 	#     按 `Levels.all()` 这一份只读包量才与玩家题库无关。
+	#   ⚠️ 也**不要**再断言 `strict` 全开：教程关默认已是正常对局（`strict` 只是编辑器里的一个选项）。
 	var lv3: Array = Levels.all()
 	var bad_lv: Array = []
 	for lp in lv3:
 		var d: Dictionary = lp
-		if not bool(d.get("strict", false)):
-			bad_lv.append("%s 未开严格模式" % str(d.get("id", "?")))
-		if int(d.get("move_limit", 99)) > 2:
-			bad_lv.append("%s 限手 %d（应 ≤2）" % [str(d.get("id", "?")), int(d.get("move_limit", 99))])
+		var lid: String = str(d.get("id", "?"))
+		if not (bool(d.get("builtin", false)) or bool(d.get("tutorial", false))):
+			bad_lv.append("%s 不是教程关" % lid)
+		if int(d.get("move_limit", 0)) < 20:
+			bad_lv.append("%s 限手 %d（应 ≥20）" % [lid, int(d.get("move_limit", 0))])
 		if str(d.get("concept", "")) == "" or str(d.get("teach", "")) == "":
-			bad_lv.append("%s 缺概念讲解" % str(d.get("id", "?")))
+			bad_lv.append("%s 缺概念讲解" % lid)
+		if (d.get("target", []) as Array).is_empty():
+			bad_lv.append("%s 没有目标块" % lid)
 	var c3c: bool = not lv3.is_empty() and bad_lv.is_empty()
-	print("[eguitest] ③c 内置教程关：%d 关 · 严格模式全开 · 限手 ≤2 · 每关有概念讲解 → %s"
+	print("[eguitest] ③c 内置教程关：%d 关 · 主线标记 · 限手 ≥20（留 AI 应手余量）· 概念讲解 + 目标块 → %s"
 		% [lv3.size(), "✓" if c3c else "✗ " + "; ".join(PackedStringArray(bad_lv))])
 	if not c3c:
 		ok = false
@@ -9704,13 +9858,13 @@ func _endgame_page_self_test() -> void:
 	_eg_sel_id = bak_id
 	_eg_rebuild_rows()        # 还原（行 + 状态行 + 按钮可用性）
 	var c4: bool = grey4 and hint4.is_empty()
-	print("[eguitest] ④ 空题库 ⇒「开始做题」置灰 · 且不画棋谱空态浮字：置灰=%s 浮字=%s → %s"
+	print("[eguitest] ④ 空列表 ⇒「开始」置灰 · 且不画记录页空态浮字：置灰=%s 浮字=%s → %s"
 		% [str(grey4), ("空" if hint4.is_empty() else "有「%s」" % str(hint4.get("text", ""))),
 			"✓" if c4 else "✗"])
 	if not c4:
 		ok = false
 	_set_page(PAGE_MAIN)
-	print("[eguitest] 结论：%s" % ("通过 ✓" if ok else "失败 ✗ 死活题页不对"))
+	print("[eguitest] 结论：%s" % ("通过 ✓" if ok else "失败 ✗ 棋谱页不对"))
 	get_tree().quit(0 if ok else 1)
 
 
@@ -10031,15 +10185,27 @@ var _records_root: Control = null
 ##   它们**不进 `_items`**（那是瓷砖阵），所以也不进 `_main_row_roster()`。
 var _eg_root: Control = null
 var _eg_rows_box: VBoxContainer = null      # 题目行挂这里（重建列表 = 清掉它再填）
-var _eg_status: Label = null                # 动作条右侧那行「共 N 道 ｜ 已选：…」
-var _eg_go_btn: Button = null               # 「开始做题」（空题库时置灰）
-## 页头那行说明（默认是死活题口径；选中内置教程关时换成**这一关的概念讲解**）。
+var _eg_status: Label = null                # 动作条右侧那行「已通 N/M ｜ 已选：…」
+var _eg_go_btn: Button = null               # 「开始」（空列表时置灰）
+## 页头那行说明（默认是棋谱口径；选中某一章时换成**这一章的概念讲解**）。
 ## ★ 概念讲解走这里而不是状态行：状态行与按钮同一栏，宽度只够一句短话，
 ##   而 `teach` 是整句 —— 塞进去会被裁掉半句，等于没讲。
 var _eg_hint: Label = null
+## ★★ 2026-12-12（用户口令「教程关默认折叠成一条，可以直接点击继续」）：
+##   内置关**不再逐条铺开**，而是折成第一行「继续：第 N 章 · 标题 ｜ 已通 x/9」——
+##   点那一行就**直接开下一关**，不必先选再按「开始」。展开才逐章列出来。
+##   ⚠️ 折叠态是**默认态**且不落盘：`_clear_endgame_ui()` 每次回 `true`。
+##     理由：这是一页的"默认视线"，记住了"上次展开着"反而会让主线进度行消失（静默丢失主路径）。
+var _eg_fold: bool = true
+var _eg_fold_btn: Button = null             # 「展开 / 收起」小按钮（与「继续」同一行）
+var _eg_continue_btn: Button = null         # 那一行本体：点它 = 直接开下一关
+var _eg_new_btn: Button = null              # 「新建关卡」→ 关卡编辑器（空盘）
+var _eg_edit_btn: Button = null             # 「编辑本关」→ 关卡编辑器（带着选中的题）
 
 ## 页头默认说明（无 `teach` 的题走它）。**单一真源**：建树与派生两处都读这句。
-const EG_HINT_TEXT: String = "黑先杀白：在限定手数内提净目标白棋；仅判定该块死活，不计目。"
+## ★ 2026-12-12：口径从"一两手就收尾"改成"白棋会应手" —— 教程关已不是严格收气模式，
+##   它是**正常对局**（可以随便落子、AI 会应手），限手内把目标块提净才算过。
+const EG_HINT_TEXT: String = "一章一道题。按「继续」接着上次读到的那一章；白棋会应手，限手内提净目标块就过关。想看有哪几章，按「展开」。"
 var _rec_rows_box: VBoxContainer = null      # 每行挂这里（重建列表 = 清掉它再填）
 var _rec_search: LineEdit = null
 var _rec_all_box: CheckBox = null            # 全选（只作用于**当前列出的**那些）
@@ -10051,6 +10217,7 @@ var _rec_sort: int = 0
 ## 全选 ↔ 逐行 的互写重入闸（给 `CheckBox.button_pressed` 赋值会**同步**发 `toggled`，
 ## 与复盘滑条的 `_rp_ui_lock` 同族；不设闸就是"全选一次、再逐行点一下，全选框态乱跳"）。
 var _rec_ui_lock: bool = false
+var _lore_layer: CanvasLayer = null            # 《釉谱》手记浮层（离开棋谱页即清）
 const REC_SORT_TIME: int = 0
 const REC_SORT_PLIES: int = 1
 const REC_SORT_RESULT: int = 2
@@ -10086,6 +10253,108 @@ const REC_ROW_CAP: int = 200
 const REC_SELF_FP: String = "rectest-selftest-fp"
 
 
+## 棋谱页头部一行：主线《釉谱》读到第几章（已通几关由 `GameConfig` 存档决定）。
+func _lore_bar_text() -> String:
+	var cleared: Array = GameConfig.tutorial_cleared()
+	if cleared.size() >= Lore.count():
+		return "%s · 九章已毕 ｜ 尾声还空着一块" % Lore.TITLE
+	var n: int = Lore.unlocked_chapters(cleared.size())
+	var ch: Dictionary = Lore.by_index(n - 1)
+	return "%s · 第 %d 章 · %s ｜ %s ｜ 已通 %d/%d" % [
+		Lore.TITLE, int(ch.get("no", n)), str(ch.get("title", "")),
+		str(ch.get("place", "")), cleared.size(), Lore.count()]
+
+
+func _show_lore_dialog() -> void:
+	_clear_lore_dialog()
+	var vs: Vector2 = get_viewport_rect().size
+	_lore_layer = GameConfig.new_themed_layer()
+	_lore_layer.name = "LoreDialog"
+	_lore_layer.layer = 51
+	add_child(_lore_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.5)
+	dim.size = vs
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dim.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed:
+			_clear_lore_dialog())
+	_lore_layer.add_child(dim)
+	var w: float = clampf(vs.x * 0.62, 520.0, 820.0)
+	var h: float = clampf(vs.y * 0.82, 420.0, 800.0)
+	var panel := PanelContainer.new()
+	GameConfig.style_dialog_panel(panel)
+	panel.size = Vector2(w, h)
+	panel.position = (vs - panel.size) * 0.5
+	_lore_layer.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	panel.add_child(vb)
+	var title := Label.new()
+	title.text = "%s · %s" % [Lore.TITLE, Lore.SUBTITLE]
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", GameConfig.dialog_title_color())
+	vb.add_child(title)
+	var sub := Label.new()
+	sub.text = Lore.TITLE_EN
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 13)
+	sub.add_theme_color_override("font_color", GameConfig.dialog_text_color())
+	vb.add_child(sub)
+	var rt := RichTextLabel.new()
+	rt.bbcode_enabled = true
+	rt.fit_content = false
+	rt.scroll_active = true
+	rt.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rt.add_theme_font_size_override("normal_font_size", 15)
+	rt.add_theme_constant_override("line_separation", 4)
+	rt.text = _lore_bbcode()
+	vb.add_child(rt)
+	var close := Button.new()
+	close.text = "合上"
+	close.focus_mode = Control.FOCUS_NONE
+	close.custom_minimum_size = Vector2(120, 40)
+	close.add_theme_font_size_override("font_size", 16)
+	GameConfig.style_dialog_button(close)
+	close.pressed.connect(_clear_lore_dialog)
+	var hb := HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_child(close)
+	vb.add_child(hb)
+
+
+func _lore_bbcode() -> String:
+	var cleared: int = GameConfig.tutorial_cleared().size()
+	var tcol: String = "#" + GameConfig.dialog_title_color().to_html(false)
+	var bcol: String = "#" + GameConfig.dialog_text_color().to_html(false)
+	var faded: Color = GameConfig.dialog_text_color()
+	faded.a = 0.5
+	var dcol: String = "#" + faded.to_html(false)
+	var out := "[color=%s][font_size=20]引子 · 城门[/font_size][/color]\n%s\n\n" % [tcol, Lore.PRELUDE]
+	var unlocked: int = Lore.unlocked_chapters(cleared)
+	for i in Lore.count():
+		var ch: Dictionary = Lore.by_index(i)
+		out += "[color=%s][font_size=19]第 %d 章 · %s ｜ %s[/font_size][/color]\n" % [
+			tcol, int(ch.get("no", i + 1)), str(ch.get("title", "")), str(ch.get("place", ""))]
+		if i < unlocked:
+			out += "[color=%s]%s[/color]\n\n" % [bcol, str(ch.get("text", ""))]
+		else:
+			out += "[color=%s]还没拆封。通关第 %d 关后打开。[/color]\n\n" % [dcol, i]
+	out += "[color=%s][font_size=20]尾声 · 留一块[/font_size][/color]\n" % tcol
+	if Lore.epilogue_open(cleared):
+		out += "[color=%s]%s[/color]" % [bcol, Lore.EPILOGUE]
+	else:
+		out += "[color=%s]九章读完之后。[/color]" % dcol
+	return out
+
+
+func _clear_lore_dialog() -> void:
+	if _lore_layer != null and is_instance_valid(_lore_layer):
+		_lore_layer.queue_free()
+	_lore_layer = null
+
+
 func _clear_records_ui() -> void:
 	if _records_root != null and is_instance_valid(_records_root):
 		_records_root.queue_free()
@@ -10097,6 +10366,7 @@ func _clear_records_ui() -> void:
 	_rec_sort_btn = null
 	_rec_kind_opt = null
 	_rec_ui_lock = false
+	_clear_lore_dialog()
 	# ⚰️ 2026-11-15：这里原有残局页签的四个指针清理（`_eg_rows_box` / `_eg_status` /
 	#   `_eg_go_btn` / `_rec_tab_btns`）与"清题库快照"那句 —— 残局拆成独立页之后，
 	#   它们归 `_clear_endgame_ui()`（本页不再有残局控件）。
@@ -10121,6 +10391,24 @@ func _build_records_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(root)
 	_records_root = root
+
+	# —— 主线《釉谱》：一行进度 + 手记入口 ——
+	var lore_bar := HBoxContainer.new()
+	lore_bar.name = "LoreBar"
+	lore_bar.add_theme_constant_override("separation", 10)
+	root.add_child(lore_bar)
+	var lore_lbl := _ui_label(_lore_bar_text(), 16)
+	lore_lbl.name = "LoreLine"
+	lore_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lore_bar.add_child(lore_lbl)
+	var lore_btn := Button.new()
+	lore_btn.name = "LoreOpen"
+	lore_btn.text = "手记"
+	lore_btn.focus_mode = Control.FOCUS_NONE
+	lore_btn.custom_minimum_size = Vector2(96, 30)
+	_style_page_button(lore_btn)
+	lore_btn.pressed.connect(_show_lore_dialog)
+	lore_bar.add_child(lore_btn)
 
 	# —— 工具条：搜索 / 排序 / 全选 / 状态 ——
 	var bar := HBoxContainer.new()
@@ -10242,14 +10530,23 @@ func _build_endgame_ui() -> void:
 	_eg_rows_box.add_theme_constant_override("separation", 6)
 	sc.add_child(_eg_rows_box)
 
-	# —— 动作条：开始做题 + 状态行 ——
+	# —— 动作条：开始 + 状态行 ——
 	var act := HBoxContainer.new()
 	act.add_theme_constant_override("separation", 14)
 	root.add_child(act)
-	_eg_go_btn = _rec_make_action("开始做题", func() -> void: _start_endgame())
+	_eg_go_btn = _rec_make_action("开始", func() -> void: _start_endgame())
 	# ★ 下限宽是**观感**（不是几何判据）：按文字自适应会缩成一小块，读起来像残留控件。
-	_eg_go_btn.custom_minimum_size = Vector2(160.0, 40.0)
+	_eg_go_btn.custom_minimum_size = Vector2(130.0, 40.0)
 	act.add_child(_eg_go_btn)
+	# ★★ 2026-12-12 用户口令「你来做一个关卡编辑器吧」：入口放在"出题的地方"。
+	#   两颗按钮的分工是**改哪一道**：新建不看选中项，编辑看（选中项空时置灰）。
+	_eg_new_btn = _rec_make_action("新建关卡", func() -> void: _start_level_editor({}))
+	_eg_new_btn.custom_minimum_size = Vector2(104.0, 40.0)
+	act.add_child(_eg_new_btn)
+	_eg_edit_btn = _rec_make_action("编辑本关",
+		func() -> void: _start_level_editor(_eg_current()))
+	_eg_edit_btn.custom_minimum_size = Vector2(104.0, 40.0)
+	act.add_child(_eg_edit_btn)
 	_eg_status = _ui_label("", 17)
 	_eg_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_eg_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -10268,48 +10565,130 @@ func _clear_endgame_ui() -> void:
 	_eg_status = null
 	_eg_go_btn = null
 	_eg_hint = null
+	_eg_fold_btn = null
+	_eg_continue_btn = null
+	_eg_new_btn = null
+	_eg_edit_btn = null
+	# ★ 折叠态**不跨页保存**：每次进页都回到"折成一条"的默认视线（见成员处说明）。
+	_eg_fold = true
 	# ★ 题库**快照**随页面清空（它只是"这一页看到的题库"），而 `_eg_sel_id` **不清**：
 	#   玩家选的题不该因为回一趟练习页就忘掉。两者生命周期故意不同，见成员处的说明。
 	_eg_list.clear()
 
 
-## 重建题目行。**唯一建行点**（进页 / 换选题都走它）。
-## ★ 行数 == `_eg_list.size()` 是判据 `--eguitest` ② 断言的硬事实（题库空时是 0 行，
-##   而空态由状态行那句"题库是空的…"讲清楚 —— 不是靠一行假控件撑场面）。
+## 重建题目行。**唯一建行点**（进页 / 换选题 / 折叠都走它）。
+## ★ 行数规则（`--eguitest` ③a 断的就是这两条）：
+##   折叠 ⇒ `1（折叠行）+ 玩家题数`；展开 ⇒ `1 + 内置关数 + 玩家题数`。
+##   列表空时是 0 行，空态由状态行那句"棋谱是空的…"讲清楚 —— 不靠一行假控件撑场面。
 func _eg_rebuild_rows() -> void:
 	if _eg_rows_box == null or not is_instance_valid(_eg_rows_box):
 		return
 	for c in _eg_rows_box.get_children():
 		_eg_rows_box.remove_child(c)
 		c.queue_free()
-	for i in _eg_list.size():
-		var p: Dictionary = _eg_list[i]
-		var pid: String = str(p.get("id", ""))
-		var b := Button.new()
-		b.text = _eg_row_text(p, i)
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.custom_minimum_size = Vector2(0.0, 36.0)
-		if pid == _eg_sel_id:
-			_style_page_button_selected(b)
-		else:
-			_style_page_button(b)
-		b.pressed.connect(func() -> void: _eg_select(pid))
-		_eg_rows_box.add_child(b)
+	_eg_fold_btn = null
+	_eg_continue_btn = null
+	# —— ① 内置关：**折成一条**（默认折叠）。展开才逐章列出来 ——
+	var bl: Array = _eg_builtin()
+	if not bl.is_empty():
+		_eg_rows_box.add_child(_eg_make_block_row(bl))
+		if not _eg_fold:
+			for i in bl.size():
+				_eg_rows_box.add_child(_eg_make_level_row(bl[i] as Dictionary, i, true))
+	# —— ② 玩家自存的题：照旧逐条铺开 ——
+	var us: Array = _eg_user()
+	for i in us.size():
+		_eg_rows_box.add_child(_eg_make_level_row(us[i] as Dictionary, i, false))
 	_sync_eg_state()
 
 
-## 残局页上"由 `_eg_current()` 派生的两处显示"——**唯一派生点**。
-## ★ 状态行与「开始残局」的可用性同源：空题库 / 没选中 ⇒ 按钮置灰，两侧（视觉与命中）一致。
+## 折叠那一行：`[展开/收起] [继续 第 N 章 · 标题 ｜ 已通 x/9]`。
+## ★ 拆成两颗按钮而不是"一行一个按钮"：同一个控件不能既是"展开"又是"开局" ——
+##   折叠态下点它开局、展开态下点它收起，会是**同一下点击两种后果**（用户永远猜不到）。
+## ★ 主行套**选中态**（实心）：它是"现在该走的那一步"，也是本页唯一的默认动作。
+func _eg_make_block_row(bl: Array) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.set_meta("eg_kind", "block")
+	var fb := Button.new()
+	fb.text = "展开" if _eg_fold else "收起"
+	fb.focus_mode = Control.FOCUS_NONE
+	fb.custom_minimum_size = Vector2(72.0, 36.0)
+	_style_page_button(fb)
+	fb.pressed.connect(func() -> void: _eg_set_fold(not _eg_fold))
+	row.add_child(fb)
+	_eg_fold_btn = fb
+	var cb := Button.new()
+	cb.text = _eg_continue_text()
+	cb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	cb.custom_minimum_size = Vector2(0.0, 36.0)
+	cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cb.set_meta("eg_kind", "block")
+	_style_page_button_selected(cb)
+	# 点它 = 直接开下一关（`_eg_next_level()` 是全页唯一"下一关"口径）
+	cb.pressed.connect(func() -> void: _eg_start_level(str(_eg_next_level().get("id", ""))))
+	row.add_child(cb)
+	_eg_continue_btn = cb
+	return row
+
+
+## 一道可选的题 / 一章。`is_builtin` 决定缩进与选中态来源，`idx` 是**本段内**的序号。
+func _eg_make_level_row(p: Dictionary, idx: int, is_builtin: bool) -> Button:
+	var pid: String = str(p.get("id", ""))
+	var b := Button.new()
+	# 内置关缩进一格：它们属于上面那一行（折叠块），不是并列的独立条目。
+	b.text = ("　" + _eg_row_text(p, idx)) if is_builtin else _eg_row_text(p, idx)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(0.0, 36.0)
+	b.set_meta("eg_kind", "level")
+	b.set_meta("eg_id", pid)
+	if pid == _eg_sel_id:
+		_style_page_button_selected(b)
+	else:
+		_style_page_button(b)
+	b.pressed.connect(func() -> void: _eg_select(pid))
+	return b
+
+
+## 列表里**可点的题 / 章**（不含折叠那一行）。判据量行数用它，别数 `get_child_count()`：
+## 折叠行的孩子是 `HBoxContainer`，数进来的话"行数 == 数据条数"永远对不上。
+func _eg_level_buttons() -> Array:
+	var out: Array = []
+	if _eg_rows_box == null or not is_instance_valid(_eg_rows_box):
+		return out
+	# 折叠行是 `HBoxContainer`（它的两颗按钮是它的孩子，不在本层）⇒ 这一层只看得到题/章。
+	for c in _eg_rows_box.get_children():
+		if c is Button and str(c.get_meta("eg_kind", "")) == "level":
+			out.append(c)
+	return out
+
+
+func _eg_level_rows_count() -> int:
+	return _eg_level_buttons().size()
+
+
+## 这一页上"由数据派生的三处显示"——**唯一派生点**。
+## ★ 状态行 / 「开始」可用性 / 折叠行文字同源：进度落盘（过了一关）后回到本页，
+##   这三处必须一起变，否则会出现"已通 4/9 但那一行还写着继续第 4 章"。
 func _sync_eg_state() -> void:
 	if _eg_status != null and is_instance_valid(_eg_status):
 		_eg_status.text = _eg_info_text()
 	if _eg_go_btn != null and is_instance_valid(_eg_go_btn):
 		_eg_go_btn.disabled = _eg_current().is_empty()
+	# ★ 「编辑本关」跟着同一个谓词置灰：没有选中项时点它只会打开一张空盘，
+	#   看起来像"编辑器坏了"（空盘 = 新建，那颗按钮已经有了）。
+	if _eg_edit_btn != null and is_instance_valid(_eg_edit_btn):
+		_eg_edit_btn.disabled = _eg_current().is_empty()
 	if _eg_hint != null and is_instance_valid(_eg_hint):
 		_eg_hint.text = _eg_hint_text()
+	if _eg_continue_btn != null and is_instance_valid(_eg_continue_btn):
+		_eg_continue_btn.text = _eg_continue_text()
+	if _eg_fold_btn != null and is_instance_valid(_eg_fold_btn):
+		_eg_fold_btn.text = "展开" if _eg_fold else "收起"
 
 
-## 页头说明的**唯一派生式**：选中内置教程关 ⇒ 讲它那一关的概念；其余 ⇒ 死活题口径。
+## 页头说明的**唯一派生式**：选中某一章 ⇒ 讲这一章的概念；其余 ⇒ 棋谱口径。
 func _eg_hint_text() -> String:
 	var p: Dictionary = _eg_current()
 	var teach: String = str(p.get("teach", ""))
@@ -10455,16 +10834,16 @@ func _rec_rebuild_rows() -> void:
 	if list.is_empty():
 		# ★ 空态也要**说出为什么空**：库是真空的、还是被搜索筛没了 —— 两者长得一样，
 		#   而用户按"搜错了"去改搜索框的前提是**知道**是搜索筛的。
-		var why: String = "（棋谱库为空：对局结束后自动入库）"
+		var why: String = "（对局记录为空：对局结束后自动入库）"
 		if not _rec_idx.is_empty():
 			var q_now: String = _rec_search.text.strip_edges() \
 				if _rec_search != null and is_instance_valid(_rec_search) else ""
 			# ★ 分类筛选也可能把列表筛空（比如库里还没有机器对局）—— 那时不许印成
 			#   "没有匹配「」的"（空引号 = 用户会以为自己搜错了，而去改一个本来就没填的框）。
 			if q_now == "" and _rec_kind != REC_KIND_ALL:
-				why = "（%d 条棋谱中无「%s」记录）" % [_rec_idx.size(), REC_KIND_LABELS[_rec_kind]]
+				why = "（%d 条对局记录中无「%s」）" % [_rec_idx.size(), REC_KIND_LABELS[_rec_kind]]
 			else:
-				why = "（%d 条棋谱中无匹配「%s」的记录）" % [_rec_idx.size(), q_now]
+				why = "（%d 条对局记录中没有匹配「%s」的）" % [_rec_idx.size(), q_now]
 		_rec_rows_box.add_child(_ui_label(why, 20))
 	else:
 		# ★ 上限（见 `REC_ROW_CAP` 的说明）：截断了就**明说**，别让用户以为棋谱丢了。
@@ -10570,7 +10949,7 @@ func _rec_checked_ids() -> Array:
 ##   结构守卫守"`_rec_open()` = 本函数 + `change_scene`"（接线不是靠注释保证的）。
 func _rec_request_open(id: String) -> bool:
 	if id == "" or GameRecord.load_by_id(id).is_empty():
-		_rec_status_set("这条棋谱读不出来（文件可能已被删除）")
+		_rec_status_set("这条记录读不出来（文件可能已被删除）")
 		return false
 	GameConfig.request_replay(id)
 	return true
@@ -10586,7 +10965,7 @@ func _rec_open(id: String) -> void:
 	#   先去启 Steam 联机（拿不到房间就退回菜单），表现是"点了复盘什么都没发生"，且**不报错**。
 	#   ★ 只清 `online`、不动 `mode`：模式名在复盘界面上不显示任何地方，改它只会多一个副作用。
 	GameConfig.online = false      # ← 复盘不是对局（S119：必须在 change_scene 之前）
-	_rec_status_set("正在打开棋谱…")
+	_rec_status_set("正在打开对局记录…")
 	Transition.change_scene("res://game.tscn")
 
 
@@ -10601,12 +10980,12 @@ func _rec_ask_delete() -> void:
 ##   只会记住"这游戏删棋谱是点一下就没了"。
 func _rec_ask_delete_ids(ids: Array) -> void:
 	if ids.is_empty():
-		_rec_status_set("先勾选要删的棋谱（或用「全选」）")
+		_rec_status_set("先勾选要删的对局记录（或用「全选」）")
 		return
 	# ★ 二次确认：删除是**不可逆**的（`GameRecord.delete_by_id()` 直接删文件，没有回收站）。
 	var dlg := ConfirmationDialog.new()
-	dlg.dialog_text = "要删除选中的 %d 条棋谱吗？\n此项不可撤销。" % ids.size()
-	dlg.title = "删除棋谱"
+	dlg.dialog_text = "要删除选中的 %d 条对局记录吗？\n此项不可撤销。" % ids.size()
+	dlg.title = "删除记录"
 	dlg.confirmed.connect(func() -> void:
 		_rec_do_delete(ids)
 		dlg.queue_free())
@@ -11742,7 +12121,7 @@ func _empty_hint() -> Dictionary:
 			#   残局拆成**独立页**之后，`_page` 就不再是 `PAGE_RECORDS` ⇒ 这道闸没有对象，
 			#   随页签机制一起删除。教训留在 `MEMORY.md`：自绘的浮字在控件树上看不见。
 			if _rec_idx.is_empty():
-				txt = "暂无棋谱，对局结束后自动存档"
+				txt = "暂无对局记录，对局结束后自动存档"
 	if txt == "":
 		return {}
 	var fs: int = EMPTY_HINT_FS
@@ -11800,9 +12179,12 @@ func _footer_entry_descriptors() -> Array[Dictionary]:
 	#     残局是"现在就要下一局"，是玩家的主路径之一。
 	#   ⚠️ 连带：底栏从 4 块变 5 块 ⇒ `--menutest` ① 的 `want1` 期望清单（见那边）、
 	#     `NAV_BAR_WIDTH_RATIO` 收窄（见那里，用户同轮口令「按钮不要这么大」）。
-	out.append({"label": "死活题", "group": "nav", "page_id": PAGE_ENDGAME,
-		"sel": _nav_tile_selected(PAGE_ENDGAME),
-		"cb": func() -> void: _set_page(PAGE_ENDGAME), "disabled": false})
+	# 精简版（`GameConfig.lite`）不接关卡系统（死活题/教程关/《釉谱》）⇒ 不建这一瓣：
+	# 底栏只剩 练习 / 设置 / 退出。
+	if not GameConfig.lite:
+		out.append({"label": "棋谱", "group": "nav", "page_id": PAGE_ENDGAME,
+			"sel": _nav_tile_selected(PAGE_ENDGAME),
+			"cb": func() -> void: _set_page(PAGE_ENDGAME), "disabled": false})
 	# ★ 2026-10-04：棋谱库→棋谱、联机大厅→对弈（`--menutest` ① 钉着这四个词）。
 	# ⚠️ `netmode` 组的「联机大厅」瓣**不改** —— 那是"对战方式=线上"下的**二级选项**
 	#   （邀请好友 / 联机大厅），说的是"去哪找对手"，与底栏这个面板入口不是一件事。
@@ -14788,15 +15170,15 @@ func _last_match_test() -> bool:
 	print("[lastmatchtest] 3e) xg=1 压过 mode=本地 %s（对战方式=%d 期望=%d 疾风 · 手改文件才有的组合）" % [
 		"✓" if c3e else "✗ 口径与 `_apply_last_match()` 的注不符", _sel_mode, MODE_XGAI])
 
-	#    f) ★★ 2026-11-24 新增：**档位号 2/3 要真的能恢复回来**（流水 / 野马）。
+	#    f) ★★ 2026-11-24 新增：**档位号 2/4 要真的能恢复回来**（流水 / 天工）。
 	#       为什么必须有这一条：`MenuModel.restore_state()` 曾把 `xg` 夹到 **0..1**，
-	#       而 `_apply_last_match()` 的 `kind == 3` / `kind == 2` 两条分支早就写好了 ——
-	#       夹取把那两条变成**永远走不到的死分支** ⇒ 上一局选流水/野马、关掉游戏再打开，
+	#       而 `_apply_last_match()` 的 `kind == 4` / `kind == 2` 两条分支早就写好了 ——
+	#       夹取把那两条变成**永远走不到的死分支** ⇒ 上一局选流水/天工、关掉游戏再打开，
 	#       菜单静默变成「疾风」，下一局也下成疾风。**没有任何判据会红**（3e 只断 xg=1）。
 	#       ⇒ 这里把"记录 → 菜单状态"这条链的每一档都走一遍，缺一档就报出来。
 	#       ⚠️ 哨兵每档都设成**与期望不同**的值（MODE_LOCAL），否则残留值会让断言恒真。
 	var c3f_bad: Array[String] = []
-	for pair in [[1, MODE_XGAI], [2, MODE_LIUSHUI], [3, MODE_YEMA]]:
+	for pair in [[1, MODE_XGAI], [2, MODE_LIUSHUI], [4, MODE_TGN]]:
 		_sel_mode = MODE_LOCAL
 		var applied_f: bool = _apply_last_match({"board": BOARD_KITE, "size": GameConfig.STANDARD,
 			"diff": DIFF_HARD, "mode": GameConfig.VS_AI,
@@ -14805,7 +15187,7 @@ func _last_match_test() -> bool:
 			c3f_bad.append("xg=%d ⇒ 对战方式=%d（期望 %d）" % [
 				int(pair[0]), _sel_mode, int(pair[1])])
 	ok = c3f_bad.is_empty() and ok
-	print("[lastmatchtest] 3f) 档位号 1/2/3 各自恢复回原档 %s（%s）" % [
+	print("[lastmatchtest] 3f) 档位号 1/2/4 各自恢复回原档 %s（%s）" % [
 		"✓" if c3f_bad.is_empty() else "✗ 有档位被静默降档",
 		"全部命中" if c3f_bad.is_empty() else "；".join(c3f_bad)])
 
@@ -14872,11 +15254,11 @@ func _last_match_test() -> bool:
 	#      即"选了流水却下了疾风"—— 棋能下、界面正常、只有引擎不对）。
 	#    ★ `kind` 列守的是存档编码：0/1/2 写错 ⇒ 重启后档位漂移（静默，见 `_sel_kind_code()`）。
 	var plan_cases: Array = [
-		{"id": MODE_LOCAL, "mode": MODE_LOCAL, "xg": false, "liushui": false, "yema": false, "kind": 0, "ai_cfg": false},
-		{"id": MODE_VS_AI, "mode": MODE_VS_AI, "xg": false, "liushui": false, "yema": false, "kind": 0, "ai_cfg": true},
-		{"id": MODE_XGAI, "mode": MODE_VS_AI, "xg": true, "liushui": false, "yema": false, "kind": 1, "ai_cfg": true},
-		{"id": MODE_LIUSHUI, "mode": MODE_VS_AI, "xg": false, "liushui": true, "yema": false, "kind": 2, "ai_cfg": true},
-		{"id": MODE_YEMA, "mode": MODE_VS_AI, "xg": false, "liushui": false, "yema": true, "kind": 3, "ai_cfg": true},
+		{"id": MODE_LOCAL, "mode": MODE_LOCAL, "xg": false, "liushui": false, "kind": 0, "ai_cfg": false},
+		{"id": MODE_VS_AI, "mode": MODE_VS_AI, "xg": false, "liushui": false, "kind": 0, "ai_cfg": true},
+		{"id": MODE_XGAI, "mode": MODE_VS_AI, "xg": true, "liushui": false, "kind": 1, "ai_cfg": true},
+		{"id": MODE_LIUSHUI, "mode": MODE_VS_AI, "xg": false, "liushui": true, "kind": 2, "ai_cfg": true},
+		{"id": MODE_TGN, "mode": MODE_VS_AI, "xg": false, "liushui": false, "kind": 4, "ai_cfg": true},
 	]
 	var plan_bad: Array[String] = []
 	var plan_seen: int = 0
@@ -14886,18 +15268,17 @@ func _last_match_test() -> bool:
 		plan_seen += 1
 		if int(pl["mode"]) != int(pc["mode"]) or bool(pl["xg"]) != bool(pc["xg"]) \
 				or bool(pl["liushui"]) != bool(pc["liushui"]) \
-				or bool(pl["yema"]) != bool(pc["yema"]) \
 				or int(pl["kind"]) != int(pc["kind"]) \
 				or bool(pl["ai_cfg"]) != bool(pc["ai_cfg"]):
-			plan_bad.append("%s ⇒ mode=%s xg=%s liushui=%s yema=%s kind=%s ai_cfg=%s（应 %s/%s/%s/%s/%s/%s）" % [
+			plan_bad.append("%s ⇒ mode=%s xg=%s liushui=%s kind=%s ai_cfg=%s（应 %s/%s/%s/%s/%s）" % [
 				_mode_label(int(pc["id"])), str(pl["mode"]), str(pl["xg"]), str(pl["liushui"]),
-				str(pl["yema"]), str(pl["kind"]), str(pl["ai_cfg"]),
-				str(pc["mode"]), str(pc["xg"]), str(pc["liushui"]), str(pc["yema"]),
+				str(pl["kind"]), str(pl["ai_cfg"]),
+				str(pc["mode"]), str(pc["xg"]), str(pc["liushui"]),
 				str(pc["kind"]), str(pc["ai_cfg"])])
 	# ⚠️ 有效分母：五档必须**都跑到**（少一档 = 少断一档；一个都没有则判据恒真 —— 铁律 13⑨）
 	var c5: bool = plan_bad.is_empty() and plan_seen == plan_cases.size()
 	ok = c5 and ok
-	print("[lastmatchtest] 5) 开局下发计划｜纯函数·五档各断 mode/xg/liushui/yema/kind/ai_cfg %s（覆盖 %d 档 · 异常 %d 处 %s）" % [
+	print("[lastmatchtest] 5) 开局下发计划｜纯函数·五档各断 mode/xg/liushui/kind/ai_cfg %s（覆盖 %d 档 · 异常 %d 处 %s）" % [
 		"✓" if c5 else "✗", plan_seen, plan_bad.size(), str(plan_bad.slice(0, 3))])
 
 	# 6) 清理测试文件：user:// 下不留垃圾
@@ -15354,18 +15735,16 @@ func _draw_menu_bg_tiling() -> void:
 ## 与改前的下发结果**逐字节相同**（铁律 §111）。两个读点：`_start_from_setup()` 与落盘。
 func _sel_mode_for_config() -> int:
 	return MODE_VS_AI if (_sel_mode == MODE_XGAI or _sel_mode == MODE_LIUSHUI
-		or _sel_mode == MODE_YEMA or _sel_mode == MODE_TGN) else _sel_mode
+		or _sel_mode == MODE_TGN) else _sel_mode
 
 
-## `_sel_mode` → `last_match.cfg` 的 `xg` 字段编码（0=磐石 / 1=疾风 / 2=流水 / 3=野马 / **4=天工**）。
+## `_sel_mode` → `last_match.cfg` 的 `xg` 字段编码（0=磐石 / 1=疾风 / 2=流水 / **4=天工**）。
 ## ★ 单一真源：存档那行与读档那条各写一遍 `if elif` 必然漂移，而漂移的症状是**静默的**
 ##   —— 存进去 1、读回来当磐石，只有"重启后档位变了"才看得见（§113）。
 ## ⚠️ 字段名仍叫 `xg`（历史名）：改名要动文件格式、破坏旧记录兼容，收益为零。
 func _sel_kind_code() -> int:
 	if _sel_mode == MODE_TGN:
 		return 4
-	if _sel_mode == MODE_YEMA:
-		return 3
 	if _sel_mode == MODE_LIUSHUI:
 		return 2
 	if _sel_mode == MODE_XGAI:
@@ -15387,9 +15766,8 @@ func _start_config_plan() -> Dictionary:
 		"mode": cfg_mode,          # 写进 `GameConfig.mode` 的值（永远是三个合法值之一）
 		"xg": _sel_mode == MODE_XGAI,   # 写进 `GameConfig.xg_opponent`
 		"liushui": _sel_mode == MODE_LIUSHUI,   # 写进 `GameConfig.liushui_opponent`
-		"yema": _sel_mode == MODE_YEMA,   # 写进 `GameConfig.yema_opponent`
 		"tgn": _sel_mode == MODE_TGN,     # 写进 `GameConfig.tgn_opponent`
-		"ai_cfg": cfg_mode == MODE_VS_AI,   # 要不要 `_apply_ai_config()`（疾风/流水/野马**也要**）
+		"ai_cfg": cfg_mode == MODE_VS_AI,   # 要不要 `_apply_ai_config()`（疾风/流水/天工**也要**）
 		"kind": _sel_kind_code(),   # 写进 `last_match.cfg` 的 `xg` 字段
 	}
 
@@ -15405,9 +15783,7 @@ func _start_from_setup() -> void:
 	#   因此不存在"上一局选了流水、这局选磐石却残留 true"的窗口；
 	#   联机/本地入口不写它也不出事（`game.gd` 的判定带 `and game_mode == VS_AI`）。
 	GameConfig.liushui_opponent = bool(plan["liushui"])
-	# ★ 2026-10-23：野马档标记。同上，每次开局无条件覆盖写（不存在残留 true 的窗口）。
-	GameConfig.yema_opponent = bool(plan["yema"])
-	# ★ 2026-12-01：天工档标记。同上（每次开局无条件覆盖写）。
+		# ★ 2026-12-01：天工档标记。同上（每次开局无条件覆盖写）。
 	GameConfig.tgn_opponent = bool(plan["tgn"])
 	_push_board_choice()
 	if bool(plan["ai_cfg"]):

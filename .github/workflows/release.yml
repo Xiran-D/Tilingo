@@ -15,7 +15,7 @@ jobs:
     name: Export Windows x64
     runs-on: windows-latest
     env:
-      GODOT_VERSION: "4.7.2"
+      GODOT_VERSION: "4.8"
       PRESET: "Windows Desktop (Lite)"
       OUT_EXE: "dist/Tilingo.exe"
       ZIP_NAME: "Tilingo-windows-x64.zip"

@@ -16,16 +16,9 @@ var xg_opponent: bool = false  # 「疾风」档标记（2026-10-14 立项为「
 ## ⚠️ 同样是**随局下发**的瞬时值（菜单开局无条件覆盖写一次、game `_ready` 读一次转成
 ##   `liushui_play_mode`），自己不落盘；落盘的是 `last_match.cfg` 的 `xg` 字段（0/1/2）。
 var liushui_opponent: bool = false
-## 「野马」档标记（2026-10-23）：白方由神经网络先验引擎 `YemaAI`（`ai_engine_yema.gd`）接管。
-## ★ 与 `xg_opponent` / `liushui_opponent` **逐字同构**（同样的折叠方式、同样的生命周期）。
-##   第四个 bool 而不是"把三者并成档位号"：并档要改 `last_match.cfg` 的既有语义与菜单恢复路径，
-##   而这三个标记各自独立、互斥由菜单的 `_sel_mode` 单值保证 ⇒ 加 bool 是零风险的那条路。
-## ⚠️ 同样是**随局下发**的瞬时值（菜单开局无条件覆盖写一次、game `_ready` 读一次转成
-##   `yema_play_mode`），自己不落盘；落盘的是 `last_match.cfg` 的 `xg` 字段（0/1/2/**3**）。
-var yema_opponent: bool = false
 ## 「天工」档标记（2026-12-01）：白方由图神经网络引擎 `TGNAI`（`ai_engine_tgn.gd`）接管。
 ## ★ 与前三档**逐字同构**（同样的折叠方式、同样的生命周期）：随局下发、自己不落盘，
-##   落盘的是 `last_match.cfg` 的 `xg` 字段（0/1/2/3/**4**）。
+##   落盘的是 `last_match.cfg` 的 `xg` 字段（0/1/2/**4**）。
 ## ⚠️ 与前几档的唯一结构差异：`TGNAI` 是纯 GDScript 推理（权重在 `res://ai/tgn_weights.*`），
 ##   零外部服务依赖；权重缺失时该档 push_error + 弹窗并停手，**不静默改道**。
 var tgn_opponent: bool = false
@@ -42,7 +35,7 @@ var board_size: int = 1      # 尺寸档（由菜单写入）：SMALL(9×9) / ST
 ##   ⚠️ 与旧的 `board_size == RANDOM` **不是一回事**，两者并存且都要留着：
 ##     · `RANDOM`(0) = 老的"自由随机档"（格数 ≈`random_target_tiles`，不看档位表）；
 ##       只服务**旧棋谱/命令行/AI 训练仪器**，菜单已不再产出它。**别动它的语义** ——
-##       `--selfplay` / `--yemaduel` / `--aispec` 那一族全靠它复现，改一格就是训练数据漂移。
+##       `--selfplay` / `--aispec` 那一族全靠它复现，改一格就是训练数据漂移。
 ##     · `board_random_shape` = 新的"随机形状、格数照档"，只有菜单会置真。
 var board_random_shape: bool = false
 var board_type: int = BOARD_PENROSE   # 棋盘类型（菜单写入）：BOARD_PENROSE 等，为未来扩展预留
@@ -2624,6 +2617,38 @@ func take_pending_endgame() -> Dictionary:
 	return rec
 
 
+# ====== 关卡编辑器交接（2026-12-12）======
+#
+# 与 `pending_endgame` 同一套：载荷是**整道题**（新建时是 `{}`，改旧题时是那份题）。
+# ★ 为什么编辑器要走"换场景 + 交接"而不是在菜单里嵌一个棋盘：
+#   盘面绘制、命中测试、气/提子/劫/铺砌几何全在 game.gd 那一侧，菜单里重画一套必然分叉
+#   （分叉了也不报错，只是"编辑器里看到的提子跟对局里不一样"）。
+# ★ `edit_new` 为真 = "新建一道空题"（`pending_level_editor` 可以是空字典，那就没法区分
+#   "新建"与"没交接"）—— 布尔位是这里唯一需要第二份状态的地方，别省。
+var pending_level_editor: Dictionary = {}
+var edit_new: bool = false
+
+## 唯一的**写**入口：`p` 为空 = 新建。
+func request_level_editor(p: Dictionary) -> void:
+	if lite:
+		return
+	pending_level_editor = p.duplicate(true)
+	edit_new = p.is_empty()
+
+## 唯一的**读**入口：取走并立刻清空。
+func take_pending_level_editor() -> Dictionary:
+	var rec: Dictionary = pending_level_editor
+	pending_level_editor = {}
+	return rec
+
+## 取走"是不是新建"。**必须**与 `take_pending_level_editor()` 成对读：
+##   两个都取走，编辑器那边才不会把"上一轮的新建意图"带到下一次改旧题。
+func take_edit_new() -> bool:
+	var b: bool = edit_new
+	edit_new = false
+	return b
+
+
 # ====== 联机战绩（user://record.cfg）======
 #
 # 用途：记录**联机对战**（mode == ONLINE）的胜负，供「联机大厅」显示胜率 ——
@@ -2683,3 +2708,47 @@ func load_record(path: String = RECORD_PATH) -> void:
 		return
 	record_wins = clampi(int(cf.get_value("record", "wins", 0)), 0, 999999)
 	record_losses = clampi(int(cf.get_value("record", "losses", 0)), 0, 999999)
+
+# ---------------- 教程进度（棋谱主线《釉谱》的解锁依据） ----------------
+const TUTORIAL_PATH: String = "user://tutorial.cfg"
+const TUTORIAL_SELFTEST_PATH: String = "user://tutorial_selftest.cfg"
+
+## 对局侧 → 菜单侧的**一次**交接：回菜单要落在哪一页（`""` = 默认首页）。
+## ★ 为什么不传页号：页号是 `menu.gd` 的 `PAGE_*`，对局侧不加载菜单脚本；
+##   传编号就是**两处各记一份**，改页序那天静默落到错页。传名字，由菜单自己翻译。
+## ★ 只给"打完一关回棋谱接着往下读"用 —— 界面衔接，不是第二份状态。
+var pending_menu_page: String = ""
+
+func tutorial_path() -> String:
+	return TUTORIAL_SELFTEST_PATH if is_automated_run() else TUTORIAL_PATH
+
+## 已通关的教程关 id（顺序即通关顺序，供 UI 显示"第几章读到哪"）。
+func tutorial_cleared() -> Array:
+	var cf := ConfigFile.new()
+	if cf.load(tutorial_path()) != OK:
+		return []
+	var raw: Variant = cf.get_value("progress", "cleared", [])
+	if not (raw is Array):
+		return []
+	var out: Array = []
+	for v in raw:
+		var s := str(v)
+		if s != "" and not out.has(s):
+			out.append(s)
+	return out
+
+func is_tutorial_cleared(id: String) -> bool:
+	return id != "" and tutorial_cleared().has(id)
+
+func mark_tutorial_cleared(id: String) -> void:
+	if id == "":
+		return
+	var arr: Array = tutorial_cleared()
+	if arr.has(id):
+		return
+	arr.append(id)
+	var cf := ConfigFile.new()
+	cf.set_value("progress", "cleared", arr)
+	var err: int = cf.save(tutorial_path())
+	if err != OK:
+		push_warning("教程进度保存失败：%d" % err)

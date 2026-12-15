@@ -129,7 +129,8 @@ extends Node2D
 ## ★ 上限给到 1.60：Penrose 的落子点间距不匀（标准盘实测 54.6~88.4px，差 1.6 倍），
 ##   按"最近间距"取 1.0 时疏处空隙很大（实测最大 34px）；实测 1.35 左右观感最接近经典棋子。
 @export_range(0.30, 1.60, 0.01) var graph_stone_scale: float = 1.0
-## 终局**领地归属标记**的半径系数：圆点半径 = 该画法下的棋子半径 × 它（下限 2px 保证可见）。
+## 终局**领地归属标记**的半径系数（图模式的圆点；面模式走瓷砖花纹，不看它）：
+## 圆点半径 = 图模式棋子半径 × 它（下限 2px 保证可见）。
 ## ★ 2026-10-20 用户口令「终局领地描边改为落子点中心圆形标记，瓷砖模式也这么改」：
 ##   原来是沿**瓷砖轮廓**描一圈边 —— 在一张"棋盘 = 落子点 + 连线"的盘上，那就是两套线并存。
 ##   现在两套画法都画**落子点中心的小圆 + 同色邻点连线**（对标腾讯围棋的标点法）。
@@ -171,26 +172,27 @@ extends Node2D
 @export_range(0, 8, 1) var tile_chip_count: int = 3
 ## 缺口深度（× 最小内切半径）。太深会读成"破洞"，0.10~0.16 是"磕过一下"。
 @export_range(0.0, 0.35, 0.01) var tile_chip_depth: float = 0.16
-## **眼**的标记：空点被单色围死时，用该方颜色淡淡铺一层 + 中心一块小实面。0 = 关。
+## **眼**的标记：空点被单色围死时，中心镂空的一圈瓷边。0 = 关。
 @export_range(0.0, 1.0, 0.05) var tile_eye_mark: float = 0.90
-## **棋子高光强度**（面模式：棋子 = 整块染色的砖）。0 = 关。
-## 高光是一颗软圆点，画在砖心的左上方向（与釉面光向同一个方向）。
-## ★ 白子本身是亮面 ⇒ 高光自动乘 `STONE_GLOSS_WHITE_GAIN`（0.35）压弱；黑子给足。
-## ★ 0.75 = 实测值（砖内切 ≈13px 时黑子高光峰值 ≈78/255，一眼看得出亮又不抢本色）。
-@export_range(0.0, 1.0, 0.05) var stone_gloss: float = 0.75
-## 棋子「价值纹样」：按所在块的**点数**画套叠三层（大块多环、孤子无内环）。
+## 真眼中心镂空的比例（同形内缩：0.46 = 中心 46% 的小砖被挖空）。
+@export_range(0.15, 0.75, 0.01) var tile_eye_hole: float = 0.46
+## 棋子「花纹纹样」强度：贴砖形的边框刻槽 + 中心点 + 每边中点连线。
 ## 读的是 `get_group()/get_liberties()`，不另算一套棋块（规则与美术不许各有一份块）。
-@export_range(0.0, 1.0, 0.05) var stone_value_pattern: float = 0.85
+## 块越大纹路越深（深度由块点数映射到 `stone_pattern_depth_low`..1）。
+@export_range(0.0, 1.0, 0.05) var stone_value_pattern: float = 0.45
+## 花纹刻槽相对棋子色的**压暗幅度**：越小越保本色，不会把黑白子染成灰。
+@export_range(0.05, 0.62, 0.01) var stone_mark_shift: float = 0.30
+## 花纹几何：边框刻槽的外/内缩比（相对砖形心）、中心点比例、连线粗细倍数（0 = 不连线）。
+@export_range(0.40, 0.95, 0.01) var stone_pattern_ring_out: float = 0.84
+@export_range(0.20, 0.95, 0.01) var stone_pattern_ring_in: float = 0.72
+@export_range(0.06, 0.55, 0.01) var stone_pattern_core: float = 0.28
+@export_range(0.0, 2.0, 0.05) var stone_pattern_spoke: float = 1.0
+## 小块（孤子）的花纹深度系数：块越大越深，满块 = 1.0。深度 = 墨色 alpha。
+@export_range(0.0, 1.0, 0.05) var stone_pattern_depth_low: float = 0.45
 ## 打吃侵蚀：气越少，对方颜色从砖边咬进来越深（气 3 → 0，气 1 → 明显，气 0 → 满）。
 @export_range(0.0, 1.0, 0.05) var stone_erosion: float = 0.85
 ## 同块连接带：同一块棋的相邻子之间盖同一层淡雾，让整块读成一体而不是散子。
 @export_range(0.0, 1.0, 0.05) var stone_group_band: float = 0.70
-## 提子**爆裂**强度：被提的子碎成几块小面片向外散开。0 = 关。
-@export_range(0.0, 1.0, 0.05) var capture_burst: float = 1.0
-## 碎成几块（3~10）。太多会读成噪点，6~8 刚好"碎成几片"。
-@export_range(3, 10, 1) var capture_shards: int = 7
-## 落定闪光强度（触地后 ~120ms 的一层极淡亮面）。0 = 关。
-@export_range(0.0, 0.5, 0.01) var place_flash: float = 0.14
 ## **整盘的径向光照衰减强度**（B5）：盘心最亮、越靠盘边越暗。0 = 关闭（全盘等亮）。
 ## ★ `tile_glaze` 只管**单块砖内部**的明暗；整盘尺度上没有明暗，眯眼看仍是一片均匀的
 ##   金色、读成"一张圆饼"。补上这一层，盘才读成"一只被照亮的托盘"。
@@ -244,23 +246,9 @@ extends Node2D
 
 const PHI: float = (1.0 + sqrt(5.0)) / 2.0
 
-## 光向（左上）—— 釉面 / 浮雕砖 / 盘面内倒角 / 棋子高光共用**同一盏灯**（必须是同一个向量，
+## 光向（左上）—— 釉面 / 浮雕砖 / 盘面内倒角共用**同一盏灯**（必须是同一个向量，
 ## 否则盘面亮边与砖面受光方向对不上，读成"两块不同材质的板拼在一起"）。
 const TILE_GLAZE_LIGHT := Vector2(-0.45, -0.89)
-## 棋子高光的几何比例（都相对**全盘最小内切半径** `_min_tile_r` ⇒ 大盘小盘观感一致）：
-##   圆心离砖心 = `_min_tile_r × 0.30`；半径 = `_min_tile_r × 0.26`（下限 2px 保证看得见）。
-##   ★ 两者之和 = 0.56 < 1.0 ⇒ 高光圆**整颗落在内切圆之内** ⇒ 任何盘型的最窄砖都装得下。
-const STONE_GLOSS_OFFSET := 0.30
-const STONE_GLOSS_RADIUS := 0.26
-## 高光峰值不透明度 = `stone_gloss × 它 × 棋子 alpha`。再大会让黑子读成深灰。
-const STONE_GLOSS_ALPHA := 0.22
-## 白子（亮面）上的高光增益：亮面本来就吃光，白子上再压一层白只会糊成一片。
-const STONE_GLOSS_WHITE_GAIN := 0.35
-## 亮/暗分界：棋子亮度高于它按"白子"处理（用亮度判，不认 `piece_color_*` 的名字 ——
-## 主题可以换色，`piece_color_white` 在玄石那套里并不是纯白）。
-const STONE_GLOSS_LIGHT_SPLIT := 0.5
-## 软高光的层数（由大到小、由淡到浓叠出来，"边缘是软的"这个观感只能靠叠）。
-const STONE_GLOSS_SOFT_STEPS := 3
 
 enum Stone { EMPTY, BLACK, WHITE }
 
@@ -387,7 +375,7 @@ var _rand_target: int = 0               # 本次实际抽到的目标格数（HU
 ##   0 = 不覆盖 ⇒ 沿用老的 `random_target_tiles`（旧 RANDOM 档 / AI 仪器 / 旧棋谱）。
 ##   由 `_apply_board_size()` 唯一写入（它才知道档位枚举），四个随机生成器只读它。
 ##   ⚠️ 为什么要有它：`random_target_tiles` 是**旧口径的唯一真源**，一个字节都不许动 ——
-##     `--selfplay` / `--yemaduel` / `--aispec` 那一族要靠它逐位复现，改了就是训练数据漂移。
+##     `--selfplay` / `--aispec` 那一族要靠它逐位复现，改了就是训练数据漂移。
 var _rand_target_override: int = 0
 
 # ====== 落子 / 提子动画 ======
@@ -470,15 +458,58 @@ var _eg_done: bool = false
 #
 # ★ 为什么"拦在落子之前"而不是"下完判错"：教程关要的是**学会那一手**，
 #   下错一手就判负会让人怀疑规则；而"点不动 + HUD 说明"是即时的、不消耗手数。
-# ★ 严格模式只由题目字典的 `strict` 字段打开（内置包 `levels.gd` 全开；玩家自存的题没有
-#   这个字段 ⇒ 一律走原来的开放口径，行为逐字不变）。
+# ★ 严格模式只由题目字典的 `strict` 字段打开（默认关）。
+#
+# ★★ 2026-12-12 口径变化（用户口令「教程关不能一次下好几子啊，还是需要 AI 引擎对打」）：
+#   **教程 ≠ 严格**。上一版把两者绑在 `_eg_strict` 上，结果是"内建关 = 只准点气 = 没有对手"，
+#   玩家连下几手就被拦、也看不到 AI 应手。现在拆成两位：
+#     · `_eg_tutorial`：这题是内建关（讲解 / 进度 / 结算按钮 / 目标描圈 / 回菜单落回棋谱页）；
+#     · `_eg_strict`：这题要"只收气 + 防守不应手 + 开局收紧气"（编辑器勾选，默认关）。
+#   于是内建关默认是**正常对局**：随便落子、白方 AI 照常应手、限手内提净即过关。
 var _eg_strict: bool = false
+## 这题是不是内建教程关。**独立于** `_eg_strict`（见上面那段）。
+var _eg_tutorial: bool = false
 ## 收紧气的动作只做一次。`_endgame_setup()` 会被"重新开始"再调一遍，
 ##   没有这道闸就会在已经收紧过的局面上继续填子（把题面越填越离谱）。
 var _eg_armed: bool = false
 ## 已经讲过话的那一关 id。重做同一关（`reset_game()` 会重放题面）时不再重复刷屏 ——
 ##   聊天记录是**跨局保留**的，重复说一遍只会把真正的历史挤掉。
 var _tutorial_said_id: String = ""
+
+# ====== 关卡编辑器（2026-12-12）======
+#
+# 用户口令「你来做一个关卡编辑器吧」。做法是**复用这张真盘**（不是另画一个编辑器）：
+#   · 落子走 `place_stone()` 真实路径（静默态）⇒ 气/提子/劫/铺砌与对局逐位一致；
+#   · 于是"编辑出来的局面"必然可重放 —— 因为 `_edit_moves` 就是**真的执行过**的那串手顺，
+#     不需要第二套"盘面 → 手顺"的推导（那条推导在提子/自杀面前永远证不出来）。
+# ★ 三条纪律：
+#   ① 编辑态下 `_endgame` **必须是空的**（`place_stone()` 末尾会调 `_endgame_tick()`，
+#      empty 时它自己 early return ⇒ 编辑不会误判死活、不会结算）；
+#   ② `game_mode = -1`（菜单阶段）：HUD 隐藏、AI 不接管、R/停一手/认输全被既有的
+#      `game_mode < 0` 闸挡掉 —— 一处开关换来全部按钮失效，**不要**逐个加 if；
+#   ③ `_record_muted = true`：编辑过程反复 `reset_game()` 会开/关半局谱，
+#      不静音就等于每点一下往棋谱库塞一条垃圾。
+var _edit_mode: bool = false
+## 编辑中的手顺（`{ply,tile,color}`，与题库同格式）。保存时**原样**写进题目的 `moves`。
+var _edit_moves: Array = []
+## 目标块（攻方要提净的那几格）。右键点白棋 = 取该格所在连通块。
+var _edit_target: Array = []
+## 原始题目（改旧题时带着 id / 概念 / 讲解；新建时是 `{}`）。
+var _edit_source: Dictionary = {}
+## 当前画笔（`Stone.BLACK` / `Stone.WHITE`）。编辑时 `current_player` 每手都从它取。
+var _edit_brush: int = Stone.BLACK
+# —— 面板控件（除了状态行，其余都在 `_build_edit_panel()` 里建）——
+var _edit_layer: CanvasLayer = null
+var _edit_panel: Control = null
+var _edit_name: LineEdit = null
+var _edit_concept: LineEdit = null
+var _edit_teach: TextEdit = null
+var _edit_talk: TextEdit = null
+var _edit_limit: SpinBox = null
+var _edit_strict_cb: CheckBox = null
+var _edit_brush_btn: Button = null
+var _edit_target_lbl: Label = null
+var _edit_status: Label = null
 
 ## 连续播放速率（手/秒）。用户口径「数值一律 @export，运行期可实时调」。
 @export_range(0.5, 60.0, 0.5) var replay_plays_per_sec: float = 10.0
@@ -544,6 +575,14 @@ var _anim_freeze: bool = false       # 仅供截图自检（--shotdrop）：冻�
 ##   于是这一个旋钮就够：拉到 0.3 是"齐提"、拉大是"一层层提"，不用再开一个开关。
 ## ⚠️ 有**地板** = `STONE_ANIM_TIME`（小于它连一颗都放不完），由 `_capture_total_time()` 兜住。
 @export_range(0.3, 3.0, 0.05) var capture_total_time: float = 0.75
+## 提子收子区（屏幕底边留白条）：每方最多摆几颗小瓷砖，多了只涨计数。
+@export_range(1, 12, 1) var capture_tray_max: int = 5
+## 收子区小瓷砖的高度 px（宽度 = 0.62×它），也是飞子落入时的终点缩放基准。
+@export_range(8.0, 28.0, 0.5) var capture_tray_icon: float = 16.0
+## 提子飞行终点缩放：整块砖飞到收子区时缩到该比例（1 = 不缩）。
+@export_range(0.15, 1.0, 0.01) var capture_tray_scale: float = 0.42
+## 提子飞到收子区后、并入收子区小堆前的停顿（秒）。0 = 立刻并入。
+@export_range(0.0, 0.6, 0.01) var capture_tray_pause: float = 0.14
 
 # AI 相关
 ## ★★ 2026-11-09：从 `const` 改成 `var` —— 「抽中谁选的盘，谁执白」落地到人机/本地之后，
@@ -569,12 +608,6 @@ var ai_engine: AIEngine = null
 ## ★ 为什么不是把 `ai_engine` 改成无类型：那会让全工程 20+ 处 `ai_engine.xxx` 失去类型检查，
 ##   而其中一半是自检路径的探针（写错字段名从"当场 Parse Error"退化成"运行时静默 Invalid"）。
 var ai_liushui: LiushuiAI = null
-## 「野马」档的引擎实例（2026-10-23）：神经网络先验 + 磐石搜索（`ai_engine_yema.gd`）。
-## ★ 它内部**自己持有一个 `AIEngine`**（做读深搜索），与外层 `ai_engine` 是两个独立实例。
-##   刻意不共享：外层 `ai_engine` 被 20+ 处自检路径当"磐石本体"读写（改预算、读 playouts、
-##   `--jevdump` 导先验），若野马复用它，野马档下那些探针读到的就会是"被注入过外部先验的"
-##   磐石 ⇒ 磐石的自检基线悄悄失效。多一个实例只多几千字节缓冲。
-var ai_yema: YemaAI = null
 ## 「天工」档的引擎实例（2026-12-01）：图神经网络 TGN（`ai_engine_tgn.gd`）。
 ## ★ 纯 GDScript 前向（权重 `res://ai/tgn_weights.bin|json`），零外部服务；
 ##   本档每手只做一次前向（2~3 s），不做树搜索，`host = self` 用于规则裁决。
@@ -748,25 +781,8 @@ func _ready():
 	if "--liushuitest" in _args:
 		GameConfig.mode = VS_AI
 		GameConfig.liushui_opponent = true
-	# 自检：--yematest 野马档（神经网络先验 + 磐石搜索）在**真实盘**上接得上（2026-10-23）
-	#   ★ 与上面 `--liushuitest` **逐字同构**：`ai_yema` 是 `_ready` 后面按 `yema_play_mode`
-	#     建的，所以标记必须在这一行之前摆好。自检没有菜单，只能自己摆。
-	#   ⚠️ 三个标记互斥由菜单的 `_sel_mode` 单值保证；若同时给多个 flag，
-	#     `yema_play_mode` 的派生式里（`not xg_play_mode and not liushui_play_mode`）
-	#     会让老档优先 ⇒ 本条**会看到 `ai_yema == null` 并报红**，这是对的（不许静默）。
-	if "--yematest" in _args:
-		GameConfig.mode = VS_AI
-		GameConfig.yema_opponent = true
-		# ★★ 2026-11-06：盘面**钉成 golden 录制时那张**（彭罗斯 · 迭代 4 · 裁剪 0.82 = 120 格）。
-		#   为什么：`ai/yema_golden.json` / `_v1.json` 每条局面都带一串 **120 字符** 的 `state`，
-		#   `check_golden()` 只比对 `state` 长度与当前盘点数相同的那些局面；三档口径统一成
-		#   9×9/13×13/19×19 之后中档变 170 格 ⇒ **一条都对不上** ⇒ 返回 -2（有效分母 0）。
-		#   那条红说的是"golden 与当前盘不符"，**不是**"特征分叉"——判据没坏，是基线漂移了。
-		#   ⇒ 钉死基线，而不是重录 golden：这组判据要的是**可复现的固定盘**，不该跟着菜单
-		#     默认值跑（§116 干净基线不能是"当前盘面"）。真要换基线，请连 golden 一起重录。
-		GameConfig.board_size = GameConfig.STANDARD
 	# 自检：--tgntest 天工档（图神经网络 TGN，纯 GDScript 前向）在**真实盘**上接得上（2026-12-01）
-	#   ★ 与 `--yematest` **逐字同构**：`ai_tgn` 是 `_ready` 后面按 `tgn_play_mode` 建的，
+#   ★ 与 `--liushuitest` **逐字同构**：`ai_tgn` 是 `_ready` 后面按 `tgn_play_mode` 建的，
 	#     所以标记必须在这一行之前摆好。自检没有菜单，只能自己摆。
 	if "--tgntest" in _args:
 		GameConfig.mode = VS_AI
@@ -785,23 +801,12 @@ func _ready():
 	#   这里再加一道 `and not xg_play_mode` 防御：万一两个标记同时为真，
 	#   **疾风优先**（它是先有的档，行为不许被新档改变）。
 	liushui_play_mode = GameConfig.liushui_opponent and game_mode == VS_AI and not xg_play_mode
-	# ★ 野马档（2026-10-23）：与上两档**逐字同构**。优先级刻意排在最后
-	#   （`not xg_play_mode and not liushui_play_mode`）—— 万一三个标记同时为真，
-	#   老档优先。理由与流水那条一样：新档不许改变老档的行为，哪怕在"不可能发生"的状态下。
-	yema_play_mode = GameConfig.yema_opponent and game_mode == VS_AI \
-		and not xg_play_mode and not liushui_play_mode
 	# ★ 天工档（2026-12-01）：与前三档**逐字同构**的派生式，优先级排在最后（老档优先）。
 	tgn_play_mode = GameConfig.tgn_opponent and game_mode == VS_AI \
-		and not xg_play_mode and not liushui_play_mode and not yema_play_mode
+		and not xg_play_mode and not liushui_play_mode
 	if GameConfig.ai_time_ms > 0:
 		ai_time_ms = GameConfig.ai_time_ms
 	_apply_board_size(GameConfig.board_size)   # 根据菜单选择的尺寸设定迭代次数/裁剪半径
-	# ★ 自检 --yematest：把盘钉成 golden 录制时那张（理由见上面那个 flag 分支）。
-	#   ⚠️ 必须写在 `_apply_board_size()` **之后**（它才是写 iterations/clip_radius 的地方），
-	#     且必须在 `generate_board()` 之前。
-	if "--yematest" in _args:
-		iterations = 4
-		clip_radius = 0.82
 	# ★ 自检 --aivaltest 同理把盘钉成 **n=120**（价值网络的训练盘）。
 	#   不跟着菜单默认值跑（§116）：判据要的是可复现的固定盘，而中档现在是 170 格。
 	if "--aivaltest" in _args:
@@ -811,12 +816,11 @@ func _ready():
 	#   为什么要它：价值网络（`ai/value_weights.json`）是在 **n=120** 的彭罗斯盘上训的
 	#   （`nn/data/sp/sp_120_*.txt`），而三档口径统一之后菜单默认中档是 170 格 ⇒
 	#   要在它的"主场"上做 A/B，就得能把盘钉回 120，否则一上来就混进跨盘尺度偏差。
-	#   旧办法只有 `--yematest` 里那条硬钉（它绑在 golden 上），对别的仪器不可用。
+	#   旧办法只有一条硬钉（绑在 golden 上），对别的仪器不可用。
 	#   ⚠️ 必须写在 `_apply_board_size()` **之后**（它才是写 iterations/clip_radius 的地方），
-	#     且必须在 `generate_board()` 之前 —— 与上面 `--yematest` 那条同一条纪律。
+#     且必须在 `generate_board()` 之前。
 	#   ⚠️ 只在彭罗斯盘型下有意义（别的盘型由 `_apply_board_size()` 的环数/层数决定几何）；
 	#     给了但盘型不是彭罗斯时**打一行说明**，不静默失效（§138 同族）。
-	#   与 `--yematest` 同时给时**本条优先**（它更具体，且是显式写出来的那个）。
 	for a in _args:
 		if not a.begins_with("--penrose="):
 			continue
@@ -895,6 +899,26 @@ func _ready():
 			print("[endgame] 目检入口 --endgame：%s（题面 %d 手）" % [
 				_egid, (_egp.get("moves", []) as Array).size()])
 		break
+	# 目检/调试入口 `--leveledit[=<id>]`：直接进关卡编辑器。
+	#   `--leveledit`      = 新建一道空题（= 菜单「新建关卡」）
+	#   `--leveledit=<id>` = 打开已有的一关（= 菜单「编辑本关」，内置关与玩家题库都认）
+	# 两条都与菜单走**同一个**交接（`request_level_editor(p)`）—— 否则目检出来的
+	#   不是玩家那条路（老坑：目检入口另起一条捷径，那条路上少一个开关也看不出来）。
+	for a in _argv():
+		if a.begins_with("--leveledit"):
+			var eq: int = a.find("=")
+			var want: String = "" if eq < 0 else a.substr(eq + 1)
+			if want == "":
+				GameConfig.request_level_editor({})
+				print("[leveledit] 目检入口 --leveledit：新建关卡")
+			else:
+				var lv: Dictionary = Levels.find(want)
+				if lv.is_empty():
+					lv = EndGame.load_by_id(want)
+				print("[leveledit] 目检入口 --leveledit=%s：%s" % [
+					want, "命中（%d 手）" % (lv.get("moves", []) as Array).size() if not lv.is_empty() else "题库里没这一关"])
+				GameConfig.request_level_editor(lv)
+			break
 	var pend_id: String = GameConfig.take_pending_replay()
 	var pend_rec: Dictionary = {}
 	if pend_id != "":
@@ -917,6 +941,22 @@ func _ready():
 		#   「本地双人」（分类、比分口径全都按那个走）。
 		game_mode = VS_AI
 		AI_COLOR = Stone.WHITE
+	# ★★ 2026-12-12 关卡编辑器交接：与残局**同一套"先切盘、再建盘"**的顺序，但它是
+	#   **独立模式**（`game_mode = -1`，不算对局）。三个开关的理由见 `_edit_mode` 声明处。
+	#   ⚠️ 判 `take_edit_new()` 而不是"字典是否为空"：新建关卡本身载荷就是空字典，
+	#     两者不区分的话，「新建」会被当成"没交接"。
+	var _edit_is_new: bool = GameConfig.take_edit_new()
+	_edit_source = GameConfig.take_pending_level_editor()
+	if _edit_is_new or not _edit_source.is_empty():
+		_edit_mode = true
+		_endgame = {}
+		_enter_replay = false
+		pend_rec = {} if _edit_is_new else _edit_source
+		game_mode = -1
+		_record_muted = true
+		print("[leveledit] 编辑器入口：%s（题面 %d 手）" % [
+			"新建" if _edit_is_new else str(_edit_source.get("id", "?")),
+			0 if _edit_is_new else (_edit_source.get("moves", []) as Array).size()])
 	replay_apply_board_spec(pend_rec)
 	# ★★ 2026-11-11 用户口令「选棋盘之前不要生成棋盘」：本地/人机的选盘阶段把**建盘**整体推后 ——
 	#   盘要等抽签落地（`_local_finish_pick()` → `_apply_local_board()`）再建。
@@ -976,23 +1016,6 @@ func _ready():
 		ai_liushui.setup(adjacency, AI_COLOR)
 		ai_liushui.time_budget_ms = ai_time_ms
 		ai_liushui.root_width = GameConfig.ai_root_width
-		_sync_komi_to_engine()
-	# ★ 2026-10-23 野马档：再建一个**神经网络先验引擎** `YemaAI`（`ai_engine_yema.gd`）。
-	#
-	#   ⚠️ 同上，`ai_engine` 照样建、不设 null。四档实例分布：
-	#     磐石：只有 ai_engine（白方走它）｜疾风：只有 ai_engine（白方走骨架）
-	#     流水：ai_engine + ai_liushui（白方走后者）｜野马：ai_engine + ai_yema（白方走后者）
-	#   野马内部还有一个自己的 `AIEngine`，所以野马档实际有 3 个引擎实例 —— 全都很轻
-	#   （AIEngine 的主要开销是 ballot 缓冲，几万字节），换来的是"新档结构上不可能弄坏旧档"。
-	#
-	#   ⚠️ 权重加载失败时**不静默降级**：`YemaAI.allow_fallback_to_panshi` 默认 false，
-	#     `choose_move` 会 push_error 并返回 -1（停一手）。宁可看见野马不下棋、
-	#     也不要人以为在下野马其实在下磐石 —— 后者没有任何可观测迹象。
-	if yema_play_mode:
-		ai_yema = YemaAI.new()
-		ai_yema.setup(adjacency, AI_COLOR)
-		ai_yema.time_budget_ms = ai_time_ms
-		ai_yema.root_width = GameConfig.ai_root_width
 		_sync_komi_to_engine()
 	# ★ 2026-12-01 天工档：`TGNAI` 是图神经网络 TGN（`ai_engine_tgn.gd`），纯 GDScript 前向。
 	#   ⚠️ `ai_engine` 照样建、不设 null —— 理由与前几档同（全工程 20+ 处 `if ai_engine:`）。
@@ -1085,7 +1108,11 @@ func _ready():
 	#   ② 为什么必须在横幅 / AI 起手**之前**：重放会改 `current_player`
 	#      （题面末手是谁下的，就轮到另一方），AI 起手那一段读的正是它。
 	#   ③ 「重新开始」走的是另一条路（`restart_game()` 里重放），两处都不可省。
-	if not _endgame.is_empty():
+	if _edit_mode:
+		# ★ 编辑器：不走题面重放（它的 `_edit_moves` 才是真源），也不弹开局横幅。
+		#   位置与残局同一条（引擎 / HUD / 盘面都已就绪）。
+		_edit_boot()
+	elif not _endgame.is_empty():
 		_endgame_setup()
 	if _local_pick_enabled():
 		# ★★ 2026-11-24：练习侧生产路径进局**直接开局**（浮层只服务联机），所以这里默认走
@@ -1099,7 +1126,9 @@ func _ready():
 	else:
 		# ★ 「开始」横幅只在**开一局新棋**时有意义。复盘进来是"看过去那一局"，
 		#   屏上弹一条"开始"只会让人以为谱被当成了新棋（同族的另一头：`_replay == null` 那道闸）。
-		if not _enter_replay:
+		# ★ 编辑器同理（`_edit_mode`）：它已经有一整块面板在讲"这是编辑器"，再弹"对局开始"
+		#   会让人以为不小心开了局。
+		if not _enter_replay and not _edit_mode:
 			_show_start_banner()
 		if game_mode == VS_AI and current_player == AI_COLOR and _replay == null:
 			# AI 先行：把起手推到横幅淡入+停留之后；没弹横幅（自检/联机关了）就走老路径立即起手。
@@ -1317,28 +1346,11 @@ func _ready():
 	# 自检：--liushuitest 流水（渗流引擎）在**真实盘**上接得上、走得出合法手（2026-10-22）
 	if "--liushuitest" in _argv():
 		_liushui_smoke_test()
-	# 自检：--yematest 野马（神经网络先验 + 磐石搜索）接得上、关态逐位等价磐石（2026-10-23）
-	if "--yematest" in _argv():
-		_yema_smoke_test()
 	# 自检：--tgntest 天工（图神经网络 TGN，纯 GDScript 前向）接得上、走得出合法手（2026-12-01）
 	if "--tgntest" in _argv():
 		_tgn_smoke_test()
-	# 仪器：--nnprobe=权重.json,golden.json —— **引擎侧前向与训练侧逐位对拍**（2026-10-26）
-	# ★ 不是自检：路径由调用者给，**不碰线上 `ai/yema_weights.json`**。
-	#   存在的理由：`--yematest` 只认线上那一份，而换结构（gnn）之后必须能在
-	#   "不改线上权重"的前提下先验新权重，否则只能拿线上做实验。
-	# ★ 两把刀缺一不可：特征对拍（喂进去的一样）+ 前向对拍（算出来的一样）。
-	# ★ 三把刀缺一不可：特征对拍（喂进去的一样）+ 前向对拍（算出来的一样）+ 耗时。
-	# ★ 这里刻意写成 `a == "--nnprobe" or a.begins_with(...)` 两种形式：
-	#   `_audit_selftests.RE_FLAG` 只认**整条带引号的 flag 字面量**（`"--x"`），
-	#   只写 `begins_with("--nnprobe=")` 的话这个入口对**孤儿闸隐形**
-	#   （§113：凡按名字认东西的都会静默失效）。裸写 = 打印用法并以 2 退出。
-	for a in _argv():
-		if a == "--nnprobe" or a.begins_with("--nnprobe="):
-			_nn_probe(a.substr(10))
-			break
 	# 自检：--valuetest=<权重.json>,<golden.json> 价值网络 GDScript 侧**两层**对拍（2026-11-07）
-	# ★ 与 `--nnprobe` 的分工：那个管「策略先验」（根节点排序），这个管「叶子价值」（终局分差目）。
+# ★ 价值网络 GDScript 侧与 golden 的两层对拍。
 	#   两者是**两套网络、两套特征**，不许混用一份 golden（§119 参照物逐项相同）。
 	# ★ 同样写成 `a == "--valuetest" or a.begins_with(...)`：只写一个形式会对孤儿闸隐形（§113）。
 	for a in _argv():
@@ -1365,12 +1377,6 @@ func _ready():
 	for a in _argv():
 		if a.begins_with("--xgduel"):
 			_xg_duel_probe()
-	# 仪器：--yemaduel 野马**开网络** vs **关网络**（=同参数磐石）配对换色自弈（2026-10-23）
-	# ★ 这不是自检（要跑几分钟、结论是统计量不是真假）⇒ 用具名仪器入口 + 孤儿登记表。
-	#   存在的理由只有一个：`--yematest` 证明得了"网络接上了"，证明不了"棋变强了"。
-	for a in _argv():
-		if a.begins_with("--yemaduel"):
-			_yema_duel_probe()
 	# 仪器：--aiscale **棋力-预算曲线**（同一引擎、只差 max_playouts，2026-10-24）
 	# ★ 这是"要不要投自训练"的前置测量：先看算力还换不换得到棋力。
 	for a in _argv():
@@ -1384,8 +1390,8 @@ func _ready():
 		if a.begins_with("--aispec"):
 			_ai_spec_probe()
 	# 仪器：--aiduel **四款 AI 任意两两**配对换色对打（2026-11-04）
-	# ★ 与 `--xgduel` / `--yemaduel` 的分工：那两个是各自 vs 磐石的单向仪器；
-	#   本仪器能摆任意一对（磐石 rock / 流水 flow / 野马 yema / 疾风 xg），
+	# ★ 与 `--xgduel` 的分工：那个是疾风 vs 磐石的单向仪器；
+	#   本仪器能摆任意一对（磐石 rock / 流水 flow / 疾风 xg），
 	#   解决「流水从来没有对打数据」这个缺口（它只有 `--liushuitest` 接线自检）。
 	for a in _argv():
 		if a.begins_with("--aiduel"):
@@ -1434,6 +1440,9 @@ func _ready():
 	# 自检：--endgametest 残局（造题 / 题库往返 / 题面重放 / 目差判定四态）
 	if "--endgametest" in _argv():
 		_endgame_self_test()
+	# 自检：--editortest 关卡编辑器（面板 / 摆子 / 目标 / 撤销 / 打包 / 题库往返 / 严格开关）
+	if "--editortest" in _argv():
+		_editor_self_test()
 	# 自检：--browsetest 复盘器（阶段② 功能层：跳转 / 播放速率 / 点盘跳转 / 退出复原）
 	#   ★ flag 名不能叫 --replaytest（棋谱地基已占用）/ --recordtest（联机战绩已占用），
 	#     同前缀会让"自检压根没跑"的哨兵失效。
@@ -2998,32 +3007,25 @@ func _capture_self_test() -> void:
 		this_end, cap, "✓" if end_free_of_len else "✗", "✓" if wave_mono else "✗",
 		"✓" if floor_ok else "✗", STONE_ANIM_TIME, "✓" if spread_ok else "✗"])
 
-	# ---- 提子动画：起手原格不动 → **排在落子之后** → 向上平移淡出 → 散尽 ----
+	# ---- 提子动画：起手原格不动 → **排在落子之后** → 飞向收子区并缩小淡出 → 散尽 ----
 	#      （★ 问的是 `_stone_paint()` —— `_draw()` 画的就是它，不是副本）
-	# 这一条守的是一类**不报错的失效**：门槛写错 ⇒ 分支永远不可达 ⇒ 提子"瞬间消失"，
-	# 与"渐隐回瓷砖本色"在 headless 下**没有任何可观测差别**（渲染结果量不到）。
-	# 断言七件事：① 起手（delay 还没走完）：三格都要画、在**离位层 1**、位移 = 0、alpha = 1
-	#   （= 被提的子先**原样停在原格**）② **串行**：起手 delay ≥ 落子动画时长
-	#   ③ **推进半个落子时长后仍然一动没动**（这条才真正测串行，见下）
-	#   ④ 颜色 = 被提方棋子色 ⑤ 半途 alpha 真的降下来（不是常量）
-	#   ⑥ 半途**已向上走完 ≥40% 行程**（防"只淡出不平移"，也防位移全挤在末尾 ——
-	#      末尾 alpha ≈0，那种曲线等于没平移）⑦ 动画结束后不再画（不留残影）。
-	var rise_total: float = -Vector2(_capture_fade_state(1.0)["off"]).y
-	var f_start := 0                      # 起手：要画、离位层、位移 0、alpha 1
-	var f_seq := 0                        # 串行口径：delay ≥ 落子动画时长
-	var f_col := true                     # 颜色 = 被提方棋子色
+	# 断言七件事：① 起手：三格都要画、离位层 1、位移 0、alpha 1、scale 1
+	#   ② 串行：起手 delay ≥ 落子动画时长 ③ 推进半个落子时长后仍一动没动
+	#   ④ 颜色 = 被提方棋子色 ⑤ 半途 alpha 真的降下来
+	#   ⑥ 半途已朝收子区走完 ≥40% 行程 ⑦ 动画结束后不再画；终点 = 收子区落点、缩到 capture_tray_scale。
+	var f_start := 0
+	var f_seq := 0
+	var f_col := true
 	for c in 3:
 		var p0: Dictionary = _stone_paint(c)
 		var c0: Color = p0["col"]
-		if p0["draw"] and int(p0["layer"]) == 1 and Vector2(p0["off"]) == Vector2.ZERO:
+		if p0["draw"] and int(p0["layer"]) == 1 and Vector2(p0["off"]) == Vector2.ZERO \
+				and is_equal_approx(float(p0.get("scale", 1.0)), 1.0):
 			f_start += 1
 		if float(_capture_anims[c].get("delay", 0.0)) >= STONE_ANIM_TIME:
 			f_seq += 1
 		if not (is_equal_approx(c0.a, 1.0) and _same_rgb(c0, piece_color_white)):
 			f_col = false
-	# ★★ 真的推进「半个落子时长」：delay 只该走掉一半 ⇒ 被提的子必须**一动都没动**。
-	#    这一条才是"两段串行"的真牙齿 —— `_process` 若改成 delay 与 time_left **并排**递减，
-	#    起手那一帧看起来一模一样（同一帧内谁都还没推过），只有**推进之后**才分得出来。
 	_process(STONE_ANIM_TIME * 0.5)
 	var f_hold := 0
 	for c in 3:
@@ -3032,31 +3034,34 @@ func _capture_self_test() -> void:
 				and is_equal_approx(float(ph["col"].a), 1.0):
 			f_hold += 1
 	var f_mid := 0                        # 半途：alpha 真的在降
-	var f_rise := 0                       # 半途：真的已经向上走了大半行程
+	var f_fly := 0                        # 半途：真的已朝收子区走了大半行程
 	for c in 3:
-		_capture_anims[c]["delay"] = 0.0                          # 让 delay 走完，才轮到渐隐
+		var to_c: Vector2 = _capture_tray_slot(Stone.WHITE, int(_capture_anims[c].get("slot", 0)))
+		var leg: Vector2 = to_c - tile_centers[c]
+		_capture_anims[c]["delay"] = 0.0                          # 让 delay 走完，才轮到飞
 		_capture_anims[c]["time_left"] = STONE_ANIM_TIME * 0.5    # 拨到半途
 		var pm: Dictionary = _stone_paint(c)
 		var cm: Color = pm["col"]
 		var off_m: Vector2 = pm["off"]
 		if pm["draw"] and float(cm.a) > 0.2 and float(cm.a) < 0.8:
 			f_mid += 1
-			if off_m.x == 0.0 and off_m.y < 0.0 and -off_m.y >= rise_total * 0.4:
-				f_rise += 1
+			if off_m.dot(leg) > 0.0 and off_m.length() >= leg.length() * 0.4:
+				f_fly += 1
 	_capture_anims.clear()                                        # 拨到"动画已结束"
 	var f_end := 0
 	for c in 3:
 		if not _stone_paint(c)["draw"]:
 			f_end += 1
-	# 终点必须**恰好**落在落子的起点上：两个动画共用**同一个**高度旋钮（`_drop_height()`）
-	var f_end_pos: bool = Vector2(_capture_fade_state(1.0)["off"]) \
-			== Vector2(_place_drop_state(0.0)["off"]) \
-			and is_equal_approx(float(_capture_fade_state(1.0)["alpha"]), 0.0)
+	var to0: Vector2 = _capture_tray_slot(Stone.WHITE, 0)
+	var sp0: Dictionary = _capture_fly_state(tile_centers[0], to0, 1.0)
+	var f_end_pos: bool = (Vector2(sp0["off"]) - (to0 - tile_centers[0])).length() < 0.01 \
+			and is_equal_approx(float(sp0["alpha"]), 0.0) \
+			and is_equal_approx(float(sp0["scale"]), capture_tray_scale)
 	var fade_ok: bool = f_start == 3 and f_seq == 3 and f_hold == 3 and f_mid == 3 \
-			and f_rise == 3 and f_col and f_end == 3 and f_end_pos
-	print("[captest] 提子动画 %s（起手原格不动 %d/3：离位层+位移0+alpha1｜排在落子之后 %d/3（delay %.2fs ≥ %.2fs）｜落子半途时仍一动没动 %d/3｜半途 alpha 降下来 %d/3 且已上升≥40%%行程 %d/3｜颜色=被提方 %s｜结束后不再画 %d/3｜终点==落子起点 %s）" % [
+			and f_fly == 3 and f_col and f_end == 3 and f_end_pos
+	print("[captest] 提子动画 %s（起手原格不动 %d/3：离位层+位移0+alpha1+scale1｜排在落子之后 %d/3（delay %.2fs ≥ %.2fs）｜落子半途时仍一动没动 %d/3｜半途 alpha 降下来 %d/3 且已朝收子区走≥40%%行程 %d/3｜颜色=被提方 %s｜结束后不再画 %d/3｜终点=收子区落点 %s）" % [
 		"通过 ✓" if fade_ok else "失败 ✗", f_start, f_seq, _capture_delay(), STONE_ANIM_TIME,
-		f_hold, f_mid, f_rise, "✓" if f_col else "✗", f_end, "✓" if f_end_pos else "✗"])
+		f_hold, f_mid, f_fly, "✓" if f_col else "✗", f_end, "✓" if f_end_pos else "✗"])
 	if not fade_ok:
 		ok = false
 	# ★ 结论行必须留在**最后**：两个判据块都会写 `ok`，而波前那块的 `_capture_anims` 读取
@@ -6274,12 +6279,6 @@ func _sync_komi_to_engine() -> void:
 	#   漏了这一行不会报错 —— 症状正是本函数长注释里那个"AI 不知道自己有贴目"。
 	if ai_liushui:
 		ai_liushui.komi = float(komi)
-	# ★ 2026-10-23：野马档同理 —— 它内部那个 `AIEngine` 的 komi 由 `YemaAI.komi` 转发，
-	#   所以要在这里同时设 `YemaAI.komi`（本函数是 komi 的唯一同步出口）。
-	if ai_yema:
-		ai_yema.komi = float(komi)
-		if ai_yema.inner != null:
-			ai_yema.inner.komi = float(komi)
 	# ★ 2026-12-01：天工档同理 —— 它的 komi 会随每手请求进特征。
 	if ai_tgn:
 		ai_tgn.komi = float(komi)
@@ -9700,7 +9699,7 @@ func _aigraph_probe() -> void:
 	if teacher == null or pol_b == null or pol_w == null:
 		print("[aigraph] ✗ 引擎种类不支持：teacher=%s pol=%s"
 			% [teacher_kind, pol_kind]
-			+ "（支持 rock/flow/yema；**xg 不行** —— 它不是引擎对象）")
+			+ "（支持 rock/flow；**xg 不行** —— 它不是引擎对象）")
 		get_tree().quit(1)
 		return
 	print("[aigraph] 老师=%s（pt=%d）｜陪练=%s（pp=%d）｜every=%d max=%d｜%d 局 × %d 盘"
@@ -9793,11 +9792,6 @@ func _aigraph_make(kind: String, playouts: int) -> Variant:
 			f.time_budget_ms = 1000
 			f.max_playouts = maxi(playouts, 1)   # 只当 prefilter 的上限钳制
 			return f
-		"yema":
-			var y := YemaAI.new()
-			y.threads = 1
-			y.time_budget_ms = 30000
-			return y
 	return null
 
 
@@ -10358,6 +10352,16 @@ func _capture_and_quit() -> void:
 	print("[shot] %s" % GameConfig.canvas_verdict())
 	# HUD 的真实矩形：竖屏 HUD 改版后"按钮够不够大、有没有出屏"必须**量**，不能看图猜
 	print("[shot] HUD %s" % hud_layout_verdict())
+	if _edit_mode:
+		var _mn := Vector2(INF, INF)
+		var _mx := Vector2(-INF, -INF)
+		for _v in vertices:
+			_mn.x = minf(_mn.x, _v.x)
+			_mn.y = minf(_mn.y, _v.y)
+			_mx.x = maxf(_mx.x, _v.x)
+			_mx.y = maxf(_mx.y, _v.y)
+		print("[shot] band=%s area=%s vtxBOX=%s..%s vtxCENTER=%s（编辑器：盘必须整块落在面板左侧）" % [
+			str(drawer_bands()), str(board_area()), str(_mn), str(_mx), str((_mn + _mx) * 0.5)])
 	var img: Image = get_viewport().get_texture().get_image()
 	if img:
 		var p := "user://debug_board.png"
@@ -10420,6 +10424,17 @@ const DRAWER_HANDLE_H: float = 96.0
 ## 视口窄到"两侧都展开就挤不出这么宽的棋盘" ⇒ 退化成浮层（面板浮在盘上，不挤棋盘）。
 ## 取 380：标准盘在 1152 基准视口下本来就有 600+，380 已经小到落子点要挤在一起。
 const DRAWER_MIN_BOARD_W: float = 380.0
+## 关卡编辑器面板占的右侧总宽（面板本体 332 + 右侧留白 8）。
+## ★★ 2026-12-12：编辑器面板**必须**从盘上"挤"出一条带，不能浮在盘上 ——
+##   浮着的时候被它压住的那几格既看不见、又点不着（`_tile_center_covered()` 会拦），
+##   等于凭空少一块棋盘，而这恰好是玩家要出题的地方。
+## ★ 为什么走 `_drawer_band()` 而不是另开一条缩盘路径：`board_area()` 是全工程唯一的
+##   "盘能用到哪里"真源，抽屉早就这么干了；插在它上游 ⇒ `generate_board()` +
+##   `_adapt_to_screen()` 那条既有漏斗自动生效（进编辑器时盘就已经让好位）。
+## ⚠️ 只在 `_edit_mode` 成立时生效，且 `_edit_mode` 在 `_ready()` **建盘之前**就已定
+##   （见那里）—— 建盘之后再翻这个位就得重跑 `_adapt_to_screen()`，而它在原地缩放、
+##   重跑会叠一次（盘越缩越小）。
+const EDIT_PANEL_W: float = 340.0
 ## 抽屉底色 = 页面底朝 `ink` 方向混这一小步。
 ## ★ 用户口令「抽屉也用和背景较接近的颜色（同深浅）」⇒ 明度只挪 7%，靠 1px 淡描边界定边界。
 ## ★ 为什么朝 `ink` 而不是朝反方向：朝 ink 走 ⇒ "抽屉 vs 页面"只会更分得开，画在上面的
@@ -10506,6 +10521,14 @@ func _drawer_shows(side: int) -> bool:
 ##   所以这已不是留白而是"抽屉位"）。想拿回空间就得让棋盘动，两者互斥。
 ## ★ 代价（用户已知并选择）：折叠**拿不回**空间。想拿回就得让棋盘动，两者互斥。
 func _drawer_band(side: int) -> float:
+	# ★ 关卡编辑器：右侧恒让出面板那条带（理由见 `EDIT_PANEL_W`）。
+	#   排在浮层分支**之前** —— 浮层态只让把手，而面板比把手宽一个数量级。
+	if side == 1 and _edit_mode:
+		return EDIT_PANEL_W
+	# ★ 左边反过来：编辑态的左抽屉是**藏起来**的（`_refresh_net_extras()` 那道闸），
+	#   藏了还占 250px ⇒ 盘白窄一截（实测 607→472，格子小 22%）。让位只该给看得见的东西。
+	if side == 0 and _edit_mode:
+		return 0.0
 	# 浮层态：面板贴屏幕边浮在盘上，只有把手是需要让位的（它必须能点到，不许压在盘上）。
 	if _drawer_cramped():
 		return DRAWER_HANDLE_W * _drawer_band_ratio
@@ -14394,6 +14417,15 @@ func _setup_click_detection():
 ## 于是它同样属于「点了没反应」，预览也不该在它上面亮起来。
 ## （与 `--hatdead` ① 同口径：只查中心。格子边缘被压属于既有的已知行为，不在本判据范围内。）
 func _place_block_reason(tile_id: int = -1) -> String:
+	# ★★ 关卡编辑器：整条门槛全部放行（没有 AI、没有回合、没有终局概念）。
+	#   放在最前面是**结构性的**：编辑态下每一个 `if` 都是为对局写的，逐个加例外迟早漏一个
+	#   （漏掉的那个症状是"某一格点不动"，而且只在特定棋钟/暂停状态下现形）。
+	#   ⚠️ 唯一保留的是"格子被 HUD 压住"那条（面板盖住的格子本来就收不到事件）——
+	#     它在本函数尾部，编辑面板自己的点击由 `mouse_filter=STOP` 吃掉，不影响。
+	if _edit_mode:
+		if tile_id >= 0 and _tile_center_covered(tile_id):
+			return "[落子被忽略] 该格被界面控件压住（点面板之外的空处）"
+		return ""
 	if game_over:
 		return "[落子被忽略] 已终局"
 	# ★ 严格关卡（教程关）：只有目标块的气可以落子。
@@ -14462,6 +14494,14 @@ func _on_area_input(viewport, event, shape_idx):
 			print("[复盘] 点第 %d 格 → 跳到第 %d 手" % [rt, rply])
 		else:
 			print("[复盘] 第 %d 格在谱里没有落子" % rt)
+		return
+	# ★★ 关卡编辑器：左键 = 落一颗"当前画笔"色的子（走真实 `place_stone()`，静默）。
+	#   排在 `_place_block_reason()` 之前：那条闸里除了编辑态自己那道，其余全部是"对局语义"
+	#   （终局 / AI 思考 / 暂停 / 轮到你没有），编辑时一条都不成立。
+	if _edit_mode:
+		var et: int = _tile_at_point(event.position)
+		if et >= 0:
+			_edit_place(et)
 		return
 	# ① 流程 / 界面层门槛（与悬浮预览共用）
 	var reason := _place_block_reason()
@@ -14768,7 +14808,11 @@ func place_stone(tile_id: int, animate: bool = true) -> bool:
 	if animate:
 		var depths: Dictionary = _capture_depths(tile_id, removed_ids)
 		var wave_max: int = _capture_wave_max(depths)
-		for vid in removed_ids:
+		var group_sizes: Dictionary = _captured_group_sizes(removed_ids)
+		var slot_base: int = (black_prisoners if opponent == Stone.WHITE else white_prisoners) \
+			- removed_ids.size()
+		for oi in removed_ids.size():
+			var vid: int = removed_ids[oi]
 			if _place_anims.has(vid):   # 清掉可能残留的落子动画，避免叠加
 				_place_anims.erase(vid)
 			var wave: int = int(depths.get(vid, 0))
@@ -14778,6 +14822,9 @@ func place_stone(tile_id: int, animate: bool = true) -> bool:
 				"color": opponent,
 				"wave": wave,               # 层号留档：自检断言"顺序真的按层来"，不靠反推 delay
 				"wave_max": wave_max,
+				"slot": slot_base + oi,     # 落在收子区堆里的序号
+				"n": int(group_sizes.get(vid, 1)),
+				"lib": 3,                   # 已死不画打吃侵蚀/X（飞行途中保持本色 + 花纹）
 			}
 
 	# 落子动画：新子从 0 长到满（ease-out）
@@ -15134,169 +15181,6 @@ func _liushui_smoke_test() -> void:
 
 
 # ============================================================================
-# 自检（--yematest，2026-10-23）：野马档 = **神经网络先验 + 磐石搜索**。
-#
-# ★ 为什么必须单列一条：`nn_score.gd` 接入前是旁挂的 —— `--liushuitest` / `--xgtest`
-#   一个字都不碰它。而接入坏掉的方式**全都是静默的**，正好三处：
-#     ① 权重没进导出包 / 路径写错 ⇒ `nn_ready=false`。若有人顺手把
-#        `allow_fallback_to_panshi` 打开，就变成"以为在下野马、其实在下磐石"；
-#     ② 钩子位置错（例如放到 Top-K 剪枝**之后**）⇒ 网络对"哪些候选能进搜索"毫无影响，
-#        而日志、耗时、返回的手**全都正常**；
-#     ③ 网络分数退化成常数（权重全零 / 加载到别的 arch）⇒ 混合后顺序逐位不变，
-#        `ext_prior_last_mix` 照样 > 0 ⇒ 读数看起来"接上了"。
-#   下面七条判据分别对着这三处（③ 用 ⑥c 的**非哨兵极差** + ⑤a 的**排序变动点数**抓 ③ 那一类；
-#   ⚠️ 2026-10-24 更正：**不要**再用 `ext_prior_last_top1_moved` 抓 ③ —— 训练标签就是教师
-#   自己的选点（网络是磐石的学生），"首选没换人"在正品上也会发生，见 `ai_engine.gd` 字段处 ★★）。
-#
-# ★ 口径纪律：
-#   · 所有"同一局面"比对都钉死 **单线程 + 定 pw + 定 seed**（不钉则停止条件是墙钟，
-#     同一局面的两次运行不是同一局 —— §125 / `--jevdump` 的口径）。
-#   · 每个探针量都先问"它红了我要做什么"，答不出来的不放进来。
-# ============================================================================
-
-## 关态等价用的模拟次数上限。**必须钉死**（见上面口径纪律）。
-const YEMA_TEST_PW: int = 90
-## 时间预算设成兜底值（永远到不了）⇒ 让 `max_playouts` 成为**唯一**停止条件。
-const YEMA_TEST_MS: int = 60000
-
-## 判据收集器：同步段 ①~⑥ 往里 append，异步段 ⑦ 收尾时统一打印结论。
-var _yema_bad: Array[String] = []
-## 固定局面（`_yema_lay_board()` 摆出来的副本；见该函数注释）。
-var _yema_boards: Array[Dictionary] = []
-## 开态实例（异步段 ⑦ 还要用它 ⇒ 提升成成员）。
-var _yema_nn: YemaAI = null
-
-
-## 摆一个固定局面并按整盘副本返回。
-##
-## 为什么不用现成的 `_lay_ratio_board()`：它是"前 n 格黑、接着白"的**聚块**摆法，
-## 在彭罗斯盘的顶点编号顺序下会造出大片同色团（乃至 0 气死团）。引擎拿到那种局面
-## 会先提子，于是"同一局面"在两条路径上就不再是同一个起点了。
-## 这里按 `(i*7+off)%5` 交错分配（黑/白/空），同色点几乎不相邻。
-func _yema_lay_board(off: int) -> Dictionary:
-	for vid in board.keys():
-		board[vid] = Stone.EMPTY
-	black_prisoners = 0
-	white_prisoners = 0
-	ko_point = -1
-	_last_move = -1
-	passes = 0
-	game_over = false
-	for i in tiles.size():
-		var m: int = (i * 7 + off) % 5
-		if m == 0:
-			board[i] = Stone.BLACK
-		elif m == 1:
-			board[i] = Stone.WHITE
-	return board.duplicate()
-
-
-## 给一个引擎实例钉死"可复现三件套"（单线程 / 定 pw / 定 seed 已在 setup 里）。
-func _yema_pin(eng: AIEngine) -> void:
-	eng.threads = 1
-	eng.max_playouts = YEMA_TEST_PW
-	eng.time_budget_ms = YEMA_TEST_MS
-	eng.root_width = 12
-
-
-## `--yematest` ⑥b 用的**单模式**钩子探针：同一局面、同一 seed，只让
-## `ext_prior_after_prune` 不同，比较"关先验"与"开先验（w=1，完全采用外部排序）"。
-##
-## ★ 抽成函数而不是在自检里写两遍：两种混合模式各要量一遍（§143 只验一档 = 没验另一档），
-##   而写两遍必然有一天只改歪其中一遍（§8 一处写一处读）。
-## ★ `w = 1.0` 是刻意的：这条判据量的是**接线**，不是棋力。w=1 让网络完全接管排序 ⇒
-##   钩子没生效 / 被挪到别的阶段一眼可见；用 0.3 时"只动了几位"与"完全没接上"会撞车。
-## ★ `n_empty` / `rw` 是**有效分母**：剪枝必须真的裁过，否则"集合相同/不同"都是废话（§106）。
-## ★ `ord_moved = -1` 表示**给不出读数**（候选集换了人 ⇒ 两张 `priors` 的下标不指向同一个点）。
-##   这种情况必须印成 n/a，不能算一个数出来冒充读数（§110 参照物不同源）。
-func _yema_hook_probe(board: Dictionary, pri: PackedFloat32Array, after_prune: bool) -> Dictionary:
-	var e_on := AIEngine.new()
-	e_on.setup(adjacency, AI_COLOR, 20261023)
-	_yema_pin(e_on)
-	e_on.ext_prior = pri
-	e_on.w_external_prior = 1.0
-	e_on.ext_prior_after_prune = after_prune
-	var r_on: Dictionary = e_on.prepare_root_for_dump(board, -1)
-	var e_off := AIEngine.new()
-	e_off.setup(adjacency, AI_COLOR, 20261023)
-	_yema_pin(e_off)
-	e_off.w_external_prior = 0.0
-	var r_off: Dictionary = e_off.prepare_root_for_dump(board, -1)
-	var c_on: Array = r_on["cands"]
-	var c_off: Array = r_off["cands"]
-	var set_off := {}
-	for v in c_off:
-		set_off[int(v)] = true
-	var set_on := {}
-	for v in c_on:
-		set_on[int(v)] = true
-	var only_on := 0
-	for v in c_on:
-		if not set_off.has(int(v)):
-			only_on += 1
-	var only_off := 0
-	for v in c_off:
-		if not set_on.has(int(v)):
-			only_off += 1
-	# 内部名次变动：只在**候选集逐点相同**时才有意义。`_mix_external_prior()` 只原地改
-	# `scores`、`_prepare_root()` 之后不再排序 ⇒ 集合相同时两张 `priors` 的下标指向同一个点。
-	var ord_moved := -1
-	if only_on + only_off == 0:
-		var p_on: Array = r_on["priors"]
-		var p_off: Array = r_off["priors"]
-		if p_on.size() == p_off.size() and p_on.size() > 1:
-			var o_on: Array[int] = []
-			var o_off: Array[int] = []
-			for i in p_on.size():
-				o_on.append(i)
-				o_off.append(i)
-			o_on.sort_custom(func(a: int, b: int) -> bool: return p_on[a] > p_on[b])
-			o_off.sort_custom(func(a: int, b: int) -> bool: return p_off[a] > p_off[b])
-			ord_moved = 0
-			for i in o_on.size():
-				if o_on[i] != o_off[i]:
-					ord_moved += 1
-	var n_empty := 0
-	for v in board.keys():
-		if int(board[v]) == 0:
-			n_empty += 1
-	return {
-		"n_off": c_off.size(), "n_on": c_on.size(),
-		"only_on": only_on, "only_off": only_off,
-		"ord_moved": ord_moved,
-		"n_empty": n_empty,
-		"rw": int(e_off._effective_root_width(n_empty)),
-	}
-
-
-## 仪器：`--nnprobe=权重.json,golden.json`（2026-10-26）。
-##
-## 验三件事，缺一不可：
-##   ① `load_weights()` 收下这份权重（结构/维度/exportable 三道闸门都过）；
-##   ② **特征**对拍：引擎复算的特征 == 训练侧导出的 `X`；
-##   ③ **前向**对拍：引擎算出的分数 == 训练侧写进 golden 的 `scores`。
-##
-## ★ ③ 是换结构之后唯一有牙齿的判据。图网络的邻接聚合写错时，①②都可能通过
-##   （特征一样、权重形状也对），只有分数不同 —— 而分数不同不报错，
-##   在实战里只会表现成"引擎好像没变强"，那种错追不出来。
-## ★ 退出码：0 全绿 / 1 对拍不一致 / 2 权重加载失败。脚本里能直接判。
-## 自检（--valuetest）：价值网络 GDScript 侧 vs Python golden 的**两层**对拍（2026-11-07）。
-##
-## 【为什么必须有它】`nn_value.gd` 是 `nn_value.py::ValueGNN.forward` 的重写。重写就有分叉，
-##   而分叉**不会报错**：权重照样加载、数照样出，只是偏一个常数或倍数。
-##   本轮就真踩到一次同型分叉：核对脚本只喂了单向邻接边，期望值偏 **7~27 目**，
-##   而程序一声不响照样跑完（§70 判据不许重实现被测逻辑 / §138 两面各有一把刀）。
-##
-##   **两面刀**：
-##     ① 拓扑：`deg` / `d_rim` 与 golden 逐点一致。少了这一面，"特征对上了但盘缘定义不同"
-##        这种分叉会躲过前向对拍（两边都算错、错得一样，看不出来）。
-##     ② 前向：每个局面的预测与 golden 差 < `VALUE_TOL` 目。
-##   外加**耗时**读数（µs/次）——它决定"能不能在每次模拟的叶子上都跑一次"，
-##   是接进 `_playout()` 之前必须先量的数（`nn_value.py` 报告里点名要求先定这件事）。
-##
-## 【参照物为什么可信】golden 由 `nn/export_value_golden.py` 生成，那份脚本用**独立实现**
-##   读同一份 `value_weights.json` 算前向，并已与 torch 原模型 `state.pt` 双向核对
-##   （24 个局面最大绝对差 1.5e-5）⇒ 不是"用被测物验被测物"（§110）。
 const VALUE_TOL := 0.05
 
 func _value_test(arg: String) -> void:
@@ -15418,52 +15302,6 @@ func _value_test(arg: String) -> void:
 		get_tree().quit(1)
 
 
-func _nn_probe(arg: String) -> void:
-	var parts := arg.split(",")
-	if parts.size() < 2:
-		print("[nnprobe] ✗ 用法：--nnprobe=权重.json,golden.json")
-		get_tree().quit(2)
-		return
-	var wpath := parts[0].strip_edges()
-	var gpath := parts[1].strip_edges()
-	var nn := NNScore.new()
-	nn.setup(adjacency)
-	if not nn.load_weights(wpath):
-		print("[nnprobe] ✗ 权重加载失败：%s" % wpath)
-		print("[nnprobe] 结论：失败 ✗")
-		get_tree().quit(2)
-		return
-	# 参数个数（只打印，不同结构不可比 —— 用来确认"加载的确实是那份权重"）
-	var nparam := 0
-	if nn.arch == "mlp":
-		for L in nn.layers:
-			var W: Array = (L as Dictionary)["W"]
-			if W.size() > 0:
-				nparam += W.size() * ((W[0] as Array).size() + 1)
-	else:
-		for L2 in ([nn.g_enc] + nn.g_msg + nn.g_upd + [nn.g_out]):
-			var W2: Array = (L2 as Dictionary)["W"]
-			for row in W2:
-				nparam += (row as PackedFloat32Array).size() + 1
-	print("[nnprobe] ① 加载 ✓：arch=%s feat_dim=%d%s 参数≈%d" % [
-		nn.arch, nn.feat_dim,
-		" h=%d 层=%d" % [nn.g_h, nn.g_msg.size()] if nn.arch == "gnn" else "",
-		nparam])
-	# ②③ 对拍
-	var bad := nn.check_golden(gpath)
-	# 计时：空盘是候选最多的情形（120 个空点）⇒ 这是每手耗时的**上界**
-	var bd := {}
-	for v in nn.n:
-		bd[v] = 0
-	var t0 := Time.get_ticks_usec()
-	var reps := 10
-	for _i in reps:
-		nn.score_points(bd, 1, 0, -1)
-	var ms := (Time.get_ticks_usec() - t0) / 1000 / reps
-	print("[nnprobe] ④ 空盘计时 %d ms/手（%d 次平均，候选 %d 个；预算 200ms）"
-		% [ms, reps, nn.n])
-	print("[nnprobe] 结论：%s" % ("通过 ✓" if bad == 0 else "失败 ✗"))
-	get_tree().quit(0 if bad == 0 else 1)
 
 
 func _tgn_smoke_test() -> void:
@@ -15528,412 +15366,6 @@ func _tgn_smoke_test() -> void:
 	get_tree().quit()
 
 
-func _yema_smoke_test() -> void:
-	var bad := _yema_bad
-	# ---- ① 接入面 ----
-	if ai_yema == null:
-		print("[yematest] ✗ ai_yema 为 null —— `yema_play_mode` 没生效（接入断了）")
-		print("[yematest] 结论：失败 ✗")
-		get_tree().quit()
-		return
-	if not yema_play_mode:
-		bad.append("yema_play_mode=false 但 ai_yema 非空（状态不一致）")
-	if ai_yema.n != adjacency.size():
-		bad.append("n=%d ≠ 邻接表 %d" % [ai_yema.n, adjacency.size()])
-	# ★ 权重真的加载了才算"野马"。`allow_fallback_to_panshi` 默认 false ⇒ 加载失败时
-	#   `choose_move` 会返回 -1，但**自检要比那更早报**：否则读日志的人只看到"引擎返回 -1"，
-	#   要追三层才知道是权重没进包。
-	if not ai_yema.nn_ready:
-		bad.append("nn_ready=false（%s）" % ai_yema.weights_path)
-	print("[yematest] ① 盘：n=%d 权重=%s 参数=%s" % [
-		ai_yema.n, "✓已加载" if ai_yema.nn_ready else "✗未加载（" + ai_yema.nn_error + "）",
-		"pw=%d/ms=%d" % [YEMA_TEST_PW, YEMA_TEST_MS]])
-
-	# ---- 固定局面 ----
-	_yema_boards.clear()
-	for off in [0, 1, 2]:
-		_yema_boards.append(_yema_lay_board(off))
-	var stones0 := 0
-	for v in _yema_boards[0].keys():
-		if int(_yema_boards[0][v]) != 0:
-			stones0 += 1
-	print("[yematest] ② 固定局面 %d 个（局面0 有 %d 子 / 共 %d 点）" % [
-		_yema_boards.size(), stones0, adjacency.size()])
-
-	# ---- ③ 关态逐位等价磐石（A/B 的基线；破了则所有对比结论作废）----
-	# ★ 参照物必须是**另一个独立实例**（`AIEngine`），不能是 `ai_yema.inner` 自己
-	#   （§110：参照物与被测物不许退化成同一对象 ⇒ 会恒绿）。
-	var e_ref := AIEngine.new()
-	e_ref.setup(adjacency, AI_COLOR, 20261023)
-	_yema_pin(e_ref)
-	var e_off := YemaAI.new()
-	e_off.setup(adjacency, AI_COLOR, 20261023)
-	e_off.nn_enabled = false
-	e_off.threads = 1
-	e_off.time_budget_ms = YEMA_TEST_MS
-	e_off.root_width = 12
-	e_off._apply_search_params()          # 上面两个赋值在 setup() 之后 ⇒ 重放一次
-	e_off.inner.max_playouts = YEMA_TEST_PW
-	var eq_bad: Array[String] = []
-	var steps_done := 0
-	for bi in _yema_boards.size():
-		var b_a: Dictionary = _yema_boards[bi].duplicate()
-		var b_b: Dictionary = _yema_boards[bi].duplicate()
-		var mover: int = AI_COLOR
-		for step in 3:
-			var m_a: int = e_ref.choose_move(b_a, -1, mover)
-			var m_b: int = e_off.choose_move(b_b, -1, mover)
-			steps_done += 1
-			if m_a != m_b:
-				eq_bad.append("局面%d 第%d手 磐石=%d 关态=%d" % [bi, step + 1, m_a, m_b])
-				break
-			if m_a >= 0 and m_a < e_ref.n:
-				b_a[m_a] = mover
-				b_b[m_b] = mover
-			mover = 3 - mover
-	# ★ 存在性判据（§96）：关态分支**真的跑到了**。`fallback_calls == 0` ⇒ 探针没被触发，
-	#   "逐手一致"就只是"两个磐石都一样"这种废话 ⇒ 必须报红，不许当通过。
-	if e_off.fallback_calls == 0:
-		eq_bad.append("fallback_calls=0 ⇒ 关态分支没跑到（本条判据无效）")
-	if e_off.prior_calls != 0:
-		eq_bad.append("关态 prior_calls=%d（应为 0：关态不许算网络）" % e_off.prior_calls)
-	for s in eq_bad:
-		bad.append("③ " + s)
-	print("[yematest] ③ 关态逐手等价磐石：比对 %d 手 · 关态分支命中 %d 次 · 异常 %d 处%s" % [
-		steps_done, e_off.fallback_calls, eq_bad.size(),
-		"" if eq_bad.is_empty() else " " + str(eq_bad)])
-
-	# ---- ④⑤ 开态：先验进根层了吗 / 真的推翻了磐石排序吗 ----
-	_yema_nn = YemaAI.new()
-	_yema_nn.setup(adjacency, AI_COLOR, 20261023)
-	_yema_nn.threads = 1
-	_yema_nn.time_budget_ms = YEMA_TEST_MS
-	_yema_nn.root_width = 12
-	_yema_nn._apply_search_params()
-	_yema_nn.inner.max_playouts = YEMA_TEST_PW
-	var mix_max := 0
-	var moved_cnt := 0
-	var is_net_cnt := 0
-	var agree_cnt := 0
-	var odiff_min := 1 << 30
-	var odiff_txt: Array[String] = []
-	var mix_w := -1.0
-	var rank_txt: Array[String] = []
-	var priors_ms: Array[int] = []
-	var nn_bad: Array[String] = []
-	var cross_bad: Array[String] = []
-	for bi in _yema_boards.size():
-		var b_n: Dictionary = _yema_boards[bi].duplicate()
-		var mv_n: int = _yema_nn.choose_move(b_n, -1, AI_COLOR)
-		mix_max = maxi(mix_max, _yema_nn.inner.ext_prior_last_mix)
-		if _yema_nn.inner.ext_prior_last_top1_moved == 1:
-			moved_cnt += 1
-			rank_txt.append("局面%d→磐石原第%d" % [bi, _yema_nn.inner.ext_prior_last_top1_rank + 1])
-		if _yema_nn.inner.ext_prior_last_top1_is_net == 1:
-			is_net_cnt += 1
-		if _yema_nn.inner.ext_prior_last_top1_agree == 1:
-			agree_cnt += 1
-		var od: int = _yema_nn.inner.ext_prior_last_order_diff
-		odiff_min = mini(odiff_min, od)
-		odiff_txt.append(str(od))
-		mix_w = maxf(mix_w, _yema_nn.inner.ext_prior_last_w)
-		priors_ms.append(_yema_nn.last_priors_ms)
-		# ⑥ 跨引擎合法性：野马选的点，游戏侧真源必须也判能落
-		#   （两份规则分叉的症状同样是静默的：`_apply_ai_move()` 拿到非法点什么都不做，
-		#     玩家看到的是"AI 卡住不动"，而引擎自己的自测全绿。）
-		if mv_n >= 0:
-			var n_all: int = adjacency.size()
-			var board_bak: Dictionary = board.duplicate()
-			var ko_bak: int = ko_point
-			for i in n_all:
-				board[i] = int(b_n.get(i, 0))
-			ko_point = -1
-			var ok_cross: bool = can_place_at(mv_n, AI_COLOR)
-			for i in n_all:
-				board[i] = int(board_bak.get(i, 0))
-			ko_point = ko_bak
-			if not ok_cross:
-				cross_bad.append("局面%d 选点 %d 游戏侧判非法（两份规则已分叉）" % [bi, mv_n])
-	if _yema_nn.prior_calls != _yema_boards.size():
-		nn_bad.append("prior_calls=%d ≠ 局面数 %d（有局面没注入先验）" % [
-			_yema_nn.prior_calls, _yema_boards.size()])
-	if mix_max <= 0:
-		nn_bad.append("ext_prior_last_mix 恒 0 ⇒ 先验没进根层（钩子没跑，或被剪枝吃掉了）")
-	# ★★ ⑤ 的红条件**不再是** "首选必须换人"（2026-10-24 改，原写法会误杀正品）：
-	#   本工程的训练标签就是**教师（`AIEngine`）自己的选点**（`--aigraph` 的 `GNN,L,`
-	#   行 `teacher_v`）⇒ 网络是磐石的学生 ⇒ 与磐石**首选一致恰恰是学得好**。
-	#   换成 v2 权重后实测 0/3（v1 时是 3/3），而 ⑥b 同一批局面"换进/换出 9 个"、
-	#   ⑥c 跨度 11.3454 > v1 的 9.5387 ⇒ 不是退化，是**判据口径错**（§71）。
-	#   改量两个**方向无关**的量（§101 多面拆条）：
-	#     ⑤a `order_diff > 0`：混合后排序必须真的动过（0 = 装了等于没装）
-	#     ⑤b `w≥1` 时首选必须 = 网络首选：满权时混合结果必须**完全忠于网络**
-	#        （`scores` 没写回 / `w` 没生效 / 排序口径被改坏，三种静默故障都会踩这条）
-	if odiff_min <= 0:
-		nn_bad.append("开态混合后排序与磐石逐位相同（各局面变动 %s 点）⇒ 网络对排序无影响（装了等于没装）" % str(odiff_txt))
-	# ★ ⑤b 的**有效分母** = "网络首选与磐石首选不同"的局面数，必须先算再断言（§106）：
-	#   本批 3 个固定局面上两者 3/3 全一致 ⇒ 分母 0 ⇒ 这条**一次都没测到**，不许当通过。
-	var disagree_cnt: int = _yema_boards.size() - agree_cnt
-	if mix_w >= 0.999 and disagree_cnt > 0 and is_net_cnt < _yema_boards.size():
-		nn_bad.append("w=%.2f 但混合后首选只在 %d/%d 个局面 = 网络首选 ⇒ scores 没写回 / 排序口径坏了" % [
-			mix_w, is_net_cnt, _yema_boards.size()])
-	var worst_ms := 0
-	for x in priors_ms:
-		worst_ms = maxi(worst_ms, x)
-	if worst_ms > 200:
-		nn_bad.append("先验耗时 %dms > 200ms（本轮预算被吃掉）" % worst_ms)
-	for s in nn_bad:
-		bad.append("④ " + s)
-	# ★ 这条与 ④ 分开计（§101：多面须拆条）：④ 量"先验进没进根层"，⑤ 量"进得多深"。
-	for s in cross_bad:
-		bad.append("⑥ " + s)
-	print("[yematest] ④ 开态先验：prior_calls=%d · 根层混合候选最多 %d 个 · 先验耗时 %s ms" % [
-		_yema_nn.prior_calls, mix_max, str(priors_ms)])
-	print("[yematest] ⑤ 开态排序受先验影响：排序变动 %s 点（min %d）· 首选=网络首选 %d/%d · w=%.2f · 首选换人 %d/%d%s" % [
-		str(odiff_txt), odiff_min, is_net_cnt, _yema_boards.size(), mix_w,
-		moved_cnt, _yema_boards.size(),
-		"" if rank_txt.is_empty() else " " + str(rank_txt)])
-	print("[yematest] ⑤b 有效分母：网络与磐石首选一致的局面上 %d/%d ⇒ ⑤b 实测分母 %d%s" % [
-		agree_cnt, _yema_boards.size(), disagree_cnt,
-		"（**0 ⇒ 本条本批无分辨力**，不是通过）" if disagree_cnt == 0 else ""])
-	if moved_cnt == 0:
-		# ★ 不是红：如实说明"为什么一次都没换人"，免得下一个人重新怀疑一遍。
-		print("[yematest] ⑤ 说明：本批局面里网络与磐石**首选完全一致** —— 训练标签即教师选点（网络是磐石的学生），一致属正常。影响力看上面的排序变动点数。")
-	print("[yematest] ⑥ 跨引擎合法性：异常 %d 处%s" % [
-		cross_bad.size(), "" if cross_bad.is_empty() else " " + str(cross_bad)])
-
-	# ---- ⑥b 钩子位置：两档混合模式**各验一遍**"网络到底该不该换候选集" ----
-	# ★★ 2026-11-06 重写（原来是一条单向断言："网络必须能改变候选集"）。
-	#   为什么改：那条断言建立在"网络影响候选集 = 好事"的假设上，而 `--yemaduel` 实测
-	#   （170 格 / pw=100 / 换色）把这个假设推翻了 ——
-	#     · 剪枝前混合：w=0.1 / 0.3 / 0.5 / 1.0 ⇒ 12.5% / 12.5% / 6.3% / 0%（对纯磐石）
-	#     · 剪枝后混合：w=0.3 ⇒ **31.3%**（两批合并 32 局 28.1%）
-	#   而 `w=0` 阴性对照 7:9（z=−0.50，未定）⇒ 仪器无偏。
-	#   ⇒ **换候选集是伤害的来源，不是"能力"**；默认已改成 `nn_after_prune = true`。
-	#   新判据**两档都量、各自断言自己的语义**（只验一种等于没验另一种，§143）：
-	#     · 剪枝前模式：候选集**必须不同**（否则钩子被挪到剪枝后 ⇒ 静默失效，老事故）；
-	#     · 剪枝后模式：候选集**必须完全相同**（否则"只重排内部"没生效）
-	#                   且内部名次**必须**变（否则等于没接上）。
-	#   两档共用一条元断言：关先验的候选集必须**真的被裁剪过**（候选集 < 空点数），
-	#   否则"集合相同/不同"都是废话（§106 有效分母）。
-	var b9: Dictionary = _yema_boards[0].duplicate()
-	var st9 := 0
-	for v in b9.keys():
-		if int(b9[v]) != 0:
-			st9 += 1
-	var pri9: PackedFloat32Array = _yema_nn.nn.score_points(b9, AI_COLOR, st9, -1)
-	var mode_after: bool = _yema_nn.nn_after_prune
-	# 两种模式**都量**：`nn_after_prune` 是 @export，翻一下就走到另一条分支 ⇒
-	# 只验当前默认那一档 = 另一档完全没验（§143）。
-	# `mode_after` 只用于在报告里标"当前生效的是哪一档"，不参与判绿。
-	var pa: Dictionary = _yema_hook_probe(b9, pri9, true)
-	var pb: Dictionary = _yema_hook_probe(b9, pri9, false)
-	var probes: Array = [["剪枝后", pa], ["剪枝前", pb]]
-	var pos_bad: Array[String] = []
-	# ---- 元断言：剪枝必须**真的裁过**，否则"集合相同/不同"全是废话（§106）----
-	# ★★ 2026-11-06 第一版写的是 `c_off.size() >= root_width` ⇒ **误红**：
-	#   `root_width` 是**上限**，72 个空点裁到恰好 12 个（= 上限）正是它正常工作的样子，
-	#   判据却把"剪枝完好"读成"剪枝没生效"（§71 判据与数据矛盾先疑判据）。
-	#   正确分母是**空点数**：候选集等于空点集才算一点没裁；上限由
-	#   `_effective_root_width()` 现算，不抄它的算式（§70）。
-	var res: Array[bool] = []
-	for pr in probes:
-		var nm: String = pr[0]
-		var d: Dictionary = pr[1]
-		var n_off: int = int(d["n_off"])
-		var n_empty: int = int(d["n_empty"])
-		var rw: int = int(d["rw"])
-		var ok := true
-		if n_off >= n_empty:
-			pos_bad.append("%s：关先验候选集 %d 个 = 空点 %d 个 ⇒ 剪枝一点没裁，本条无分辨力"
-				% [nm, n_off, n_empty])
-			ok = false
-		elif n_off > rw:
-			pos_bad.append("%s：候选集 %d 个 > 根宽上限 %d ⇒ 剪枝没按上限收" % [nm, n_off, rw])
-			ok = false
-		res.append(ok)
-	# ---- 剪枝后：候选集必须**完全相同**，且内部名次**必须**变 ----
-	# 集合变了 ⇒ 混合没被推迟到剪枝之后（开关接错）；
-	# 名次没变 ⇒ 网络等于没接上（老事故：以为在下野马，其实在下磐石）。
-	if res[0]:
-		if int(pa["only_on"]) + int(pa["only_off"]) != 0:
-			pos_bad.append("剪枝后模式却换掉了候选集（换进 %d / 换出 %d）⇒ 混合没被推迟到剪枝之后"
-				% [pa["only_on"], pa["only_off"]])
-		elif int(pa["ord_moved"]) <= 0:
-			pos_bad.append("剪枝后模式候选集没变、内部顺序也没变 ⇒ 网络等于没接上")
-	# ---- 剪枝前：候选集**必须不同**（否则钩子被挪到剪枝后 ⇒ 静默失效）----
-	if res[1]:
-		if int(pb["only_on"]) + int(pb["only_off"]) == 0:
-			pos_bad.append("剪枝前模式候选集**完全相同**（%d 个）⇒ 钩子被放到剪枝之后了"
-				% int(pb["n_on"]))
-	for s in pos_bad:
-		bad.append("⑥b " + s)
-	print("[yematest] ⑥b 钩子位置：当前模式=%s" % ["剪枝后" if mode_after else "剪枝前"])
-	for pr in probes:
-		var d2: Dictionary = pr[1]
-		print("[yematest]       %s · 候选集 %d → %d · 网络换进 %d/换出 %d · 内部名次变动 %s" % [
-			pr[0], d2["n_off"], d2["n_on"], d2["only_on"], d2["only_off"],
-			"n/a（集合换了人、下标不对齐）" if int(d2["ord_moved"]) < 0 else str(d2["ord_moved"])])
-	if not pos_bad.is_empty():
-		print("[yematest]       ✗ %s" % str(pos_bad))
-
-	# ---- ⑥c 网络输出必须是**非常数**（输入层的元判据）----
-	# ★ 为什么单列：若权重全零 / 特征归一化常数被改坏 / 加载到别的 arch，`ext_prior` 会退化成
-	#   常数。此时 ④（混合发生了）、⑥b（候选集变了 —— 全平手时排序的不稳定足以让集合抖动）、
-	#   ⑤（根层首选变了）**都可能照样绿**，而"网络其实一个字的判断都没提供"不会被打印出来。
-	#   判据只看极差：常数 ⇒ 直接报红（§106「有效分母=0 须报红」的同族）。
-	# ⚠️ 量的是 `inner.ext_prior`（引擎**真正拿到**的那份），不是自检自己算的另一份
-	#   —— 否则砍 YemaAI 的注入代码时它不会红（两边不是同一个对象，§110）。
-	# ★★ 哨兵必须排除在跨度之外：`score_points()` 对**非空点 / 劫点**填 `-1.0e9`
-	#   （见该函数的 `out.fill(-1.0e9)`）。把它们算进来，跨度恒 ≥ 1e9 ⇒ 网络真的退化成
-	#   常数（真实候选分数全 0）时极差照样 1e9 ⇒ 这条判据**恒绿**。
-	#   本轮实测踩到：第一版打印的跨度是 1000000007.7596，而真实候选的跨度只有约 3。
-	var pv: PackedFloat32Array = _yema_nn.inner.ext_prior
-	var p_lo := 1e30
-	var p_hi := -1e30
-	var p_live := 0
-	for x in pv:
-		if x <= -1.0e8:
-			continue                      # 哨兵：非空点 / 劫点
-		p_live += 1
-		p_lo = minf(p_lo, x)
-		p_hi = maxf(p_hi, x)
-	var span_ok: bool = pv.size() == adjacency.size() and p_live > 0 and (p_hi - p_lo) > 1e-6
-	if pv.size() != adjacency.size():
-		bad.append("⑥c 注入的 ext_prior 长度 %d ≠ n %d" % [pv.size(), adjacency.size()])
-	elif p_live == 0:
-		bad.append("⑥c 没有任何非哨兵点（有效分母 0）⇒ 本条无分辨力")
-	elif not span_ok:
-		bad.append("⑥c 网络输出退化成常数（非哨兵极差 %.9f）⇒ 权重/特征坏了，等于没接" % (p_hi - p_lo))
-	print("[yematest] ⑥c 网络输出：非哨兵 %d 点 · 跨度 %.4f（%.4f ~ %.4f）· 哨兵 %d 个%s" % [
-		p_live, p_hi - p_lo, p_lo, p_hi, pv.size() - p_live, "" if span_ok else " ✗ 常数！"])
-
-	# ---- ⑦ 特征对拍（引擎侧 vs 训练脚本导出的**两档** golden）----
-	# 这一条是"接入前必跑一次"的那条 —— 特征是训练与推理之间唯一可能悄悄分叉的地方
-	# （改动 `_feat_at()` 的归一化常数、或换 `norm` 口径，都会让权重彻底失效而**不报错**）。
-	# ★★ 为什么必须**两份**：`_feat_at()` 现在有 v1(17 维) / v2(25 维) 两条口径，按权重的
-	#   `feat_dim` 二选一。只验 v2 ⇒ 线上仍在用的 v1 权重那条分支变成"没人看"的死代码
-	#   （§138：没有对照组就不知道它坏没坏）。两份 golden 各自声明 `feat_version`，
-	#   `check_golden()` 按声明选口径 ⇒ 两条分支各有一把刀。
-	# ★ 顺手把两份耗时打出来：v2 多一次整盘 `_group_info()` + 每点结构量。两份 golden
-	#   的局面数与点数**完全相同**，所以这两个数可以直接当"v2 比 v1 慢多少倍"读。
-	var gfiles: Array = ["res://ai/yema_golden.json", "res://ai/yema_golden_v1.json"]
-	for gp in gfiles:
-		if not FileAccess.file_exists(gp):
-			# ★ §96：没跑不许长得像通过 —— 缺失本身报红（少一份 = 少一条分支的守卫）
-			print("[yematest] ⑦ 特征对拍 ✗ %s：**未跑**（文件不存在）" % gp)
-			bad.append("⑦ %s 不存在 ⇒ 该口径的特征分叉无法发现" % gp)
-			continue
-		var t_g0: int = Time.get_ticks_usec()
-		var gbad: int = _yema_nn.nn.check_golden(gp)
-		var gdt: float = float(Time.get_ticks_usec() - t_g0) / 1000.0
-		var gwhy := ""
-		if gbad == -1:
-			gwhy = "（文件读不了 / 不是 JSON）"
-		elif gbad == -2:
-			gwhy = "（有效分母 0：golden 的盘型与这张盘点数不符 ⇒ 本条无分辨力）"
-		elif gbad > 0:
-			gwhy = "（改动特征口径会让权重失效且不报错）"
-		if gbad != 0:
-			bad.append("⑦ 特征对拍 %s 失败 %d 条%s" % [gp, gbad, gwhy])
-		print("[yematest] ⑦ 特征对拍 %s %s：不一致 %d 条 · 检查 %d 点 · 耗时 %.1f ms%s" % [
-			"✓" if gbad == 0 else "✗", gp, gbad,
-			_yema_nn.nn.golden_checked, gdt, gwhy])
-
-	# ---- ⑦b v1/v2 特征耗时对照（同一局面、同一条 `_feat_at()`）----
-	# ★ 为什么必须单列：`④` 测的是**当前权重那一条口径**，而线上权重是 v1
-	#   ⇒ 换成 v2 权重之前，v2 的耗时**根本不会被 ④ 摸到**（先验预算 200 ms 是硬约束：
-	#   `ai_engine.gd` 的 `time_budget_ms`）。加 8 维结构特征后必须知道它涨到多少。
-	# ★ 判据为什么是**比值**：绝对毫秒随机器变，而"v2 / v1 的倍数"能直接咬住一种静默坏法
-	#   —— 把 `_group_info()` 挪进**逐点循环**（O(n+E) 变成 O(n×(n+E))）。那种改法在功能上
-	#   **完全正确**（⑦ 的 golden 对拍照样 0 条不一致），只是慢几十倍，而且日志一片绿。
-	# ★ 阈值为什么是 **10×**（不是 3×）：实测正品就是 2.9×（v1 0.27ms / v2 0.78ms），
-	#   阈值贴着实测值写会变成"随机器抖动随机报红"的假牙（§121 哑刀第三种形态）。
-	#   而真正要咬的坏法是 ~120×（每个候选各跑一次 O(n+E)）⇒ 10× 离两边都远，留足余量。
-	var f_v1: float = _yema_feat_cost_ms(_yema_boards[0], 1, 12)
-	var f_v2: float = _yema_feat_cost_ms(_yema_boards[0], 2, 12)
-	var f_ratio: float = f_v2 / maxf(f_v1, 0.001)
-	var f_ok: bool = f_ratio <= 10.0 and f_v2 <= 60.0
-	if not f_ok:
-		bad.append("⑦b 整盘特征耗时 v1=%.2fms v2=%.2fms（%.2f×）⇒ %s" % [
-			f_v1, f_v2, f_ratio,
-			"多半把 _group_info() 挪进了逐点循环（功能对但慢几十倍）" if f_ratio > 10.0
-			else "v2 整盘特征已吃掉先验预算的一大半（>60ms / 200ms）"])
-	print("[yematest] ⑦b 整盘特征耗时 %s：v1 %.2f ms → v2 %.2f ms（%.2f×，先验预算 200 ms）" % [
-		"✓" if f_ok else "✗", f_v1, f_v2, f_ratio])
-
-	# ---- ⑧ 异步路径（对局走的就是它）----
-	# 不能在这里 await：`_ready` 一旦变成协程，启动横幅与全部分派都会变成"恢复后才跑"的
-	# 代码（本工程有 S103 那条前科）⇒ 用 call_deferred 把它推到下一帧独立跑。
-	_yema_async_probe.call_deferred()
-
-
-## ⑦b 用：测"整盘特征"耗时（ms/次），被测物 = `NNScore.compute_feats()` 本体。
-##
-## ★★ 为什么调 `compute_feats()` 而不是自己写一遍"先算 grp 再逐点"的循环：
-##   那样写等于判据自己重实现被测逻辑 —— 把 `score_points()` 里的 `_group_info()`
-##   **挪进逐点循环**时，我这个循环照样算得快、判据照样绿（§70 的形态）。
-##   抽成 `compute_feats()` 之后，`score_points()` 与这条判据是**同一个函数**，
-##   坏在哪边都跑不掉。
-## ★ 不跑 `_forward()`：这条要在 v1/v2 **两条口径**上各量一次，而当前加载的权重可能
-##   只匹配其中一条（权重 17 列 / 特征 25 维）⇒ 硬跑前向会 `row[j]` 越界。
-##   `_forward()` 与特征口径无关（工作量 = 点数 × 层宽），省掉它不影响比值。
-func _yema_feat_cost_ms(board_dict: Dictionary, version: int, reps: int) -> float:
-	var nn: NNScore = _yema_nn.nn
-	var r: int = maxi(reps, 1)
-	var t0: int = Time.get_ticks_usec()
-	for _rep in r:
-		nn.compute_feats(board_dict, AI_COLOR, 0, -1, version)
-	return float(Time.get_ticks_usec() - t0) / 1000.0 / float(r)
-
-
-## ⑧ 异步路径专项：`choose_move_async()` 里先验必须在 `await` **之前**注入。
-##
-## ★ 判据为什么是 `ext_prior_last_mix > 0`：`_prepare_prior()` 若被挪到
-##   `await inner.choose_move_async(...)` **之后**，本手搜索时 `inner.ext_prior` 还是空的
-##   ⇒ `_prepare_root()` 的条件不成立 ⇒ `ext_prior_last_mix == 0`。而**同步路径（④⑤）
-##   会照样全绿** —— 两面各自独立，只有这一条能红。
-##   ⚠️ Godot 4.7 编译器禁止"调用协程不带 await"（实测 Parse Error:
-##      `Function "_f()" is a coroutine, so it must be called with "await"`），
-##      所以拿不到"调用前后 prior_calls 有没有涨"那种时序探针 ⇒ 改用上面这个间接量。
-func _yema_async_probe() -> void:
-	if _yema_nn == null or _yema_boards.is_empty():
-		_yema_bad.append("⑧ 前置状态缺失（同步段没跑到开态实例）")
-		_finish_yema_test()
-		return
-	# ★★ 必须用**全新实例**，不能复用 `_yema_nn`。
-	#   实测证据（刀 2）：第一版就是复用 —— 于是把 `_prepare_prior()` 挪到 `await` **之后**
-	#   之后，本手搜索仍然读到 `_yema_nn.inner.ext_prior` 里**上一手（同步段第 3 手）残留**的
-	#   先验（`size()==n` 且 `w==1` 两个条件都还成立）⇒ `ext_prior_last_mix` 照样 = 72
-	#   ⇒ **本条恒绿，刀砍不动**。这正是 §110：判据的参照物不能与被测物共用
-	#   "已经有值"的状态。换一个从没注入过先验的实例，空 `ext_prior` 才是有分辨力的起点。
-	var e_async := YemaAI.new()
-	e_async.setup(adjacency, AI_COLOR, 20261023)
-	e_async.threads = 1
-	e_async.time_budget_ms = YEMA_TEST_MS
-	e_async.root_width = 12
-	e_async._apply_search_params()
-	e_async.inner.max_playouts = YEMA_TEST_PW
-	var async_bad: Array[String] = []
-	var mv_async: int = await e_async.choose_move_async(
-		_yema_boards[0].duplicate(), -1, AI_COLOR)
-	if e_async.inner.ext_prior_last_mix <= 0:
-		async_bad.append("异步首手 ext_prior_last_mix=0 ⇒ 先验没在 await 之前注入"
-			+ "（本手搜索用的是空的 ext_prior）")
-	if mv_async < -1 or mv_async >= adjacency.size():
-		async_bad.append("异步返回 %d（越界）" % mv_async)
-	for s in async_bad:
-		_yema_bad.append("⑧ " + s)
-	print("[yematest] ⑧ 异步路径（全新实例首手）：mv=%d · 根层混合 %d 个 · prior_calls=%d%s → %s" % [
-		mv_async, e_async.inner.ext_prior_last_mix, e_async.prior_calls,
-		"" if async_bad.is_empty() else " · " + str(async_bad),
-		"✓" if async_bad.is_empty() else "✗"])
-	_finish_yema_test()
-
-
-func _finish_yema_test() -> void:
-	print("[yematest] 结论：%s %s" % [
-		"通过 ✓" if _yema_bad.is_empty() else "失败 ✗", str(_yema_bad)])
-	get_tree().quit()
 
 
 func _start_ai_turn():
@@ -15984,16 +15416,10 @@ func _start_ai_turn():
 	# ★ 2026-10-22：流水档走 `ai_liushui`（渗流引擎），其余走生产引擎。
 	#   两者的 `choose_move_async` **签名/语义/MCTS 作废机制完全相同**（都是快照 + 后台线程 +
 	#   `gen != _ai_gen` 作废），所以下面的收尾代码一行都不用分叉。
-	# ★ 2026-10-23：野马档走 `ai_yema`（神经网络先验 + 内部磐石搜索）。它**也**满足上面那条
-	#   "签名/语义/作废机制完全相同"——`YemaAI.choose_move_async` 只是先同步算一次网络先验
-	#   （3~8ms，在主线程，比 200ms 的搜索短一个量级），再 `await` 内部磐石的同名方法。
-	#   所以收尾代码同样不分叉。
 	# ★ 2026-12-01 天工档：`TGNAI.choose_move_async` 同样满足"签名/语义/作废机制"——
 	#   它只做一次前向（2~3 s，放 WorkerThreadPool），收尾代码照样不分叉。
 	if tgn_play_mode:
 		move_id = await ai_tgn.choose_move_async(board, ko_point, AI_COLOR)
-	elif yema_play_mode:
-		move_id = await ai_yema.choose_move_async(board, ko_point, AI_COLOR)
 	elif liushui_play_mode:
 		move_id = await ai_liushui.choose_move_async(board, ko_point, AI_COLOR)
 	else:
@@ -16004,9 +15430,96 @@ func _start_ai_turn():
 		_update_hud()
 		return
 
+	# ★★ 教程关：AI 的应手被夹在目标块附近的局部里（理由见 `_eg_clamp_ai_move()`）。
+	move_id = _eg_clamp_ai_move(move_id)
 	_apply_ai_move(move_id)
 	is_ai_thinking = false
 	_update_hud()
+
+
+## 教程关的 AI 只许在**目标块附近**应手（2026-12-12）。
+##
+## ★ 为什么需要这道闸（实测）：死活题的守方一旦逃向全局，目标块就并进更大的块 ——
+##   题目从"杀掉这三颗"变成"追杀一条龙"，30 手内基本杀不掉（探针里 AI 两应手就逃出
+##   包围圈，玩家的气位表直接空了）。教程关要的是"对手会还手"，不是"对手能跑"。
+## ★ 越界时的替代手不是随便下：在目标块 2 圈内的空点里挑**空邻居最多**的一手
+##   （守方视角的延气），这样它至少是在挣扎，看起来仍然像在下棋。
+## ★ 只在**教程关且非严格**时生效：普通死活题 / 人机对局 / 严格关（不应手）一律不动。
+func _eg_clamp_ai_move(mv: int) -> int:
+	if not _eg_tutorial or _eg_strict or _endgame.is_empty():
+		return mv
+	var zone: Dictionary = _eg_zone(2)
+	var own_libs0: Dictionary = {}
+	for t in _eg_target_liberties():
+		own_libs0[int(t)] = true
+	# ★ 引擎给的点即使在局部内，只要它落在**目标块自己的气位**上也不收（见下面那段注释）。
+	if mv >= 0 and zone.has(mv) and not own_libs0.has(mv) \
+			and int(board.get(mv, Stone.EMPTY)) == Stone.EMPTY \
+			and not _eg_move_captures_black(mv):
+		return mv
+	var best: int = -1
+	var best_score: int = -1
+	# ★ 排除**目标块自己的气位**：往自己的气里填子是自堵（实测：AI 会挑这种点，因为
+	#   "空邻居最多"这个启发式正好指向气位）—— 它看起来像在还手，其实是在帮玩家提子。
+	var own_libs: Dictionary = {}
+	for t in _eg_target_liberties():
+		own_libs[int(t)] = true
+	for k in zone.keys():
+		var t: int = int(k)
+		if own_libs.has(t):
+			continue
+		if int(board.get(t, Stone.EMPTY)) != Stone.EMPTY:
+			continue
+		if not can_place_at(t, AI_COLOR):
+			continue
+		if _eg_move_captures_black(t):
+			continue
+		var score: int = 0
+		for nb in get_neighbors(t):
+			if int(board.get(int(nb), Stone.EMPTY)) == Stone.EMPTY:
+				score += 1
+		if score > best_score:
+			best_score = score
+			best = t
+	return best
+
+
+## 这一手会不会**提掉黑棋**。教程关的白方只该「往外逃」，不该反杀玩家。
+##
+## ★ 为什么必须排掉（2026-12-12 实测 eg_classic05）：白方延气时吃掉贴着白块的一颗黑子，
+##   于是**那颗黑子的位置变成了新的气**，而那个点对黑方是自杀点（点不进去）——
+##   题面看上去"白棋还有两口气"，实际玩家怎么收都收不动，AI 每手都能再找一口。
+##   第 5 关因此卡成死循环：玩家 B119 ✗ 一直重复到 8 回合上限，结算永不触发。
+## ★ 口径是"提不掉黑子"，不是"不许连"：白方连长自己提气照样允许（那才是这关要教的）。
+func _eg_move_captures_black(tile: int) -> bool:
+	for nb in get_neighbors(tile):
+		var n: int = int(nb)
+		if int(board.get(n, Stone.EMPTY)) != Stone.BLACK:
+			continue
+		if _libs_of_group_excluding(n, tile) <= 0:
+			return true
+	return false
+
+
+## 目标块扩 `depth` 圈的格集合（含目标块本身）。局部应手与编辑器的目标选择共用。
+func _eg_zone(depth: int) -> Dictionary:
+	var seen: Dictionary = {}
+	var frontier: Array = []
+	for t in (_endgame.get("target", []) as Array):
+		var tid: int = int(t)
+		if not seen.has(tid):
+			seen[tid] = true
+			frontier.append(tid)
+	for _d in depth:
+		var nxt: Array = []
+		for t in frontier:
+			for nb in get_neighbors(int(t)):
+				var n: int = int(nb)
+				if not seen.has(n):
+					seen[n] = true
+					nxt.append(n)
+		frontier = nxt
+	return seen
 
 
 # ⚰️ 2026-11-08 墓碑（名字不许回收）：这里原有「AI 思考提示 HUD」整块 ——
@@ -16034,10 +15547,16 @@ func _start_ai_turn():
 ## 题面重放。**唯一**开局入口（`_ready()` 在建盘/`reset_game()` 之后调）。
 func _endgame_setup() -> void:
 	if _endgame.is_empty():
+		# ★ 空题必须把两个开关都复位：自检收尾 / 编辑器退出都会把 `_endgame` 清空却不重跑
+		#   本函数，残留真值 ⇒ 之后所有点击被当成"不是急所"（棋盘整个点不动）或面板当关卡。
+		_eg_strict = false
+		_eg_tutorial = false
 		return
 	# ★ 严格与否**每题现取**：题库里既有教程关（strict）又有玩家自存的开放题，
 	#   同一次运行里两种都会开到 ⇒ 不能存在成员上不复位。
 	_eg_strict = bool(_endgame.get("strict", false))
+	# ★ 教程关身份与严格模式**解耦**（2026-12-12）：内建关默认是正常对局（白方 AI 应手）。
+	_eg_tutorial = bool(_endgame.get("builtin", false)) or bool(_endgame.get("tutorial", false))
 	_eg_armed = false
 	var moves: Array = _endgame.get("moves", []) as Array
 	# ★★ 静默重放：`_quiet_place` 让 `place_stone()` 不入悔棋栈、不记棋谱、不播动画、
@@ -16283,6 +15802,10 @@ func _endgame_finish() -> void:
 	var alive: int = _eg_target_alive()
 	var j: Dictionary = EndGame.judge(_endgame, alive, _eg_plies, true)
 	var win: bool = str(j["state"]) == "win"
+	# 教程关过关 ⇒ 记进度（《釉谱》按已通关数解锁章节）。
+	# ★ 跟着 `_eg_tutorial` 而不是 `_eg_strict`：内建关默认不是严格模式（2026-12-12）。
+	if _eg_tutorial and win:
+		GameConfig.mark_tutorial_cleared(str(_endgame.get("id", "")))
 	# 走既有的终局记账（与认输/面积终局**共用** `_record_finish()`）：死活的谱照样进棋谱库，
 	#   而且它是完整的（题面手顺已由 `_endgame_setup()` 灌进 `_record`）。
 	# ★ 这里刻意先把 reason 取成局部量再传：`struct_guard` 的 S43a 用**逐字子串**钉
@@ -16297,21 +15820,668 @@ func _endgame_finish() -> void:
 	#   再说一遍 —— 教程的收尾不是"你赢了"，而是"你刚才用的就是这一条"。
 	var concept: String = str(_endgame.get("concept", ""))
 	var teach: String = str(_endgame.get("teach", ""))
-	if _eg_strict:
+	if _eg_tutorial:
 		details.append("关卡：%s ｜ %s" % [str(_endgame.get("name", "")), EndGame.describe(_endgame)])
+		var ch: Dictionary = Lore.for_level(str(_endgame.get("id", "")))
+		if not ch.is_empty():
+			details.append("%s · 第 %d 章 %s" % [
+				Lore.TITLE, int(ch.get("no", 0)), str(ch.get("title", ""))])
 	else:
 		details.append("题目：%s" % EndGame.describe(_endgame))
 	details.append("结果：%s，已下 %d 手" % [
 		("目标已提净" if alive <= 0 else "目标剩余 %d 子" % alive), _eg_plies])
-	if _eg_strict and teach != "":
+	if _eg_tutorial and teach != "":
 		# ★ 口语、带署名：与聊天框里那两句同一个人说话（原来写「概念 · 气：...」像说明书）。
 		details.append("教练：%s" % teach)
 	var head: String = "死活题达成" if win else "死活题未达成"
-	if _eg_strict:
+	if _eg_tutorial:
 		head = ("过关 · %s" if win else "未过关 · %s") % (concept if concept != "" else "教程关")
 	_show_result_overlay(head, details)
 	_update_hud()
 	queue_redraw()
+
+
+# ====== 关卡编辑器（2026-12-12）======
+#
+# 用户口令「你来做一个关卡编辑器吧」。**复用真盘**，不另画一个棋盘：
+#   摆子走 `place_stone()` 真实路径（静默态）⇒ 编辑出的局面必然可重放，因为
+#   `_edit_moves` 就是"真的执行过的那串手顺"，不需要第二套"盘面 → 手顺"的推导
+#   （那条推导在提子 / 自杀 / 劫面前永远证不出来）。
+# 输出 = 题库格式的一道题（`EndGame.save()`）⇒ "自己出题"与"内置关卡"走同一条读取链。
+#
+# ⚠️ 编辑态下 `_endgame` **必须为空**：`place_stone()` 末尾会调 `_endgame_tick()`，
+#   非空时它会数手数、判死活、乃至结算（正在编辑的盘突然弹"未过关"）。
+
+func _edit_text_focus() -> bool:
+	var fo: Control = get_viewport().gui_get_focus_owner()
+	return fo is LineEdit or fo is TextEdit
+
+## 进入编辑器时的初始化：把来源题目的手顺 / 目标搬进编辑态，再建面板。
+func _edit_boot() -> void:
+	_eg_strict = false
+	_eg_tutorial = false
+	_endgame = {}
+	_edit_moves = []
+	_edit_target = []
+	for mv in (_edit_source.get("moves", []) as Array):
+		var d: Dictionary = mv as Dictionary
+		_edit_moves.append({
+			"ply": _edit_moves.size() + 1,
+			"tile": int(d.get("tile", -1)),
+			"color": EndGame.color_tag(EndGame.color_of(d.get("color", 1))),
+		})
+	for t in (_edit_source.get("target", []) as Array):
+		_edit_target.append(int(t))
+	_edit_brush = Stone.BLACK
+	_edit_reload()
+	_build_edit_panel()
+	print("[leveledit] 进入编辑器：%d 手 · 目标 %d 子（盘 %d 格）" % [
+		_edit_moves.size(), _edit_target.size(), tiles.size()])
+
+## 按 `_edit_moves` 从空盘重建（撤销 / 清空都走它）。**唯一**重建点。
+func _edit_reload() -> void:
+	reset_game(true)
+	var quiet_before: bool = _quiet_place
+	_quiet_place = true
+	for i in range(_edit_moves.size()):
+		var mv: Dictionary = _edit_moves[i]
+		var tile: int = int(mv.get("tile", -1))
+		var col: int = EndGame.color_of(mv.get("color", 1))
+		current_player = col
+		# 编辑不认打劫：一手一手摆子时被上一手的劫挡住只会让人莫名其妙。
+		ko_point = -1
+		if tile < 0:
+			passes += 1
+			current_player = Stone.WHITE if col == Stone.BLACK else Stone.BLACK
+			continue
+		if not place_stone(tile, false):
+			push_warning("[leveledit] 第 %d 手（tile=%d）重放失败" % [i + 1, tile])
+	_quiet_place = quiet_before
+	game_over = false
+	ko_point = -1
+	passes = 0
+	_eg_plies = 0
+	_eg_done = false
+	current_player = _edit_brush
+	_hover_tile = -1
+	_update_hud()
+	queue_redraw()
+	_edit_sync()
+
+## 左键落一手（画笔色）。**真实 `place_stone()`**（静默）⇒ 气 / 提子 / 自杀全由内核判。
+func _edit_place(tile: int) -> void:
+	if tile < 0 or tile >= tiles.size():
+		return
+	if int(board.get(tile, Stone.EMPTY)) != Stone.EMPTY:
+		_edit_note("这格已有子（右键可把这块设为目标）")
+		return
+	var quiet_before: bool = _quiet_place
+	_quiet_place = true
+	current_player = _edit_brush
+	ko_point = -1
+	var ok: bool = place_stone(tile, false)
+	_quiet_place = quiet_before
+	current_player = _edit_brush
+	if not ok:
+		_edit_note("这一手不合规则（自杀 / 全盘同形）")
+		return
+	_edit_moves.append({
+		"ply": _edit_moves.size() + 1,
+		"tile": tile,
+		"color": EndGame.color_tag(_edit_brush),
+	})
+	_edit_prune_target()
+	queue_redraw()
+	_edit_sync()
+
+## 目标块里被提掉的格子要剔除 —— 否则存出来的题会"目标含空格"，判据 `alive` 天然少子。
+func _edit_prune_target() -> void:
+	if _edit_target.is_empty():
+		return
+	var kept: Array = []
+	for t in _edit_target:
+		if int(board.get(int(t), Stone.EMPTY)) == Stone.WHITE:
+			kept.append(int(t))
+	if kept.size() == _edit_target.size():
+		return
+	_edit_target = kept
+	if kept.is_empty():
+		_edit_note("目标块被提净了，请重新右键设定")
+	else:
+		_edit_note("目标块有子被提掉，缩到 %d 子" % kept.size())
+
+func _edit_undo() -> void:
+	if _edit_moves.is_empty():
+		_edit_note("没有可撤销的手")
+		return
+	_edit_moves.pop_back()
+	_edit_reload()
+	_edit_note("已撤销一手（剩 %d 手）" % _edit_moves.size())
+
+func _edit_clear() -> void:
+	_edit_moves = []
+	_edit_target = []
+	_edit_reload()
+	_edit_note("已清空，从空盘重来")
+
+func _edit_set_brush(c: int) -> void:
+	_edit_brush = Stone.BLACK if c == Stone.BLACK else Stone.WHITE
+	current_player = _edit_brush
+	_edit_sync()
+
+## 右键点一格：把该格所在的**守方**连通块设为目标块。
+## ★ 只认白：判定式 `_eg_target_alive()` 数的是"目标格上还有没有守方（白）的子"，
+##   把黑子设成目标会让开局 `alive == 0` ⇒ 一进关就判胜（静默、看起来像"这题坏了"）。
+func _edit_pick_target(tile: int) -> void:
+	var c: int = int(board.get(tile, Stone.EMPTY))
+	if c == Stone.EMPTY:
+		_edit_target = []
+		_edit_note("目标块已清空")
+		queue_redraw()
+		_edit_sync()
+		return
+	if c != Stone.WHITE:
+		_edit_note("目标只能点白棋（守方）：黑棋是被提的一方之外的攻方")
+		return
+	var g: Array[int] = get_group(tile)
+	_edit_target = []
+	for x in g:
+		_edit_target.append(int(x))
+	_edit_note("目标块：%d 子" % _edit_target.size())
+	queue_redraw()
+	_edit_sync()
+
+func _edit_note(msg: String) -> void:
+	print("[leveledit] %s" % msg)
+	if _edit_status != null and is_instance_valid(_edit_status):
+		_edit_status.text = msg
+
+func _edit_talk_lines() -> Array:
+	var out: Array = []
+	if _edit_talk == null or not is_instance_valid(_edit_talk):
+		return out
+	for line in str(_edit_talk.text).split("\n"):
+		var s: String = str(line).strip_edges()
+		if s != "":
+			out.append(s)
+	return out
+
+## 编辑态 → 题库格式的一道题。**唯一**打包点（保存与试下同一份数据）。
+func _edit_build_problem() -> Dictionary:
+	var nm: String = ""
+	if _edit_name != null and is_instance_valid(_edit_name):
+		nm = str(_edit_name.text).strip_edges()
+	if nm == "":
+		nm = "自建棋谱 %d 手" % _edit_moves.size()
+	var concept: String = ""
+	if _edit_concept != null and is_instance_valid(_edit_concept):
+		concept = str(_edit_concept.text).strip_edges()
+	var teach: String = ""
+	if _edit_teach != null and is_instance_valid(_edit_teach):
+		teach = str(_edit_teach.text).strip_edges()
+	var limit: int = 30
+	if _edit_limit != null and is_instance_valid(_edit_limit):
+		limit = int(_edit_limit.value)
+	var strict: bool = false
+	if _edit_strict_cb != null and is_instance_valid(_edit_strict_cb):
+		strict = bool(_edit_strict_cb.button_pressed)
+	var p: Dictionary = {
+		"format_version": EndGame.FORMAT_VERSION,
+		"id": str(_edit_source.get("id", "")),
+		"name": nm,
+		"created_at": Time.get_datetime_string_from_system(),
+		# ── 盘规格与棋谱头同名字段（对局侧直接喂 `replay_apply_board_spec()`）──
+		"board_type": GameConfig.board_type,
+		"board_size": GameConfig.board_size,
+		"board_seed": _rand_seed,
+		"board_random": GameConfig.board_random_shape,
+		"komi": komi,
+		# ── 题面 ──
+		"moves": _edit_moves.duplicate(true),
+		"start_ply": _edit_moves.size(),
+		"human_color": Stone.BLACK,
+		"attack_color": Stone.BLACK,
+		"defend_color": Stone.WHITE,
+		"goal": EndGame.GOAL_KILL,
+		"target": _edit_target.duplicate(),
+		"move_limit": clampi(limit, 1, 200),
+		# ── 教程关标记：有讲解 / 有进度 / 结算有「下一关」 ──
+		"builtin": false,
+		"tutorial": true,
+		"strict": strict,
+		"concept": concept,
+		"teach": teach,
+		"talk": _edit_talk_lines(),
+		"source_record": str(_edit_source.get("source_record", "")),
+	}
+	# ★ 来源是**内置关** ⇒ 丢掉它的 id：`Levels.merge()` 让内置版覆盖题库里同 id 的题
+	#   ⇒ 沿用 id 保存后，棋谱页看到的还是原来那一关（保存成功，看起来没生效）。
+	#   改内置关的正确结果就是"派生一道你自己能改的题"。
+	if not Levels.find(str(_edit_source.get("id", ""))).is_empty():
+		p["id"] = ""
+	if str(p["id"]) == "":
+		p["id"] = EndGame.make_id(p)
+	return p
+
+## 保存到题库。返回 id（失败为空串）。
+func _edit_save() -> String:
+	var p: Dictionary = _edit_build_problem()
+	if _edit_moves.is_empty():
+		_edit_note("空盘能存，但没法下 —— 先摆几颗子")
+	var id: String = EndGame.save(p)
+	if id == "":
+		_edit_note("保存失败：题库目录写不进去")
+		return ""
+	p["id"] = id
+	# ★ 保存后把 id 记进来源：再按一次「保存」是**覆盖**这道题，不是又存一道。
+	_edit_source = p.duplicate(true)
+	_edit_note("已保存：%s" % str(p.get("name", "")))
+	return id
+
+## 保存 + 真开局（换场景走与棋谱页「继续」同一条交接）。
+func _edit_try() -> void:
+	if _edit_moves.is_empty():
+		_edit_note("先摆几颗子再试下")
+		return
+	var id: String = _edit_save()
+	if id == "":
+		return
+	var p: Dictionary = _edit_build_problem()
+	p["id"] = id
+	GameConfig.request_endgame(p)
+	# 试下是**真对局** ⇒ 恢复落谱（编辑器本身是静音态）。
+	_record_muted = false
+	Transition.change_scene("res://game.tscn")
+
+func _exit_edit() -> void:
+	_clear_edit_panel()
+	GameConfig.pending_menu_page = "endgame"
+	Transition.change_scene("res://menu.tscn")
+
+func _clear_edit_panel() -> void:
+	if _edit_layer != null and is_instance_valid(_edit_layer):
+		_edit_layer.queue_free()
+	_edit_layer = null
+	_edit_panel = null
+	_edit_name = null
+	_edit_concept = null
+	_edit_teach = null
+	_edit_talk = null
+	_edit_limit = null
+	_edit_strict_cb = null
+	_edit_brush_btn = null
+	_edit_target_lbl = null
+	_edit_status = null
+
+## 建右侧面板。**唯一**建 UI 点。
+## ★ 为什么不做成"菜单里的一个页面"：盘面绘制 / 命中 / 几何全在 game.gd 这一侧，
+##   菜单里重画一套必然与对局分叉（分叉了也不报错，只是"编辑器里的提子跟对局不一样"）。
+func _build_edit_panel() -> void:
+	_clear_edit_panel()
+	_edit_layer = GameConfig.new_themed_layer()
+	_edit_layer.name = "LevelEditor"
+	_edit_layer.layer = 45
+	add_child(_edit_layer)
+	var panel := PanelContainer.new()
+	panel.name = "EditPanel"
+	GameConfig.style_dialog_panel(panel)
+	# ★ 宽度留出滚动条那一条（否则最后几个字被竖条压住）；高度按视口收，
+	#   保证"退出编辑器"永远在屏内（面板比屏幕高时，滚到底才能点退出 = 玩家会以为卡死）。
+	panel.custom_minimum_size = Vector2(318, 0)
+	_edit_panel = panel
+	_edit_layer.add_child(panel)
+	var vp: Vector2 = get_viewport_rect().size
+	panel.position = Vector2(maxf(vp.x - EDIT_PANEL_W, 8.0), 12.0)
+	var scroll := ScrollContainer.new()
+	scroll.name = "EditScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(300, clampf(vp.y - 56.0, 300.0, 640.0))
+	panel.add_child(scroll)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 7)
+	vb.custom_minimum_size = Vector2(288, 0)
+	scroll.add_child(vb)
+
+	var title := Label.new()
+	title.text = "关卡编辑器"
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", GameConfig.dialog_title_color())
+	vb.add_child(title)
+	var hint := Label.new()
+	hint.text = "左键落子 · 右键点白棋设目标块 · Z 撤销"
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(284, 0)
+	hint.add_theme_font_size_override("font_size", 13)
+	hint.add_theme_color_override("font_color", GameConfig.dialog_text_color())
+	vb.add_child(hint)
+
+	vb.add_child(_edit_label("名称"))
+	_edit_name = LineEdit.new()
+	_edit_name.text = str(_edit_source.get("name", ""))
+	_edit_name.placeholder_text = "第 N 关 · 标题"
+	_edit_style_edit(_edit_name)
+	vb.add_child(_edit_name)
+
+	var brush_row := HBoxContainer.new()
+	brush_row.add_theme_constant_override("separation", 8)
+	vb.add_child(brush_row)
+	_edit_brush_btn = Button.new()
+	_edit_brush_btn.focus_mode = Control.FOCUS_NONE
+	_edit_brush_btn.custom_minimum_size = Vector2(120, 32)
+	_edit_brush_btn.add_theme_font_size_override("font_size", 14)
+	GameConfig.style_dialog_button(_edit_brush_btn)
+	_edit_brush_btn.pressed.connect(func() -> void:
+		_edit_set_brush(Stone.WHITE if _edit_brush == Stone.BLACK else Stone.BLACK))
+	brush_row.add_child(_edit_brush_btn)
+	var und := Button.new()
+	und.text = "撤销一手"
+	und.focus_mode = Control.FOCUS_NONE
+	und.custom_minimum_size = Vector2(110, 32)
+	und.add_theme_font_size_override("font_size", 14)
+	GameConfig.style_dialog_button(und)
+	und.pressed.connect(_edit_undo)
+	brush_row.add_child(und)
+	var clr := Button.new()
+	clr.text = "清空"
+	clr.focus_mode = Control.FOCUS_NONE
+	clr.custom_minimum_size = Vector2(60, 32)
+	clr.add_theme_font_size_override("font_size", 14)
+	GameConfig.style_dialog_button(clr)
+	clr.pressed.connect(_edit_clear)
+	brush_row.add_child(clr)
+
+	vb.add_child(_edit_label("概念（一个字最好：气 / 提子 / 急所…）"))
+	_edit_concept = LineEdit.new()
+	_edit_concept.text = str(_edit_source.get("concept", ""))
+	_edit_concept.placeholder_text = "气"
+	_edit_style_edit(_edit_concept)
+	vb.add_child(_edit_concept)
+
+	vb.add_child(_edit_label("讲解（进关横幅 + 结算各一次）"))
+	_edit_teach = TextEdit.new()
+	_edit_teach.text = str(_edit_source.get("teach", ""))
+	_edit_teach.custom_minimum_size = Vector2(284, 62)
+	_edit_teach.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_edit_style_edit(_edit_teach)
+	vb.add_child(_edit_teach)
+
+	vb.add_child(_edit_label("台词（每行一句，进关时由「教练」说）"))
+	_edit_talk = TextEdit.new()
+	var talk0: Array = _edit_source.get("talk", []) as Array
+	var tb := PackedStringArray()
+	for s in talk0:
+		tb.append(str(s))
+	_edit_talk.text = "\n".join(tb)
+	_edit_talk.custom_minimum_size = Vector2(284, 62)
+	_edit_talk.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_edit_style_edit(_edit_talk)
+	vb.add_child(_edit_talk)
+
+	var limit_row := HBoxContainer.new()
+	limit_row.add_theme_constant_override("separation", 8)
+	vb.add_child(limit_row)
+	var ll := _edit_label("限手（双方合计）")
+	ll.custom_minimum_size = Vector2(150, 0)
+	limit_row.add_child(ll)
+	_edit_limit = SpinBox.new()
+	_edit_limit.min_value = 1
+	_edit_limit.max_value = 200
+	_edit_limit.step = 1
+	_edit_limit.value = int(_edit_source.get("move_limit", 30))
+	_edit_limit.custom_minimum_size = Vector2(96, 30)
+	limit_row.add_child(_edit_limit)
+
+	_edit_strict_cb = CheckBox.new()
+	_edit_strict_cb.text = "严格收气（只准点目标块的气 · 对手不应手）"
+	_edit_strict_cb.button_pressed = bool(_edit_source.get("strict", false))
+	_edit_strict_cb.add_theme_font_size_override("font_size", 13)
+	_edit_strict_cb.add_theme_color_override("font_color", GameConfig.dialog_text_color())
+	vb.add_child(_edit_strict_cb)
+
+	_edit_target_lbl = _edit_label("目标块：未设定")
+	vb.add_child(_edit_target_lbl)
+
+	_edit_status = Label.new()
+	_edit_status.name = "EditStatus"
+	_edit_status.text = ""
+	_edit_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_edit_status.custom_minimum_size = Vector2(284, 0)
+	_edit_status.add_theme_font_size_override("font_size", 13)
+	_edit_status.add_theme_color_override("font_color", GameConfig.dialog_text_color())
+	vb.add_child(_edit_status)
+
+	var act := HBoxContainer.new()
+	act.add_theme_constant_override("separation", 8)
+	vb.add_child(act)
+	var save_btn := Button.new()
+	save_btn.text = "保存到棋谱"
+	save_btn.focus_mode = Control.FOCUS_NONE
+	save_btn.custom_minimum_size = Vector2(140, 38)
+	save_btn.add_theme_font_size_override("font_size", 15)
+	GameConfig.style_dialog_button(save_btn)
+	save_btn.pressed.connect(func() -> void: _edit_save())
+	act.add_child(save_btn)
+	var try_btn := Button.new()
+	try_btn.text = "保存并试下"
+	try_btn.focus_mode = Control.FOCUS_NONE
+	try_btn.custom_minimum_size = Vector2(130, 38)
+	try_btn.add_theme_font_size_override("font_size", 15)
+	GameConfig.style_dialog_button(try_btn)
+	try_btn.pressed.connect(_edit_try)
+	act.add_child(try_btn)
+
+	var back := Button.new()
+	back.text = "退出编辑器"
+	back.focus_mode = Control.FOCUS_NONE
+	back.custom_minimum_size = Vector2(0, 34)
+	back.add_theme_font_size_override("font_size", 14)
+	GameConfig.style_dialog_button(back)
+	back.pressed.connect(_exit_edit)
+	vb.add_child(back)
+
+	_edit_sync()
+
+func _edit_label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(284, 0)
+	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_color_override("font_color", GameConfig.dialog_text_color())
+	return l
+
+func _edit_style_edit(c: Control) -> void:
+	c.add_theme_font_size_override("font_size", 14)
+	if c is LineEdit:
+		(c as LineEdit).add_theme_color_override("font_color", GameConfig.dialog_text_color())
+	elif c is TextEdit:
+		(c as TextEdit).add_theme_color_override("font_color", GameConfig.dialog_text_color())
+
+func _edit_sync() -> void:
+	if _edit_brush_btn != null and is_instance_valid(_edit_brush_btn):
+		_edit_brush_btn.text = "画笔：黑" if _edit_brush == Stone.BLACK else "画笔：白"
+	if _edit_target_lbl != null and is_instance_valid(_edit_target_lbl):
+		if _edit_target.is_empty():
+			_edit_target_lbl.text = "目标块：未设定（右键点白棋）"
+		else:
+			_edit_target_lbl.text = "目标块：%d 子 · 限手 %d" % [
+				_edit_target.size(), int(_edit_limit.value) if _edit_limit != null else 0]
+
+
+## 自检（`--editortest`）：关卡编辑器的地基 —— 面板 / 落子 / 目标 / 撤销 / 打包 / 题库往返。
+##
+## ★ 为什么必须有这条：编辑器每一步都"看着像成了" —— 摆子不进 `_edit_moves`、目标设了但
+##   存盘漏字段、保存走的是另一条路…… 全是**静默**的（面板写着"已保存"，库里那道题打不开）。
+## ★ 为什么不做成 `--script` 探针：`--script` 模式下 autoload 不进全局作用域，
+##   `endgame.gd` 里那句 `GameConfig.is_automated_run()` 会编译失败，连带 `EndGame`
+##   整个类降级成裸 GDScript（实测：`Nonexistent function 'color_tag'`）。
+func _editor_self_test() -> void:
+	print("[editortest] ===== 关卡编辑器 =====")
+	var ok := true
+	var muted_before: bool = _record_muted
+	_record_muted = true
+	_edit_mode = true
+	game_mode = -1
+	_endgame = {}
+	_edit_source = {}
+	_edit_boot()
+	# ① 空盘起步 + 面板建起来
+	var c1: bool = _edit_panel != null and is_instance_valid(_edit_panel) \
+		and _edit_moves.is_empty() and _endgame.is_empty()
+	print("[editortest] ① 面板建起来 · 编辑态从空盘起步：面板=%s 手数=%d 局内题=%s → %s" % [
+		str(_edit_panel != null), _edit_moves.size(), str(not _endgame.is_empty()),
+		"✓" if c1 else "✗"])
+	if not c1:
+		ok = false
+	# ② 摆子：黑 / 黑 / 白 / 白。黑走 `_random_legal_move()`（探测真合法），白用 `can_place_at`。
+	var blacks: Array = []
+	for _i in 2:
+		var bt: int = _random_legal_move()
+		if bt < 0:
+			break
+		_edit_set_brush(Stone.BLACK)
+		_edit_place(bt)
+		if _edit_moves.size() > blacks.size():
+			blacks.append(bt)
+	var whites: Array = []
+	for i in tiles.size():
+		if whites.size() >= 2:
+			break
+		if not can_place_at(i, Stone.WHITE):
+			continue
+		var near_black: bool = false
+		for b in blacks:
+			if i in get_neighbors(int(b)):
+				near_black = true
+				break
+		if near_black:
+			continue
+		_edit_set_brush(Stone.WHITE)
+		_edit_place(i)
+		if _edit_moves.size() > blacks.size() + whites.size():
+			whites.append(i)
+	var cols: Array = []
+	for mv in _edit_moves:
+		cols.append(str((mv as Dictionary).get("color", "")))
+	var want_cols: Array = ["B", "B", "W", "W"]
+	var c2: bool = _edit_moves.size() == 4 and cols == want_cols
+	print("[editortest] ② 摆 4 子进手顺且颜色对：手数=%d 颜色=%s 期望=%s → %s" % [
+		_edit_moves.size(), str(cols), str(want_cols), "✓" if c2 else "✗"])
+	if not c2:
+		ok = false
+	# ③ 右键设目标：取第一颗白棋的连通块
+	var c3: bool = false
+	if not whites.is_empty():
+		_edit_pick_target(int(whites[0]))
+		var all_white: bool = not _edit_target.is_empty()
+		for t in _edit_target:
+			if int(board.get(int(t), Stone.EMPTY)) != Stone.WHITE:
+				all_white = false
+				break
+		c3 = all_white
+	print("[editortest] ③ 目标块 = 白棋连通块：目标=%s → %s" % [
+		str(_edit_target), "✓" if c3 else "✗"])
+	if not c3:
+		ok = false
+	# ④ 撤销一手：手数 -1，且重建后的盘面与手顺一致（数是"盘上真有几颗子"）
+	var n_before: int = _edit_moves.size()
+	_edit_undo()
+	var on_board: int = 0
+	for tid in board.keys():
+		if int(board[tid]) != Stone.EMPTY:
+			on_board += 1
+	var c4: bool = n_before > 0 and _edit_moves.size() == n_before - 1 and on_board == n_before - 1
+	print("[editortest] ④ 撤销一手：%d→%d 手 · 盘上 %d 子（应 %d）→ %s" % [
+		n_before, _edit_moves.size(), on_board, n_before - 1, "✓" if c4 else "✗"])
+	if not c4:
+		ok = false
+	# ⑤ 打包：字段齐全 + 盘规格 / 题面 / 目标都在
+	_edit_name_ensure("自检关卡")
+	_edit_concept_ensure("气")
+	_edit_teach_ensure("自检用的一句话。")
+	_edit_talk_ensure(["第一句", "第二句"])
+	var p: Dictionary = _edit_build_problem()
+	var need: Array = ["id", "name", "moves", "start_ply", "target", "move_limit",
+		"board_type", "board_size", "board_seed", "board_random", "komi",
+		"tutorial", "strict", "concept", "teach", "talk", "human_color", "defend_color", "goal"]
+	var miss: Array = []
+	for k in need:
+		if not p.has(k):
+			miss.append(k)
+	var c5: bool = miss.is_empty() \
+		and int(p.get("start_ply", 0)) == (p.get("moves", []) as Array).size() \
+		and (p.get("moves", []) as Array).size() == _edit_moves.size() \
+		and int(p.get("human_color", 0)) == Stone.BLACK \
+		and int(p.get("defend_color", 0)) == Stone.WHITE \
+		and str(p.get("goal", "")) == EndGame.GOAL_KILL \
+		and (p.get("talk", []) as Array).size() == 2
+	print("[editortest] ⑤ 打包：缺口=%s · start_ply=%d · moves=%d · 执黑/守白=%s/%s · talk=%d → %s" % [
+		str(miss), int(p.get("start_ply", 0)), (p.get("moves", []) as Array).size(),
+		str(p.get("human_color")), str(p.get("defend_color")),
+		(p.get("talk", []) as Array).size(), "✓" if c5 else "✗"])
+	if not c5:
+		ok = false
+	# ⑥ 保存 → 读回逐字段一致 → 删掉（自检盘，不碰玩家题库）
+	var id: String = _edit_save()
+	var back: Dictionary = EndGame.load_by_id(id)
+	var c6: bool = id != "" and not back.is_empty() \
+		and (back.get("moves", []) as Array).size() == _edit_moves.size() \
+		and (back.get("target", []) as Array).size() == _edit_target.size() \
+		and str(back.get("name", "")) == "自检关卡" \
+		and bool(back.get("tutorial", false))
+	print("[editortest] ⑥ 保存→读回：id=%s 手数=%d/%d 目标=%d/%d 名=%s → %s" % [
+		id, (back.get("moves", []) as Array).size(), _edit_moves.size(),
+		(back.get("target", []) as Array).size(), _edit_target.size(),
+		str(back.get("name", "")), "✓" if c6 else "✗"])
+	if not c6:
+		ok = false
+	if id != "":
+		EndGame.delete_by_id(id)
+		print("[editortest]    已删除自检题 %s（题库存量 %d）" % [id, EndGame.list_all().size()])
+	# ⑦ 严格开关：勾上 ⇒ 打包带 strict=true；再点掉 ⇒ false（两个方向都验，缺一边等于没验）
+	var c7: bool = false
+	if _edit_strict_cb != null:
+		_edit_strict_cb.button_pressed = true
+		var p_on: Dictionary = _edit_build_problem()
+		_edit_strict_cb.button_pressed = false
+		var p_off: Dictionary = _edit_build_problem()
+		c7 = bool(p_on.get("strict", false)) and not bool(p_off.get("strict", true))
+	print("[editortest] ⑦ 严格开关双向：勾=真 · 不勾=假 → %s" % ("✓" if c7 else "✗"))
+	if not c7:
+		ok = false
+	# 收尾：退出编辑态（不留调试壳子给后面的自检 / 对局）
+	_clear_edit_panel()
+	_edit_mode = false
+	_edit_moves = []
+	_edit_target = []
+	_edit_source = {}
+	game_mode = LOCAL
+	_eg_strict = false
+	_eg_tutorial = false
+	reset_game(true)
+	_record_muted = muted_before
+	print("[editortest] 结论：%s" % ("通过 ✓" if ok else "失败 ✗ 编辑器不对"))
+	# 自检模式自己退出（与 `--eguitest` 同口径）：不退出就只能靠外部 timeout 杀，
+	# 而"跑完了"与"卡住了"在日志里长得一样。
+	if "--editortest" in _argv():
+		get_tree().quit(0)
+
+# —— 自检里写面板字段的小工具（控件可能为 null：headless / 面板还没建）——
+func _edit_name_ensure(t: String) -> void:
+	if _edit_name != null:
+		_edit_name.text = t
+
+func _edit_concept_ensure(t: String) -> void:
+	if _edit_concept != null:
+		_edit_concept.text = t
+
+func _edit_teach_ensure(t: String) -> void:
+	if _edit_teach != null:
+		_edit_teach.text = t
+
+func _edit_talk_ensure(lines: Array) -> void:
+	if _edit_talk != null:
+		_edit_talk.text = "\n".join(lines)
 
 
 ## 自检（`--endgametest`）：死活题的地基 —— 造题 / 题库往返 / 题面重放 / 目标块解析 / 判定五态。
@@ -16562,6 +16732,10 @@ func restart_game(seed_val: int = -1) -> void:
 	reset_game(true)
 	if not _endgame.is_empty():
 		_endgame_setup()
+	# 玩家执白 ⇒ AI 执黑先手：reset_game 把 current_player 归黑，不补这一手就永远卡在 AI 回合
+	if game_mode == VS_AI and current_player == AI_COLOR and not game_over \
+			and _replay == null and not GameConfig.is_automated_run():
+		_start_ai_turn()
 
 ## 重开时是否重生成棋盘：随机档 × 非联机。
 ## 联机之所以排除：双端盘面靠「房主下发几何 + 同种种子」保持一致，
@@ -18649,7 +18823,9 @@ func _refresh_net_extras() -> void:
 	#   自相矛盾，而复盘自带底部工具条，不需要这一列。
 	# ★ 函数名保留 `_net_` 前缀（铁律 §113：按名字认它的地方会静默失效，改名连带面太大），
 	#   但它现在管的是"对局外的附加 HUD 要不要出现"，不再绑联机。
-	_drawer_layer.visible = (_replay == null) and not _pick_open
+	# ★ 2026-12-12：编辑态也收起（身份槽写着「执黑·落子中」，在编辑器里是句假话；
+	#   而左抽屉吃掉的那一条正是棋盘要用的宽度）。
+	_drawer_layer.visible = (_replay == null) and not _pick_open and not _edit_mode
 	_refit_drawers()
 	_redraw_identity()
 
@@ -18705,7 +18881,7 @@ func _display_name_for(slot: int) -> String:
 
 
 ## 人机档里"对手是谁"。五档的实例分布见 `_ready()` 里那段长注释。
-## ★ 优先级必须与**真正在下棋的那个引擎**逐字一致（疾风 → 流水 → 野马 → 天工 → 磐石）：
+## ★ 优先级必须与**真正在下棋的那个引擎**逐字一致（疾风 → 流水 → 天工 → 磐石）：
 ##   菜单保证互斥，但万一同时为真，身份槽报错档名就成了"玩家的 AI 其实是另一个"的错觉。
 ## ★★ 2026-12-03 教训：新增 AI 档必须同时改这里与 `_sync_ai_engine_color()`，
 ##   漏一处就出现"选天工、身份槽却印成磐石"。
@@ -18714,8 +18890,6 @@ func _ai_opponent_label() -> String:
 		return "疾风"
 	if liushui_play_mode:
 		return "流水"
-	if yema_play_mode:
-		return "野马"
 	if tgn_play_mode:
 		return "天工"
 	return "磐石"
@@ -19410,7 +19584,7 @@ func _rp_label_for(kind: String) -> String:
 		"play": return "暂停" if playing else "播放"
 		"next": return "下一手"
 		"last": return "末手"
-		"puzzle": return "存为死活题"
+		"puzzle": return "存入棋谱"
 		"exit": return "退出复盘"
 	return ""
 
@@ -19705,7 +19879,7 @@ func _on_pass_pressed() -> void:
 		return
 	# ★ 严格关卡：限手就是"还差几口气"，停一手只会白耗手数 ⇒ 直接不收。
 	if _eg_strict and not _endgame.is_empty():
-		print("[停一手被忽略] 教程关：占住目标块的气即通关，不必停手")
+		print("[停一手被忽略] 严格关卡：占住目标块的气即通关，不必停手")
 		return
 	if is_ai_thinking and game_mode == VS_AI:
 		print("AI 思考中，请稍候再停一手")
@@ -19730,7 +19904,7 @@ func _on_resign_pressed() -> void:
 		return
 	# ★ 严格关卡：没有"对手"可认输（防守方不应手），认输只会把一道一手题记成负局。
 	if _eg_strict and not _endgame.is_empty():
-		print("[认输被忽略] 教程关：占住目标块的气即通关")
+		print("[认输被忽略] 严格关卡：占住目标块的气即通关")
 		return
 	if is_ai_thinking and game_mode == VS_AI:
 		print("AI 思考中，请稍候再认输")
@@ -20051,7 +20225,7 @@ func _show_start_banner() -> void:
 	# ★ 2026-12-07：教程关的横幅改讲**这一关的概念** —— 玩家进关第一眼看到的应该是
 	#   "这块棋的气在哪"，而不是"黑方先行（你）"。副标题是一整句，必须自动换行 +
 	#   限宽，否则窄窗口上横幅会被拉出屏外（PanelContainer 是按内容宽度居中的）。
-	if _eg_strict and not _endgame.is_empty():
+	if _eg_tutorial and not _endgame.is_empty():
 		title.text = str(_endgame.get("name", "教程关"))
 		var teach: String = str(_endgame.get("teach", ""))
 		if teach != "":
@@ -20145,7 +20319,7 @@ func _show_result_overlay(verdict: String, details: PackedStringArray) -> void:
 	# ★ 教程关的「下一关」必须长在结算面板上（2026-12-10 用户：「教程关卡连下一关按钮都没有」）：
 	#   原来通关后唯一的去路是右抽屉的「重新开始 / 返回菜单」，等于每过一关都得回菜单再选一次。
 	#   普通对局 / 自由死活题**不加**这一行 —— 它们的下一步本来就在右抽屉里，多一排按钮只会更乱。
-	if _eg_strict and not _endgame.is_empty():
+	if _eg_tutorial and not _endgame.is_empty():
 		_add_tutorial_result_buttons(vb)
 
 ## 结算面板上那一排教程按钮：下一关（有才给）/ 重做本关 / 返回菜单。
@@ -20197,6 +20371,11 @@ func _clear_result_overlay() -> void:
 ## （ESC 也走这里 —— 先经 _show_pause_menu 确认，不再直接切场景）
 func _on_return_to_menu_pressed() -> void:
 	_clear_pause_menu()
+	# ★ 2026-12-12（用户口令「先做好关卡衔接的体验」）：从**一关**里退出来，回菜单要落回棋谱页
+	#   而不是首页 —— 那里有一行「继续 第 N 章」，接着往下读只要一下点击。
+	#   普通对局不写这一格（它的下一步在首页：换对手再开一局）。
+	if _eg_tutorial and not _endgame.is_empty():
+		GameConfig.pending_menu_page = "endgame"
 	# 联机局礼貌断开通道（第 5 步后只剩 Steam 一条）。
 	# ★ `_chan != null` 这个判空**不能省**：`--onlinetest` 自检里 `GameConfig.online` 为真，
 	#   但它从不建通道（单进程自环）；直接调 `_chan.close_relay()` 会空指针崩溃。
@@ -20207,6 +20386,8 @@ func _on_return_to_menu_pressed() -> void:
 	_shutdown_voice()
 	_clear_wait_overlay()
 	_clear_ready_overlay()
+	# 天工思考 2~3s 可能跨过离场：先作废本轮 AI 结果，别在转场淡出期间落子
+	_ai_gen += 1
 	Transition.change_scene("res://menu.tscn")
 
 # ====== ESC 暂停菜单 ======
@@ -20386,6 +20567,29 @@ func _input(event: InputEvent):
 		elif event is InputEventKey:
 			get_viewport().set_input_as_handled()
 		return
+	# ★★ 关卡编辑器：右键 = 把该格所在的守方棋子整块设为目标块；
+	#   键盘 Z 撤销一手、1/2 换画笔、ESC 退出。全部排在最前（pick 之后）——
+	#   下面的对局快捷键（R 重开 / ESC 暂停）在编辑态里都不该生效。
+	#   ⚠️ 输入框（名称/讲解）有焦点时**一个键都不抢**，否则打个「z」就把子撤了。
+	if _edit_mode:
+		if event is InputEventMouseButton:
+			var emb := event as InputEventMouseButton
+			if emb.pressed and emb.button_index == MOUSE_BUTTON_RIGHT:
+				var rtip: int = _tile_at_point(emb.position)
+				if rtip >= 0:
+					_edit_pick_target(rtip)
+				get_viewport().set_input_as_handled()
+				return
+		elif event is InputEventKey and event.pressed and not event.echo:
+			var ek := event as InputEventKey
+			if not _edit_text_focus():
+				match ek.keycode:
+					KEY_Z: _edit_undo()
+					KEY_1: _edit_set_brush(Stone.BLACK)
+					KEY_2: _edit_set_brush(Stone.WHITE)
+					KEY_ESCAPE: _exit_edit()
+				get_viewport().set_input_as_handled()
+			return
 	# 鼠标移动 → 更新悬浮预览格。**不用 `_on_area_input` 的 motion**：那条管线只在
 	# 「按住拖动」时才派发（`_on_area_input` 开头专门挡掉了它，防滑动落子）；
 	# 这里收的是全局移动事件，即使不按键也会来。
@@ -20488,8 +20692,9 @@ func _exit_tree() -> void:
 		ai_engine.join_async_thread()
 	if ai_liushui != null:
 		ai_liushui.join_async_thread()
-	if ai_yema != null:
-		ai_yema.join_async_thread()
+	if ai_tgn != null:
+		ai_tgn.join_async_thread()
+	_ai_gen += 1
 	_xg_join_thread()
 
 # ====== 落子 / 提子动画驱动 ======
@@ -20537,7 +20742,7 @@ func _process(delta: float) -> void:
 		var d: Dictionary = _capture_anims[k]
 		# ★ 提子动画**排在落子动画之后**（2026-09-29 用户口令「提子动画要放在落子动画结束之后」）：
 		#   `delay` 没走完就**只推 delay、不动 `time_left`** —— 于是 `time_left` 一直是满的，
-		#   `_capture_fade_state()` 算出来必然是"原格 + 不透明"（被提的子先原样停着），
+		#   `_capture_fly_state()` 算出来必然是"原格 + 不透明"（被提的子先原样停着），
 		#   等 delay 归零才开始升空淡出。⇒ **两段天然串行**，不需要在 `_stone_paint()` 里
 		#   再加一条"delay>0 就当成起手帧"的守卫（那种永不生效的分支只会烂在那里）。
 		# ★★ 时间必须**结转**：一帧的 delta 比剩余 delay 长时，多出来的那段要落到 `time_left` 上。
@@ -20554,7 +20759,14 @@ func _process(delta: float) -> void:
 			if dl > 0.0:
 				continue
 		d["time_left"] -= dt
-		if d["time_left"] <= 0.0:
+		if d["time_left"] > 0.0:
+			continue
+		# 飞到收子区后停一小会（`capture_tray_pause`）再并入小堆；多余时间结转
+		var over: float = -d["time_left"]
+		if not d.has("pause"):
+			d["pause"] = capture_tray_pause
+		d["pause"] = float(d["pause"]) - over
+		if float(d["pause"]) <= 0.0:
 			_capture_anims.erase(k)
 	queue_redraw()
 
@@ -20785,9 +20997,6 @@ func _draw():
 		var ca: Color = pa["col"]
 		var oa: Vector2 = pa["off"]
 		_draw_tile_fill(i, ca, oa)
-		# 棋子高光：**只在这里**（瓦片底色 / 悬浮预览都不许长高光）。
-		# 偏移跟着 `oa` 走 ⇒ 落子下落、提子升空时高光钉在棋子身上，不会留在原格。
-		_draw_stone_gloss(i, ca, oa)
 		_draw_stone_deco(i, ca, oa)
 		_draw_tile_chips(i, ca, oa)
 	# ②b **离位**的棋子（layer 1：下落的那一手 + 正在升空散尽的提子）**不在这里画** ——
@@ -20837,15 +21046,13 @@ func _draw():
 		var dot_col: Color = GameConfig.last_move_dot_color(stone_col)
 		draw_circle(tile_centers[_last_move], maxf(stone_r * 0.30, 2.5), dot_col)
 
-	# 教程关：目标块描一圈（见 `_draw_eg_target_ring()` 的理由）。
-	if _eg_strict and not _endgame.is_empty():
+	# 教程关 / 编辑器：目标块描一圈（见 `_draw_eg_target_ring()` 的理由）。
+	if _eg_tutorial or _edit_mode:
 		_draw_eg_target_ring()
 
-	# 终局：空区归属标记（深色点=黑方领地，白点=白方领地），直观展示胜负判定依据
-	# ★ 2026-10-20 用户口令：改成**落子点中心的小圆 + 同色邻点连线**（原来是沿瓷砖轮廓描边），
-	#   对标腾讯围棋的标点法。两套画法共用 `_draw_terr_marks()`，半径各自按自己那套的棋子半径算。
+	# 终局：空区归属标记 —— 面模式沿用棋子的花纹（点 + 连线 + 边框槽），图模式仍走圆点+连线。
 	if game_over and _terr_mark.size() > 0:
-		_draw_terr_marks(stone_r)
+		_draw_terr_motifs()
 
 	# ②b **离位**的棋子（layer 1：下落的那一手 + 正在升空散尽的提子）：**最后画**。
 	# ★★ 位置有两重含义，两条都是踩出来的：
@@ -20871,15 +21078,26 @@ func _draw():
 			continue
 		var cb: Color = pb["col"]
 		var ob: Vector2 = pb["off"]
+		var sb: float = float(pb.get("scale", 1.0))
+		if sb < 0.999:
+			# 提子飞向收子区：整块缩小、不带侧壁，花纹跟着一起缩
+			var cpos: Vector2 = tile_centers[i] + ob
+			_draw_tile_fill_scaled(i, cb, cpos, sb)
+			_draw_stone_deco(i, cb, Vector2.ZERO, sb, cpos)
+			continue
 		if ob != Vector2.ZERO:
 			var wb: Color = _side_color_for(cb)
 			for q in _block_side_walls(i, ob):
 				draw_colored_polygon(PackedVector2Array([q[0], q[1], q[2], q[3]]), wb)
 		_draw_tile_fill(i, cb, ob)
+		_draw_stone_deco(i, cb, ob)
+		_draw_tile_chips(i, cb, ob)
 
 	# 悬浮预览放在**最后**（除了边框）：它模拟「浮在盘面上方的一块砖」，
 	# 压在瓷砖边线上才符合视觉预期；跟着棋子那一层画会显得它是嵌在网格下面的。
 	_draw_hover_preview()
+	# 提子收子区（屏幕底边留白条）：计数与堆叠的小瓷砖
+	_draw_capture_trays()
 
 	# 绘制棋盘边框
 	var rect: Rect2 = Rect2(Vector2.ZERO, get_viewport_rect().size)
@@ -20933,9 +21151,8 @@ func _draw_graph_mode() -> void:
 		for t in star_tiles:
 			if t >= 0 and t < tile_centers.size():
 				draw_circle(tile_centers[t], star_r, star_col)
-	# ④ 终局领地标记（空区归属；那些格上本来就没有棋子）—— 落子点中心的小圆 + 同色邻点连线，
-	#   与面模式**同一个实现** `_draw_terr_marks()`，只有"棋子半径"这一项按本画法的口径取。
-	#   ★ 图模式里这些连线正好压在棋盘网格上 ⇒ "这片网格归谁"直接看出来，比一堆散点清楚得多。
+	# ④ 终局领地标记（空区归属；那些格上本来就没有棋子）—— 图模式没有瓷砖面，
+	#   走圆点 + 同色邻点连线（`_draw_terr_marks()`）；面模式走瓷砖花纹（`_draw_terr_motifs()`）。
 	if game_over and _terr_mark.size() > 0:
 		_draw_terr_marks(_graph_stone_r(gap))
 	# 棋子直径**全盘一个数**（`_graph_stone_r(gap)`，理由见那个函数）—— 不看本格大小。
@@ -20960,17 +21177,20 @@ func _draw_graph_mode() -> void:
 			var dot_col: Color = GameConfig.last_move_dot_color(cm)
 			var rm: float = _graph_stone_r(gap)
 			draw_circle(tile_centers[_last_move] + om, maxf(rm * 0.30, 2.5), dot_col)
-	# ⑦ **离位**的棋子（layer 1：下落中的那一手 + 正在升空散尽的提子）—— 最后画，压在所有盘面标记之上
+	# ⑦ **离位**的棋子（layer 1：下落中的那一手 + 飞向收子区的提子）—— 最后画，压在所有盘面标记之上
 	for i in range(tiles.size()):
 		var p1: Dictionary = _stone_paint(i)
 		if not p1["draw"] or int(p1["layer"]) != 1:
 			continue
 		var c1: Color = p1["col"]
 		var o1: Vector2 = p1["off"]
-		_draw_round_stone(tile_centers[i] + o1, c1, _graph_stone_r(gap))
+		_draw_round_stone(tile_centers[i] + o1, c1,
+			_graph_stone_r(gap) * float(p1.get("scale", 1.0)))
 	# ⑧ 悬浮预览：同样是**圆**（面模式那块"带侧壁的板"属于整块染色那套表达）
 	_draw_graph_hover(gap)
-	# ⑨ 屏幕边框（与面模式同一句）
+	# ⑨ 提子收子区
+	_draw_capture_trays()
+	# ⑩ 屏幕边框（与面模式同一句）
 	draw_rect(Rect2(Vector2.ZERO, get_viewport_rect().size), Color(0, 0, 0, 0.3), false, 3.0)
 
 
@@ -21015,26 +21235,29 @@ func _terr_link_color(owner: int) -> Color:
 	return out
 
 
-## 画**一整片领地标记** —— 面模式与图模式**共用的唯一实现**（2026-10-20 用户口令
-## 「终局领地描边改为落子点中心圆形标记」+「这个点有点太小了，然后再连接一下吧，
-## 参考腾讯围棋的标点方法」）。
-##
-## 画法 = 腾讯围棋的标点法：每个落子点一颗**圆点** + 同一片领地**相邻点之间连线**。
-##   只画点的话整盘是一堆散点，"成不成片"看不出来；把同色邻点串起来，一片地就是一张网，
-##   势力边界就是网与网之间那道**天然断口**（不需要额外描边）。
-##
-## ★ `stone_r` 由调用方传，**不在本函数里判断画法**：两套的棋子半径量纲不同
-##   （面模式 `_stone_px()` 逐格各不同、图模式 `_graph_stone_r(gap)` 全盘一个数），
-##   在这里 `if graph_mode` 一次就又长出两套口径 —— 传参让"哪个半径"留在**画法那一侧**。
-## ★ 连线只连**同色**领地的邻格，邻接真源仍是 `adjacency`（与判气 / 提子 / AI 同一份）。
-## ★ 连线色走 `_terr_link_color()`（**朝点色的反方向**偏移一档：深点配浅线、浅点配深线），
-##   不是"点色统一压暗"。理由见那个函数 —— 统一压暗会让黑线比黑点还深，把点吃掉；
-##   而白线不压暗则在米白底上整个消失（实测第一版裸画白圆，右半盘一个点都看不见）。
-##   两条约束方向相反，所以只能按亮度分支。
-## ★ 分**两遍**画：先全部连线、再全部圆点 —— 否则后画的线横穿先画好的圆点，交点处一圈缺口。
-## ★ 连线宽度跟着点半径走（`× 0.22`），不单开参数：腾讯那套里线就是"把点串起来的细线"，
-##   点放大线跟着略粗才对；多一个旋钮只会让人忘了调。
-## ★ 半径下限 2px：小盘 / 缩得很小的窗口下点会退到像素级，看不见就等于没标。
+## 面模式的终局领地：每格套用棋子同一套花纹（`_draw_tile_motif`）——
+## 中心点是归属点，每边中点的连线只连向同归属邻格 ⇒ 相邻格连成一张网（点与连线一起出来）。
+func _draw_terr_motifs() -> void:
+	for tid in _terr_mark.keys():
+		var t: int = int(tid)
+		if t < 0 or t >= tiles.size():
+			continue
+		var owner: int = int(_terr_mark[t])
+		var pts: PackedVector2Array = _tile_points_for_draw(t)
+		if pts.size() < 3:
+			continue
+		var tvs: Array = tiles[t]
+		var mask: Array = []
+		for k in pts.size():
+			var a: int = int(tvs[k])
+			var b: int = int(tvs[(k + 1) % pts.size()])
+			var nb: int = int(_edge_neighbor.get(mini(a, b) * 1000000 + maxi(a, b), -1))
+			mask.append(nb >= 0 and _terr_mark.has(nb) and int(_terr_mark[nb]) == owner)
+		_draw_tile_motif(pts, Vector2.ZERO, _terr_link_color(owner),
+			_terr_mark_color(owner), mask)
+
+
+## 画**一整片领地标记**（图模式用：圆点 + 同色邻点连线）。
 func _draw_terr_marks(stone_r: float) -> void:
 	var dot_r: float = maxf(stone_r * territory_dot_scale, 2.0)
 	var link_w: float = maxf(1.5, dot_r * 0.22)
@@ -21131,16 +21354,31 @@ func _tile_points_for_draw(i: int) -> PackedVector2Array:
 ## ★ 抽出来是必须的：⑨ 要量"离位的那块砖被哪几条边线从内部划过"，如果自检自己再写一遍
 ##   「同色相邻棋子的共享边不画」这条规则，量到的就不是画面上那几条线
 ##   （§真源唯一 —— 判据另抄一份 = 没测那一份）。
+## 砖缝的"归属方"：棋子 = 棋子色；单眼空点 = 围住它的那一方（与相邻棋砖连成一片，不露暖色缝线）。
+## 只在 `tile_eye_mark` 开启且缓存判定为单眼时成立 —— 关掉眼标记时退回普通空点。
+func _seam_owner(i: int) -> int:
+	if i < 0 or i >= board.size():
+		return Stone.EMPTY
+	if board[i] != Stone.EMPTY:
+		return board[i]
+	if tile_eye_mark <= 0.001:
+		return Stone.EMPTY
+	var info: Dictionary = _stone_deco_cache.get(i, {})
+	if info.has("eye") and int(info.get("region", 1)) == 1:
+		return int(info["eye"])
+	return Stone.EMPTY
+
 func _drawn_edge_segments(i: int) -> Array:
 	var out: Array = []
 	var points := _tile_points_for_draw(i)
 	var tvs: Array = tiles[i]
 	var n := points.size()
+	var oi: int = _seam_owner(i)
 	for k in n:
 		var a: int = tvs[k]
 		var b: int = tvs[(k + 1) % n]
 		var nb: int = _edge_neighbor.get(mini(a, b) * 1000000 + maxi(a, b), -1)
-		if nb >= 0 and board[i] != Stone.EMPTY and board[i] == board[nb]:
+		if nb >= 0 and oi != Stone.EMPTY and oi == _seam_owner(nb):
 			continue
 		out.append([points[k], points[(k + 1) % n]])
 	return out
@@ -21213,7 +21451,7 @@ func _setup_shot_capture() -> void:
 			bb = bb.expand(p)
 		print("[shotcap]   %s t%d 砖心%s 包围盒%s（逻辑坐标；×%.2f = 截图文件像素）" % [
 			pair[0], tid, str(tile_centers[tid]), str(bb), mul])
-	print("[shotcap] 冻结档位=%s（drop=落子半途/提子还没轮到；fade=提子升空淡出半途）" % _shot_freeze_phase())
+	print("[shotcap] 冻结档位=%s（drop=落子半途/提子还没轮到；fade=提子飞向收子区半途；pause=飞到后停顿中；land=已落入收子区）" % _shot_freeze_phase())
 	# ★ 必须冻结动画：`_capture_and_quit()` 要等 2 秒（等开场淡入），而落子/提子各只有
 	#   `STONE_ANIM_TIME`(0.3s) —— 不冻结的话截到的永远是"两段都跑完了"，
 	#   这张截图对动画这件事等于没测（同 `--shotdrop` 的道理）。
@@ -21229,8 +21467,13 @@ func _setup_shot_capture() -> void:
 	#   冻结会让 `_process` 提前返回，那边的穷举对照会读到不推进的动画状态）。
 	if "--screenshot" in _argv() and _capture_anims.size() > 0:
 		var phase := _shot_freeze_phase()
-		# 推进到想看的时刻：drop = 落子走一半；fade = 落子走完 + 提子再走一半
-		_process(STONE_ANIM_TIME * (0.5 if phase == "drop" else 1.5))
+		# 推进到想看的时刻：drop = 落子走一半；fade = 落子走完 + 提子再走一半；land = 整段走完（看收子区计数）
+		var adv: float = STONE_ANIM_TIME * (0.5 if phase == "drop" else (2.0 if phase != "fade" else 1.5))
+		if phase == "land":
+			adv += capture_tray_pause + 0.02
+		elif phase == "pause":
+			adv += capture_tray_pause * 0.5
+		_process(adv)
 		_anim_freeze = true
 
 
@@ -21435,7 +21678,8 @@ func _shot_wave_report(path: Array[int], liberty: int) -> void:
 			k, int(_capture_anims[k].get("wave", 0)), str(tile_centers[k].round()), str(bb), mul])
 
 
-## 截图冻结档位（`--capfreeze=drop|fade`，默认 fade）：只给 `--shotcap` 用。
+## 截图冻结档位（`--capfreeze=drop|fade|pause|land`，默认 fade）：只给 `--shotcap` 用。
+## pause = 已飞到收子区、停顿中（还没并入小堆）；land = 停顿结束已并入。
 ## 为什么不合成一档：`drop` 那一帧要"提子**还没动**"，`fade` 那一帧要"提子**动到一半**"，
 ## 二者互斥 ⇒ 必须分两档，否则两件观感里总有一件没有图可证。
 func _shot_freeze_phase() -> String:
@@ -22089,27 +22333,34 @@ func _stone_paint(i: int) -> Dictionary:
 		var ps: Dictionary = _place_drop_state(1.0 - _place_anims[i] / STONE_ANIM_TIME)
 		var cd: Color = piece_color_black if board[i] == Stone.BLACK else piece_color_white
 		cd.a *= ps["alpha"]
-		return {"draw": true, "col": cd, "off": ps["off"], "layer": 1}
-	# ② 正在消散的提子。⚠️ 此刻 `board[i]` **已经是 EMPTY**（`place_stone()` 里先
+		return {"draw": true, "col": cd, "off": ps["off"], "layer": 1, "scale": 1.0}
+	# ② 正在飞向收子区的提子。⚠️ 此刻 `board[i]` **已经是 EMPTY**（`place_stone()` 里先
 	#    `remove_dead_stones()` 把棋盘清掉、再记 `_capture_anims`）⇒ 判定**只能**看
 	#    `_capture_anims`，绝不能再加一条"board 非空"的前提（那正是原来的 bug）。
-	#    颜色取记录里的 `color`（被提方）；位移与透明度走 `_capture_fade_state()`。
-	# ★★ 层号必须与下落那一手**同为 1**：口径是「**任何离位的棋子都最后画**」——
-	#    提子从 2026-09-29 起会**向上升出本格**（必然压到上方邻格），若还留在 layer 0
-	#    按索引序画，序号更大的邻格棋子就会把它盖住 —— 与「落子被已有棋子遮挡」同一个坑。
-	#    起手那一帧 off=0（棋子还在自己格上、不与任何格重叠）⇒ 挪到最后画**逐像素等价**。
+	#    颜色取记录里的 `color`（被提方）；路线/缩放/透明度走 `_capture_fly_state()`。
 	if _capture_anims.has(i):
 		var cap: Dictionary = _capture_anims[i]
+		if float(cap.get("time_left", 0.0)) <= 0.0:
+			return {"draw": false, "col": Color(0, 0, 0, 0), "off": Vector2.ZERO, "layer": 0, "scale": 1.0}
 		var t := 1.0 - clampf(cap["time_left"] / STONE_ANIM_TIME, 0.0, 1.0)
-		var cs: Dictionary = _capture_fade_state(t)
+		var to: Vector2 = _capture_tray_slot(int(cap["color"]), int(cap.get("slot", 0)))
+		var cs: Dictionary = _capture_fly_state(tile_centers[i], to, t)
 		var cc: Color = piece_color_black if cap["color"] == Stone.BLACK else piece_color_white
 		cc.a *= cs["alpha"]
-		return {"draw": true, "col": cc, "off": cs["off"], "layer": 1}
+		return {"draw": true, "col": cc, "off": cs["off"], "layer": 1, "scale": cs["scale"]}
 	# ③ 静止棋子
 	if board[i] != Stone.EMPTY:
 		var cst: Color = piece_color_black if board[i] == Stone.BLACK else piece_color_white
-		return {"draw": true, "col": cst, "off": Vector2.ZERO, "layer": 0}
-	return {"draw": false, "col": Color(0, 0, 0, 0), "off": Vector2.ZERO, "layer": 0}
+		return {"draw": true, "col": cst, "off": Vector2.ZERO, "layer": 0, "scale": 1.0}
+	return {"draw": false, "col": Color(0, 0, 0, 0), "off": Vector2.ZERO, "layer": 0, "scale": 1.0}
+
+
+func _draw_tile_fill_scaled(i: int, col: Color, center_pos: Vector2, s: float) -> void:
+	var c0: Vector2 = tile_centers[i]
+	var out := PackedVector2Array()
+	for p in _tile_points_for_draw(i):
+		out.push_back(center_pos + (p - c0) * s)
+	draw_colored_polygon(out, col)
 
 
 func _draw_tile_fill(i: int, col: Color, off: Vector2 = Vector2.ZERO) -> void:
@@ -22204,29 +22455,6 @@ func _tile_glazed_colors(points: PackedVector2Array, col: Color) -> PackedColorA
 		out.push_back(c)
 	return out
 
-func _draw_stone_gloss(i: int, col: Color, off: Vector2) -> void:
-	if stone_gloss <= 0.001 or _min_tile_r <= 0.0:
-		return
-	if i < 0 or i >= tile_centers.size():
-		return
-	# 白子（亮面）压弱、黑子给足 —— 亮面上再叠亮等于没有对比。
-	var gain: float = STONE_GLOSS_WHITE_GAIN if col.get_luminance() > STONE_GLOSS_LIGHT_SPLIT else 1.0
-	var a: float = stone_gloss * STONE_GLOSS_ALPHA * col.a * gain
-	if a <= 0.001:
-		return
-	var dir: Vector2 = TILE_GLAZE_LIGHT.normalized()
-	var dist: float = _min_tile_r * STONE_GLOSS_OFFSET
-	var radius: float = maxf(_min_tile_r * STONE_GLOSS_RADIUS, 2.0)
-	var room: float = _min_tile_r * 0.95 - dist     # 偏移吃掉之后还剩多少能当半径
-	if room < 1.0:
-		return
-	radius = minf(radius, room)
-	var c: Vector2 = tile_centers[i] + off + dir * dist
-	for s in STONE_GLOSS_SOFT_STEPS:
-		# t = 0 → 最外圈（大而淡）；t = 1 → 最内芯（小而浓）⇒ 叠加出径向柔化
-		var t: float = float(s) / float(maxi(STONE_GLOSS_SOFT_STEPS - 1, 1))
-		draw_circle(c, lerpf(radius, radius * 0.45, t), Color(1, 1, 1, a * lerpf(0.35, 1.0, t)))
-
 ## 按棋块**一次**扫出全部棋子的 {点数, 气}。visited 保证每块只算一次。
 ## 只在面模式 `_draw()` 开头调；提子动画里 `board[i]` 已置空，那几格缓存没有 ⇒ 装饰自动跳过
 ## （空中那颗子不该还带"打吃侵蚀"，它已经死了）。
@@ -22287,16 +22515,19 @@ func _rebuild_stone_deco_cache() -> void:
 		for t in g:
 			seen[t] = true
 			_stone_deco_cache[t] = {"n": g.size(), "lib": lib}
+	# 正在飞向收子区的提子（board 已置空）：沿用被提时的块大小，花纹跟着砖继续画。
+	# ★ 必须覆盖：空出来的格常被判成单眼写进缓存，不覆盖就会把打吃灰罩/X 画到飞着的提子上。
+	for k in _capture_anims.keys():
+		var ck: int = int(k)
+		if ck < 0 or ck >= board.size():
+			continue
+		var cd: Dictionary = _capture_anims[k]
+		_stone_deco_cache[ck] = {"n": int(cd.get("n", 1)), "lib": 3}
 
-## 棋子的"价值"装饰：三件都读棋局事实，不另算一套。
-##   ① 点数纹样：块越大，内环越多（孤子 0 环 / 2 子 1 点 / 3~5 子 1 环 / ≥6 子 2 环）
-##   ② 打吃侵蚀：气 3→0 无、气 2 浅、气 1 深；对方色从砖边向心咬出楔形
-##   ③ 同块连接：同色相邻子之间一条亮带 ⇒ 一块棋读成一体
-## 棋子的**纹样墨色**：深色子给亮纹、亮色子给暗纹 —— 同一色系的"提亮"在白子上等于没画
-## （这是上一版"看不出图案"的第一原因）。返回的 alpha 已乘 `k`。
+## 花纹墨色：一律往棋子本色**压暗**刻槽（白瓷灰纹 / 黑瓷深纹）—— 提亮会把黑白子都染成灰。
+## 返回的 alpha = 纹路深度 k × 棋子 alpha。
 func _stone_mark_color(col: Color, k: float) -> Color:
-	var light_stone: bool = col.get_luminance() > 0.45
-	var m: Color = col.darkened(0.62) if light_stone else col.lightened(0.62)
+	var m: Color = col.darkened(clampf(stone_mark_shift, 0.0, 1.0))
 	m.a = clampf(k, 0.0, 1.0) * col.a
 	return m
 
@@ -22315,17 +22546,10 @@ func _inset_pts(pts: PackedVector2Array, ratio: float, off: Vector2) -> PackedVe
 		out.push_back(c + (p - c) * rf + off)
 	return out
 
-## 棋子装饰的**唯一实现**。
-##
-## ★★ 2026-12-02 第三版（用户否掉前两版：`太淡`→`线框太丑`）。查过成熟做法后的口径：
-##   · KataGo / Lizzie / kifubara 的分析叠加层全部是**面**：领地=整点淡色覆盖、
-##     危险棋块=**整块**红色叠加、死子=一颗 × 标记 —— 没有一处给每颗子描框；
-##   · 玉石/琉璃质感的教程口径一致：**斜面浮雕 + 多层内阴影 + 投影 + 云纹**，
-##     "只填纯色会死板"，但**没有一条靠描边**；
-##   · 单位强度可视化的通用做法是尺寸 / 热色 / 透明度，警告是"图标地狱"（Slay the Spire 被点名）。
-##   ⇒ 本函数只画**面**：套叠三层（外暗环 / 亮心）+ 整块淡雾 + 危险整块覆盖 + 一颗 ×。
-##   **一根装饰线都不画**（唯一保留的 `draw_polyline` 已全部删除）。
-func _draw_stone_deco(i: int, col: Color, off: Vector2) -> void:
+## 棋子装饰的入口：材质（花纹 + 薄雾 + 打吃）的唯一调用点。
+## scale != 1 时按 center_pos 缩放（提子飞向收子区），花纹跟着砖一起缩小。
+func _draw_stone_deco(i: int, col: Color, off: Vector2, scale: float = 1.0,
+		center_pos: Vector2 = Vector2.INF) -> void:
 	if i < 0 or i >= tile_centers.size() or not _stone_deco_cache.has(i):
 		return
 	if _min_tile_r <= 0.0 or col.a <= 0.001:
@@ -22336,94 +22560,100 @@ func _draw_stone_deco(i: int, col: Color, off: Vector2) -> void:
 	var info: Dictionary = _stone_deco_cache[i]
 	var n: int = int(info["n"])
 	var lib: int = int(info["lib"])
-	var c: Vector2 = tile_centers[i] + off
 	var tier: float = clampf(float(n) / 6.0, 0.0, 1.0)
+	if absf(scale - 1.0) > 0.001:
+		var cpos: Vector2 = center_pos if center_pos != Vector2.INF else tile_centers[i] + off
+		var c0: Vector2 = tile_centers[i]
+		var spts := PackedVector2Array()
+		for p in pts:
+			spts.push_back(cpos + (p - c0) * scale)
+		_draw_stone_material(spts, col, Vector2.ZERO, tier, n, lib, cpos, i, scale)
+		return
+	var c: Vector2 = tile_centers[i] + off
 	_draw_stone_material(pts, col, off, tier, n, lib, c, i)
 
-## 提子**爆裂**：把那块砖按扇形拆成 `capture_shards` 个三角形，各自朝外飞散 + 自转 + 淡出。
-## ★ 与整块上升并列（不是替换）：`t < 0.35` 还是完整一块，之后**本体收缩 + 碎片散开**，
-##   读作"这块砖被敲碎了"，而不是"这块砖飞走了"。
-## ★ 碎片几何**全部由砖形自身派生**（相邻顶点 + 形心切扇形），所以任何盘型的砖都能碎，
-##   不需要为 4 边 / 5~7 边各写一套。位置由砖号哈希定 ⇒ 同一手棋每次复现一样，不闪。
-func _draw_capture_burst(i: int, col: Color, off: Vector2, t: float) -> void:
-	if capture_burst <= 0.001 or _min_tile_r <= 0.0:
-		return
-	var tt: float = clampf((t - 0.30) / 0.70, 0.0, 1.0)   # 前 30% 仍是一整块
-	if tt <= 0.001:
-		return
-	var pts: PackedVector2Array = _tile_points_for_draw(i)
-	var nn: int = pts.size()
-	if nn < 3:
+## 贴砖形的花纹（棋子 / 终局领地共用）：边框刻槽 + 中心点 + 每边中点连线。
+## 几何只跟砖形走（不随块大小改内缩比）；连线画到边中点 ⇒ 相邻同色砖 / 同归属领地在共享边中点接成网。
+## mask：按边给是否画连线（空 = 全画；领地只连同归属邻格）。
+func _draw_tile_motif(pts: PackedVector2Array, off: Vector2, ink: Color, dot_col: Color,
+		mask: Array = []) -> void:
+	var n: int = pts.size()
+	if n < 3 or (ink.a <= 0.001 and dot_col.a <= 0.001):
 		return
 	var c := Vector2.ZERO
 	for p in pts:
 		c += p
-	c /= float(nn)
-	var h: int = absi(hash(i * 104729 + 7))
-	var nsh: int = maxi(capture_shards, 3)
-	for k in nsh:
-		var ia: int = k % nn
-		var ib: int = (k + 1) % nn
-		var a: Vector2 = pts[ia] + off
-		var b: Vector2 = pts[ib] + off
-		# 扇形块：边 a→b + 形心，再朝自身形心收 0.42（留出缝，才读成"碎"）
-		var sc: Vector2 = (a + b + c + off) / 3.0
-		var tri := PackedVector2Array([
-			sc + (a - sc) * 0.58, sc + (b - sc) * 0.58, sc + (c + off - sc) * 0.58])
-		# 飞散：方向 = 形心 → 该块中心；速度带一点哈希抖动，避免整齐得像花瓣
-		var dir: Vector2 = (sc - (c + off))
-		if dir.length() < 0.001:
-			dir = Vector2(0.0, -1.0)
-		dir = dir.normalized()
-		var jitter: float = 0.72 + 0.56 * (float((h >> (k * 3)) & 31) / 31.0)
-		var travel: float = _min_tile_r * 2.4 * tt * jitter
-		var spin: float = (float((h >> (k * 5)) & 63) / 63.0 - 0.5) * 0.9 * tt
-		var mv: Vector2 = dir * travel + Vector2(0.0, -_min_tile_r * 0.35 * tt)
-		var out := PackedVector2Array()
-		for q in tri:
-			var rel: Vector2 = q - sc
-			var cs: float = cos(spin)
-			var sn: float = sin(spin)
-			out.push_back(sc + Vector2(rel.x * cs - rel.y * sn, rel.x * sn + rel.y * cs) + mv)
-		var sh: Color = col
-		sh.a = col.a * (1.0 - tt) * capture_burst
-		draw_colored_polygon(out, sh)
+	c /= float(n)
+	# 内切半径 r = 2A/周长：线宽 / 槽宽按它缩放，薄砖厚砖同一比例
+	var peri := 0.0
+	var cross := 0.0
+	for k in n:
+		var p1: Vector2 = pts[k]
+		var p2: Vector2 = pts[(k + 1) % n]
+		peri += p1.distance_to(p2)
+		cross += p1.x * p2.y - p1.y * p2.x
+	var r_in: float = absf(cross) / maxf(peri, 1e-6)
+	if r_in <= 0.01:
+		return
+	# ① 连线：中心 → 各边中点
+	if stone_pattern_spoke > 0.001:
+		var sw: float = maxf(r_in * 0.10 * stone_pattern_spoke, 1.0)
+		for k in n:
+			if not mask.is_empty() and (k >= mask.size() or not bool(mask[k])):
+				continue
+			var m: Vector2 = (pts[k] + pts[(k + 1) % n]) * 0.5 + off
+			draw_line(c + off, m, ink, sw, true)
+	# ② 边框刻槽（沿砖形的闭合带）
+	var ro: float = clampf(stone_pattern_ring_out, 0.05, 1.0)
+	var ri: float = clampf(stone_pattern_ring_in, 0.02, maxf(ro - 0.02, 0.02))
+	var po := PackedVector2Array()
+	var pi := PackedVector2Array()
+	for p in pts:
+		po.push_back(c + off + (p - c) * ro)
+		pi.push_back(c + off + (p - c) * ri)
+	for k in n:
+		var k2: int = (k + 1) % n
+		draw_colored_polygon(PackedVector2Array([po[k], po[k2], pi[k2], pi[k]]), ink)
+	# ③ 中心点：同形小砖
+	var cr: float = clampf(stone_pattern_core, 0.04, 0.8)
+	var core := PackedVector2Array()
+	for p in pts:
+		core.push_back(c + off + (p - c) * cr)
+	draw_colored_polygon(core, dot_col)
 
-## 棋子**材质层**（薄雾 + 暗环 + 亮心），与危险覆盖分开：
-## ★ 抽出来是为了让**悬浮预览**用同一个实现 —— 预览与落下的那块砖必须长得一模一样，
-##   否则"看着要落下的样子"和"落下去的样子"是两件事（用户 2026-12-02：
-##   「把落子预览和这些动画全部结合起来」）。
+## 棋子**材质层**（花纹 + 薄雾 + 打吃），与危险覆盖分开：
+## ★ 抽出来是为了让**悬浮预览**用同一个实现 —— 预览与落下的那块砖必须长得一模一样。
 func _draw_stone_material(pts: PackedVector2Array, col: Color, off: Vector2,
-		tier: float, n: int, lib: int, c: Vector2, i_stone: int = -1) -> void:
+		tier: float, n: int, lib: int, c: Vector2, i_stone: int = -1, scale: float = 1.0) -> void:
 	if pts.size() < 3:
 		return
 	# ① 棋块薄雾：同块每一颗都盖同一层极淡的雾 ⇒ 整块读成一整片材料（不靠连线）
 	if stone_group_band > 0.001 and n >= 2:
-		var mist: Color = _stone_mark_color(col, stone_group_band * lerpf(0.10, 0.22, tier))
+		var mist: Color = _stone_mark_color(col, stone_group_band * lerpf(0.06, 0.14, tier))
 		draw_colored_polygon(pts, mist)
-	# ② 三层套叠面 = 内阴影 + 亮心（"玉/瓷"的读法，不是描边）
+	# ② 花纹：块越大纹路越深（深度 = 墨色 alpha），内缩比固定
 	if stone_value_pattern > 0.001:
 		var k: float = clampf(stone_value_pattern, 0.0, 1.0)
-		var rim: Color = col.darkened(0.20 * k)
-		rim.a = col.a * 0.92
-		var core: Color = col.lightened(lerpf(0.05, 0.15, tier) * k)
-		core.a = col.a
-		draw_colored_polygon(_inset_pts(pts, lerpf(0.70, 0.84, tier), off), rim)
-		draw_colored_polygon(_inset_pts(pts, lerpf(0.44, 0.60, tier), off), core)
+		var dep: float = k * lerpf(stone_pattern_depth_low, 1.0, tier)
+		_draw_tile_motif(pts, off, _stone_mark_color(col, dep),
+			_stone_mark_color(col, minf(dep * 1.15, 1.0)))
 	# ③ 危险：整块被对方色覆盖（kifubara 的"红色叠加层"同款），气 2 淡、气 1 深
 	if stone_erosion > 0.001 and lib < 3:
-		var danger: float = clampf((3.0 - float(lib)) / 3.0, 0.0, 1.0)
+		# 气 2 几乎不染（只留一档极淡提示），气 1 才明显；平方曲线防止两边棋子常年发灰
+		var raw: float = clampf((3.0 - float(lib)) / 3.0, 0.0, 1.0)
+		var danger: float = raw * raw
 		# 对方色：按"本子是谁的子"取，而不是按颜色亮暗猜（主题可能换过棋子色）。
 		var mine: int = board[i_stone] if i_stone >= 0 and i_stone < board.size() else Stone.BLACK
 		var opp: Color = piece_color_white if mine == Stone.BLACK else piece_color_black
 		var wash: Color = opp
-		wash.a = stone_erosion * danger * col.a * 0.40
+		wash.a = stone_erosion * danger * col.a * 0.34
 		draw_colored_polygon(pts, wash)
 		if lib <= 1:
 			var xc: Color = opp
 			xc.a = stone_erosion * col.a * 0.85
-			var e: float = _min_tile_r * 0.34
-			var w: float = maxf(_min_tile_r * 0.14, 1.4)
+			var sc: float = maxf(scale, 0.05)
+			var e: float = _min_tile_r * 0.34 * sc
+			var w: float = maxf(_min_tile_r * 0.14 * sc, 1.4)
 			draw_line(c + Vector2(-e, -e), c + Vector2(e, e), xc, w, true)
 			draw_line(c + Vector2(e, -e), c + Vector2(-e, e), xc, w, true)
 
@@ -22457,9 +22687,9 @@ func _draw_tile_chips(i: int, col: Color, off: Vector2 = Vector2.ZERO) -> void:
 		draw_colored_polygon(PackedVector2Array([
 			v, v + da, v + (c - v).normalized() * depth, v + db]), hole)
 
-## **眼**：被单色围死的空点。铺一层该方淡色 + 中心一块小实面（面语言，不描圈）。
+## **眼**：被单色围死的空点。单眼（真眼）= 中心镂空的瓷砖（只留一圈归属色瓷边）；眼位空间 = 只淡铺。
 func _draw_eye_mark(i: int, off: Vector2 = Vector2.ZERO) -> void:
-	if tile_eye_mark <= 0.001 or not _stone_deco_cache.has(i):
+	if tile_eye_mark <= 0.001 or not _stone_deco_cache.has(i) or _capture_anims.has(i):
 		return
 	var info: Dictionary = _stone_deco_cache[i]
 	var is_ko: bool = ko_point == i
@@ -22469,7 +22699,7 @@ func _draw_eye_mark(i: int, off: Vector2 = Vector2.ZERO) -> void:
 	if pts.size() < 3:
 		return
 	var c: Vector2 = tile_centers[i] + off
-	# ① 劫点：与眼同一族（空点标记）。淡铺 + 一颗**空心**记 —— 空心=可争夺，实心=已成眼。
+	# ① 劫点：淡铺 + 一颗空心圈（空心 = 可争夺）
 	if is_ko:
 		var ink: Color = Color(1.0, 1.0, 1.0, 0.0)
 		ink = piece_color_black if GameConfig.ink_color().get_luminance() > 0.5 else piece_color_white
@@ -22483,15 +22713,28 @@ func _draw_eye_mark(i: int, off: Vector2 = Vector2.ZERO) -> void:
 	if not info.has("eye"):
 		return
 	var own: Color = piece_color_black if int(info["eye"]) == Stone.BLACK else piece_color_white
-	var wash: Color = own
 	var region: int = int(info.get("region", 1))
-	# ② 单眼（1 格）：淡铺 + 中心实心块；③ 眼位空间（≥2 格）：只淡铺，不点 —— 空间大小由面积自己说。
-	wash.a = tile_eye_mark * (0.18 if region == 1 else 0.10)
-	draw_colored_polygon(pts, wash)
+	# ② 单眼（1 格）：中心镂空的瓷砖 —— 外圈归属色瓷边，中心露出底砖；内沿压一道暗边读成切口
 	if region == 1:
-		var dot: Color = own
-		dot.a = tile_eye_mark * 0.80
-		draw_colored_polygon(_inset_pts(pts, 0.44, off), dot)
+		var hole: float = clampf(tile_eye_hole, 0.12, 0.80)
+		# 整格用棋子同款填充（底色 + 浮雕面 + 釉面/暗角），颜色与相邻棋砖完全一致；
+		# 中心再盖一块底砖同色的小多边形 = 镂空。alpha 直接取 tile_eye_mark 让 0 以外的档位可淡入。
+		var own_face: Color = own
+		own_face.a = clampf(tile_eye_mark * 1.2, 0.0, 1.0)
+		_fill_tile_glazed(pts, own_face, i)
+		_draw_tile_chips(i, own_face)
+		var hole_pts: PackedVector2Array = _inset_pts(pts, hole, off)
+		_fill_tile_glazed(hole_pts, _tile_draw_color(i), i)
+		var edge: Color = _vignette_tile_color(i, own).lightened(tile_bevel_lift).darkened(0.45)
+		edge.a = 1.0
+		var loop: PackedVector2Array = hole_pts.duplicate()
+		loop.push_back(loop[0])
+		draw_polyline(loop, edge, maxf(_min_tile_r * 0.10, 1.2), true)
+		return
+	# ③ 眼位空间（≥2 格）：只淡铺，不点 —— 空间大小由面积自己说
+	var wash: Color = own
+	wash.a = tile_eye_mark * 0.10
+	draw_colored_polygon(pts, wash)
 
 
 ## 教程关：给**目标块**描一圈。
@@ -22503,7 +22746,9 @@ func _draw_eye_mark(i: int, off: Vector2 = Vector2.ZERO) -> void:
 ## ★ 按格描而不是按块描外轮廓：目标块可能是多片（`target` 是格表），逐格描天然覆盖，
 ##   也不必在这里重算连通块（那会与 `_eg_target_alive()` 的口径分家）。
 func _draw_eg_target_ring() -> void:
-	var tgt: Array = _endgame.get("target", []) as Array
+	# ★ 编辑态读 `_edit_target`：那时 `_endgame` 是空的（编辑不属于任何题），
+	#   读它会让"右键设了目标却看不见圈" —— 而圈正是编辑器里唯一的可视化确认。
+	var tgt: Array = _edit_target if _edit_mode else (_endgame.get("target", []) as Array)
 	if tgt.is_empty():
 		return
 	var col: Color = GameConfig.accent_color()
@@ -22620,6 +22865,30 @@ func _capture_depths(placed: int, ids: Array[int]) -> Dictionary:
 			depth[i] = d
 	return depth
 
+## 被提的每颗子所在被提块的**点数**（只沿 removed_ids 内部连边找连通块）：提子飞行时花纹按原块大小画。
+func _captured_group_sizes(ids: Array[int]) -> Dictionary:
+	var want: Dictionary = {}
+	for i in ids:
+		want[i] = true
+	var sizes: Dictionary = {}
+	var seen: Dictionary = {}
+	for i in ids:
+		if seen.has(i):
+			continue
+		var comp: Array[int] = []
+		var stack: Array[int] = [i]
+		seen[i] = true
+		while not stack.is_empty():
+			var cur: int = stack.pop_back()
+			comp.append(cur)
+			for nb in adjacency[cur]:
+				if want.has(nb) and not seen.has(nb):
+					seen[nb] = true
+					stack.append(nb)
+		for t in comp:
+			sizes[t] = comp.size()
+	return sizes
+
 ## 本手提子的**最深层层号**（只提一层时为 0）。自检与记录共用，别就地再算一遍。
 func _capture_wave_max(depths: Dictionary) -> int:
 	var mx := 0
@@ -22632,23 +22901,70 @@ func _capture_wave_max(depths: Dictionary) -> int:
 func _capture_end_time(wave: int, wave_max: int) -> float:
 	return _capture_delay() + _capture_wave_start(wave, wave_max) + STONE_ANIM_TIME
 
-## 提子消散的瞬时状态：`k` = **已过**比例 0→1（0 = 刚被提、棋子还在原格；1 = 已升空散尽）。
-## 2026-09-29 用户口令「把提子也改成向上平移淡出」—— 与落子成**镜像**：
-##   落子 = 从上方落下来 + 由淡转实；提子 = **向上升走** + 由实转无。
-## ★ 两条硬规矩（都按"这 0.3 秒里人能看到什么"定的，不是手感）：
-##   ① **高度必须复用 `_drop_height()`**，绝不能新开一个旋钮 ——
-##      于是「提子的终点 == 落子的起点」是同一个数，两段位移合起来正好是一趟来回。
-##      新增旋钮会让两处各调各的、必然调歪（同 §"高度只留一个旋钮"那条）。
-##   ② 缓动取**先快后慢** `1-(1-t)²`，**不是**落子 `1-t²` 的时间反演：
-##      反演会把位移全挤进最后 30%，而那时 alpha 已经 ≈0.2 ⇒ 用户**根本看不见平移**，
-##      只剩"原地淡出"—— 正是这次要改掉的东西。自检据此钉死「半途至少走完 40% 行程」。
-func _capture_fade_state(k: float) -> Dictionary:
+## 提子飞向收子区的瞬时状态：`k` = **已过**比例 0→1（0 = 还在原格；1 = 已落入收子区）。
+## 先快后慢（`1-(1-t)²`）走完全程，alpha = `1-t²`（前段保持实色、临近收子区才淡出）。
+func _capture_fly_state(from: Vector2, to: Vector2, k: float) -> Dictionary:
 	var tt := clampf(k, 0.0, 1.0)
-	var back := 1.0 - tt
+	var e: float = 1.0 - (1.0 - tt) * (1.0 - tt)
 	return {
-		"off": Vector2(0.0, -_drop_height() * (1.0 - back * back)),
-		"alpha": 1.0 - tt,
+		"off": from.lerp(to, e) - from,
+		"alpha": 1.0 - tt * tt,
+		"scale": lerpf(1.0, capture_tray_scale, e),
 	}
+
+
+## 收子区落点：屏幕底边留白条里，左 = 黑方提掉的白子、右 = 白方提掉的黑子。
+## slot 是堆内序号（超出的夹到最后一格，直接叠在堆上）。
+func _capture_tray_slot(captured_color: int, slot: int) -> Vector2:
+	var vs: Vector2 = get_viewport_rect().size
+	var area: Rect2 = board_area()
+	var y: float = vs.y - GameConfig.board_margin() * 0.5
+	var shown: int = clampi(slot, 0, maxi(capture_tray_max - 1, 0))
+	var step: float = capture_tray_icon * 0.62
+	if captured_color == Stone.WHITE:
+		return Vector2(area.position.x + capture_tray_icon * 0.5 + shown * step, y)
+	return Vector2(area.end.x - capture_tray_icon * 0.5 - shown * step, y)
+
+
+## 收子区：已落定的小瓷砖堆 + 「提 N」计数。还在飞的先不算进来（不重复画）。
+func _draw_capture_trays() -> void:
+	_draw_capture_tray_side(Stone.WHITE, black_prisoners)
+	_draw_capture_tray_side(Stone.BLACK, white_prisoners)
+
+
+func _draw_capture_tray_side(captured_color: int, total: int) -> void:
+	var flying := 0
+	for k in _capture_anims.keys():
+		if int(_capture_anims[k].get("color", -1)) == captured_color:
+			flying += 1
+	var landed: int = maxi(total - flying, 0)
+	if landed <= 0:
+		return
+	var col: Color = piece_color_black if captured_color == Stone.BLACK else piece_color_white
+	var hw: float = capture_tray_icon * 0.5
+	var hh: float = capture_tray_icon * 0.62
+	var oc: Color = col.darkened(0.45)
+	oc.a = 1.0
+	var shown: int = mini(landed, capture_tray_max)
+	for j in shown:
+		var p: Vector2 = _capture_tray_slot(captured_color, j)
+		var diamond := PackedVector2Array([
+			p + Vector2(0.0, -hh), p + Vector2(hw, 0.0), p + Vector2(0.0, hh), p + Vector2(-hw, 0.0)])
+		draw_colored_polygon(diamond, col)
+		var loop := diamond.duplicate()
+		loop.push_back(diamond[0])
+		draw_polyline(loop, oc, 1.2, true)
+	# 计数贴在堆的内侧（左堆向右写、右堆向左写）
+	var f: Font = _pick_font(false)
+	var txt: String = "提 %d" % total
+	var fs: int = 15
+	var tw: float = f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var last_x: float = _capture_tray_slot(captured_color, shown - 1).x
+	var gap: float = 5.0
+	var tx: float = last_x + hw + gap if captured_color == Stone.WHITE else last_x - hw - gap - tw
+	var ty: float = _capture_tray_slot(captured_color, 0).y + fs * 0.36
+	draw_string(f, Vector2(tx, ty), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+		GameConfig.readable_ink_on(background_color))
 
 ## 此刻是否该显示悬浮预览 —— ★ `_draw_hover_preview()` 与自检共用本判据（自检测的是真门槛）。
 ## 三层：① 鼠标确实停在某块瓷砖上；② 该格是空点；③ 流程/界面层（`_place_block_reason`，
@@ -25976,8 +26292,6 @@ func _sync_ai_engine_color() -> void:
 		ai_engine.setup(adjacency, col)
 	if ai_liushui != null:
 		ai_liushui.setup(adjacency, col)
-	if ai_yema != null:
-		ai_yema.setup(adjacency, col)
 	# ★ 2026-12-02 补：`ai_tgn` 也必须在这里重接（漏了这一行 ⇒ 天工在"盘晚建"的路径下拿到空邻接表，
 	#   症状是轮到它就停手）。任何新增 AI 档都要加进这里 —— `defer_build` 会让
 	#   `generate_board()` 晚于引擎创建，`_ready()` 里拿到的是空 `adjacency`。
@@ -25987,7 +26301,7 @@ func _sync_ai_engine_color() -> void:
 	_sync_komi_to_engine()
 
 ## 座位名（本地/人机的选盘浮层用）。
-## ★ 人机：座位1 是 AI ⇒ 用**档名**（磐石/疾风/流水/野马），与身份槽同一真源
+## ★ 人机：座位1 是 AI ⇒ 用**档名**（磐石/疾风/流水/天工），与身份槽同一真源
 ##   （`_ai_opponent_label()`），别在浮层里另写一个名字。
 func _local_seat_name(seat: int) -> String:
 	if game_mode == VS_AI:
@@ -28768,11 +29082,8 @@ var xg_play_mode := false        # true = 白方由骨架接管（疾风档；_r
 ## true = 白方由**渗流引擎** `LiushuiAI` 接管（流水档；_ready 从 GameConfig.liushui_opponent 读）。
 ## ★ 与 `xg_play_mode` 平级、互斥、恒 false 的默认值 —— 三档（磐石/疾风/流水）里只有一档为真。
 var liushui_play_mode := false
-## true = 白方由**神经网络先验引擎** `YemaAI` 接管（野马档；_ready 从 GameConfig.yema_opponent 读）。
-## ★ 与上两者平级、互斥。四档（磐石/疾风/流水/野马）里恒只有一档为真。
-var yema_play_mode := false
 ## true = 白方由**图神经网络** `TGNAI` 接管（天工档；_ready 从 GameConfig.tgn_opponent 读）。
-## ★ 与上三者平级、互斥。五档（磐石/疾风/流水/野马/天工）里恒只有一档为真。
+## ★ 与上两者平级、互斥。四档（磐石/疾风/流水/天工）里恒只有一档为真。
 var tgn_play_mode := false
 var _xg_rng := RandomNumberGenerator.new()
 
@@ -29540,344 +29851,6 @@ func _xg_duel_probe() -> void:
 	get_tree().quit()
 
 
-## 仪器（--yemaduel，2026-10-23）：野马**开网络** vs **关网络**（= 同参数磐石）配对换色自弈。
-##
-## ★ 为什么必须有这一条：`--yematest` 能证明"网络接上了、先验进了根层、钩子位置对"，
-##   但它**一个字都没说棋有没有变强**。而 §137（Goodhart）的教训正是"训练场指标涨、
-##   真局反而退"—— 那次自救率 23.6%→62% 的旋钮，真局配对是被提子**多了** 24 个/局。
-##   ⇒ 接入后的第一件事就是真局 A/B，且**只认结构量**（胜负 / 被提子数）；
-##     目差只当参考：同一批数据在双峰分布下"均值+t"与"胜率"会给出相反结论（§125）。
-##
-## ★ 可复现（否则配对结论不能读）：**单线程 + 固定 pw + 固定 seed** 三件套，
-##   时间预算设成兜底值 ⇒ `max_playouts` 是唯一停止条件。
-##   （对比 `--xgduel`：它复刻真实 200ms 预算 ⇒ 依机器负载而变 ⇒ 实测同 seed 两次
-##    跑的不是同一局，只能合并算、不能按同局配对。本仪器刻意不那样。）
-##
-## 用法：`--yemaduel`（默认 8 轮 = 16 局）｜`--yemaduel=r12`｜`--yemaduel=r8:pw80:s20261023`
-func _yema_duel_probe() -> void:
-	var rounds := 8
-	var pw_lim := 50
-	var base_seed := 20261023
-	var max_moves := 260
-	var nn_w := 1.0            # 开NN 那一侧的 `nn_weight`（0.3 = 名次混合只取三成）
-	# A 侧的**先验来源**：0 = 神经网络（历史基线）｜1 = 渗流｜2 = 两者名次各半。
-	# 只作用于 A 侧，与 `w` / `ap` 同规矩 —— B 侧要么关网络（= 纯磐石）、要么是第二份权重，
-	# 两种模式都不该混进"来源"这个变量（§47 一次只动一个轴）。
-	var prior_src := 0
-	# ★★ 这两个默认值（1.0 + 剪枝前）**故意不等于上线配置**（`ai_engine_yema.gd` 现在是
-	#   0.30 + 剪枝后）。理由：对打仪器要一个**恒定的历史基线**，才能和 11-06 之前那 48 局
-	#   并表（§116 干净基线不能跟着"当前默认值"跑；§143 同族）。
-	#   要量上线配置就显式写 `--yemaduel=...:w30:ap`。报告头必印这两个实际值 ⇒
-	#   "以为在量上线配置、其实量的是基线"不会静默发生。
-	# 开NN 那一侧的先验混合位置（`ap` token = 剪枝之后）。★ 只作用于 A 侧：
-	# B 侧要么关网络、要么是第二份权重（那时两侧必须同设置才叫 checkpoint 对打）。
-	var after_prune := false
-	# ★ `--yemaB=<权重.json>`（2026-10-26 加）：**第二份权重**。
-	#   给了 ⇒ 两侧都用网络（A=线上权重、B=这一份）⇒ 变成**两个 checkpoint 换色对打**；
-	#   没给 ⇒ 老行为：B 侧关网络（= 同参数磐石）。两种模式由这一个变量决定，没有第三种。
-	#   为什么需要：`val_top1` 换目标就不可比，且已知被搜索噪声主导（另见 nn/probe_ceiling.py）
-	#   ⇒ "新权重更强"这句话只有对打能说。用独立 flag 而不是 `--yemaduel` 的 token，
-	#   因为 token 分隔符是 `:`，而 Windows 绝对路径 `C:/...` 本身就带冒号。
-	var nn_b_path := ""
-	for a in _argv():
-		if a == "--yemaB" or a.begins_with("--yemaB="):
-			# ★ 写成整条字面量 `"--yemaB"` 才能被孤儿闸认出来（§113），
-			#   只写 begins_with("--yemaB=") 的话这个入口对闸**隐形**。
-			nn_b_path = a.substr(8).strip_edges()
-			if nn_b_path == "":
-				print("[yemaduel] ✗ 用法：--yemaB=<权重.json>（裸写会静默退化成老行为，所以直接拒）")
-				get_tree().quit(2)
-				return
-			break
-	# ★★ 2026-11-06 加 `--yemaA=<权重.json>`：A 侧原来**硬绑** `res://ai/yema_weights.json`。
-	#   后果不是"不方便"，是"想量一份还没上线的权重就只能去覆盖线上文件" —— 那是在
-	#   拿发货物当实验台，中途失败就留下一份"看起来正常"的错误线上权重。
-	#   两侧都显式（§159 同一族：A/B 仪器的两侧都不许依赖隐式默认）。
-	var nn_a_path := ""
-	for a in _argv():
-		if a == "--yemaA" or a.begins_with("--yemaA="):
-			nn_a_path = a.substr(8).strip_edges()
-			if nn_a_path == "":
-				print("[yemaduel] ✗ 用法：--yemaA=<权重.json>（裸写会静默退回线上权重，所以直接拒）")
-				get_tree().quit(2)
-				return
-			break
-	for a in _argv():
-		if a.begins_with("--yemaduel="):
-			for tok in a.substr(11).split(":"):
-				if tok.begins_with("r"):
-					rounds = int(tok.substr(1))
-				elif tok.begins_with("pw"):
-					pw_lim = int(tok.substr(2))
-				elif tok.begins_with("s"):
-					base_seed = int(tok.substr(1))
-				elif tok.begins_with("w"):
-					# `w30` = 0.30。★ 必须能调：`nn_weight=1` 是"完全用网络排序替换磐石排序"，
-					# 而磐石的 `_root_score` 是长期调过的复合启发式 —— 两者的**最优混合比**
-					# 是个经验问题，不是"接上就该用满"。实测 pw30 下全开是 4:0 全败。
-					nn_w = float(tok.substr(1)) / 100.0
-				elif tok.begins_with("ps"):
-					# `ps1` = 先验换成渗流（`LiushuiAI.prior_of()`）、`ps2` = 渗流与网络名次各半、
-					# `ps3` = 渗流 vs **纯磐石**（B 侧关网络）。
-					# ★ `ps3` 为什么必须存在：`ps1/ps2` 只量"与网络比谁好"，而网络先验本身弱于
-					#   纯磐石（37.5%）⇒ 两个都弱也照样能打出 50%。"渗流让野马更强"这句话
-					#   只有在**对纯磐石过 50%** 时才成立，那是 `ps3` 回答的问题。
-					# ★ 用两位前缀：`p` 已被 `pw` 占用，`psN` 与 `pwN` 互不前缀（§109 同族：
-					#   `p` 起步的 token 必须能唯一判定）。
-					prior_src = int(tok.substr(2))
-					if prior_src < 0 or prior_src > 3:
-						print("[yemaduel] ✗ 未知先验来源 ps%d（支持 ps0=网络 / ps1=渗流 / ps2=各半 / ps3=渗流vs纯磐石）" % prior_src)
-						get_tree().quit(1)
-						return
-				elif tok == "ap":
-					# ★ 2026-11-06：先验混合挪到 Top-K 剪枝**之后**（候选集交给磐石，
-					#   网络只重排内部顺序）。用整词比较而不是 begins_with —— `ap` 太短，
-					#   前缀匹配会把将来任何 `a…` 的 token 一起吃进去（§109 的同族）。
-					after_prune = true
-				else:
-					# 未知 token 硬报错：静默吃掉的参数会印出"看起来正常"的结果（同 --xgduel）
-					print("[yemaduel] ✗ 未知 token：「%s」（支持 rN/pwN/sN/wN/psN/ap）" % tok)
-					get_tree().quit(1)
-					return
-	if pw_lim <= 0 or rounds <= 0:
-		print("[yemaduel] ✗ 参数非法：pw=%d rounds=%d" % [pw_lim, rounds])
-		get_tree().quit(1)
-		return
-	var komi_bak: float = komi
-	komi = 0.0
-	var quiet_bak: bool = _quiet_place
-	_quiet_place = true
-	var on_wins := 0
-	var off_wins := 0
-	var draws := 0
-	# 两侧的**名字**：模式不同时标签必须跟着变，否则报告会印成"开NN vs 关NN"而实际是两个 checkpoint
-	# 对打 —— 读数的人会按错的口径解释（§118 换量纲必须同时改名）。
-	var on_tag := "A(开NN)"
-	var off_tag := "关NN"
-	var b_note := ""
-	if nn_a_path != "":
-		# 给了 `--yemaA` 但没给 `--yemaB` ⇒ 「指定权重 vs 纯磐石」，也是合法模式
-		on_tag = "A(指定权重)"
-		b_note = " | A 权重=%s" % nn_a_path
-	if nn_b_path != "":
-		on_tag = "A(线上权重)" if nn_a_path == "" else "A(指定权重)"
-		off_tag = "B(第二份权重)"
-		b_note = " | A 权重=%s | B 权重=%s" % [
-			"res://ai/yema_weights.json（线上）" if nn_a_path == "" else nn_a_path, nn_b_path]
-	if prior_src != 0:
-		# ★ 换来源必须换名字（§118）：`ps1` 的读数若还挂在 "A(开NN)" 名下，
-		#   就等着和 11-06 那批 `w30:ap` 的历史读数并表后被读成同一件事。
-		var src_name: String = "渗流先验" if prior_src != 2 else "渗流+网络各半"
-		on_tag = "A(" + src_name + ")"
-		if nn_b_path == "":
-			off_tag = "B(网络先验)" if prior_src != 3 else "B(纯磐石)"
-		b_note += " | 先验来源 A=%d B=%d" % [1 if prior_src == 3 else prior_src, 0]
-	# A 侧真实生效的来源（`ps3` = 渗流档，但对照换成了纯磐石）。
-	var a_src: int = 1 if prior_src == 3 else prior_src
-	# B 侧是否开网络：`ps3` 要的是纯磐石对照 ⇒ 只在显式给了第二份权重时才开。
-	var b_net: bool = (nn_b_path != "") or (prior_src != 0 and prior_src != 3)
-	var on_cap_sum := 0            # 开NN方**被提子数**合计（结构量，越小越好）
-	var off_cap_sum := 0
-	var illegal_all := 0
-	# 先验**存在性**累计（§96/§138）：`--yemaduel` 里 `ext_prior_last_mix` 是"最后一手"的值，
-	# 单点读数没有分辨力 ⇒ 累计"有注入的手数 / A 侧总手数"。整场为 0 就说明先验一次都没进根层。
-	var on_mix_moves := 0
-	var on_side_moves := 0
-	var on_perc_calls := 0
-	# A 侧先验耗时累计（毫秒）。★ 必须单独印：渗流有 `percolation_budget_ms` 上限，
-	# 一旦贴着上限就说明**精算被截断**（先验只覆盖了前几个候选），此时"渗流先验很弱"
-	# 读的其实是"预算不够"，而不是这个评估器的上限。
-	var on_prior_ms := 0
-	var detail: Array[String] = []
-	var t0: int = Time.get_ticks_usec()
-	var gi := 0
-	# ★ 混合位置必须印出来：`ap` 是"候选集交给磐石、网络只重排"，与默认（网络能换候选）
-	#   是两种完全不同的实验，报告里不写就会被当成同一件事的两次抽样。
-	print("[yemaduel] 盘=%s 格数=%d | %s vs %s (nn_weight=%.2f, 混合位置=%s, 先验来源 A=%s B=网络) | pw=%d 单线程 komi=0 | %d 轮（每轮 2 局换色）%s"
-		% [_bt_name(GameConfig.board_type), tiles.size(), on_tag, off_tag, nn_w,
-			"剪枝之后" if after_prune else "剪枝之前",
-			["网络", "渗流", "渗流+网络各半", "渗流（对照纯磐石）"][prior_src], pw_lim, rounds, b_note])
-	for _r in rounds:
-		for flip in 2:
-			var on_is_black: bool = (flip == 0)
-			var seed_i: int = base_seed + gi * 97
-			gi += 1
-			game_mode = LOCAL
-			reset_game(true)
-			# 两个实例只差一个开关：`nn_enabled`。其余（pw/线程/根宽/种子）逐项相同，
-			# 否则测的就不是"网络有没有用"而是"配置差"（§119：参照物不许动被测参数，
-			# 反过来也成立 —— 参照物与被测物除了被测参数之外必须逐项相同）。
-			var e_on := YemaAI.new()
-			# 与 `e_off` 同理：`weights_path` 必须在 `setup()` **之前**设（setup 里就 load 了）。
-			if nn_a_path != "":
-				e_on.weights_path = nn_a_path
-			e_on.setup(adjacency, Stone.WHITE if on_is_black else Stone.BLACK, seed_i)
-			e_on.time_budget_ms = 60000
-			e_on.threads = 1
-			e_on.root_width = 12
-			e_on.nn_weight = nn_w
-			# ★ 混合位置必须在下面那行 `_apply_search_params()` **之前**设：转给 `inner`
-			#   就发生在那里。设晚了这一局用的还是默认位置（静默错配置，报告照样好看）。
-			e_on.nn_after_prune = after_prune
-			e_on.prior_source = a_src
-			e_on._apply_search_params()
-			e_on.inner.max_playouts = pw_lim
-			var e_off := YemaAI.new()
-			# ★ `weights_path` 必须在 `setup()` **之前**设：setup 里就把权重 load 了。
-			if nn_b_path != "":
-				e_off.weights_path = nn_b_path
-			e_off.setup(adjacency, Stone.BLACK if on_is_black else Stone.WHITE, seed_i)
-			# 给了第二份权重 ⇒ 这一侧也开网络（只差权重本身）；没给 ⇒ 老行为：关网络。
-			# ★★ `psN`（N>0）时**必须**开网络：那时被测参数是「先验来源」，参照物就得是
-			#   **同权重、同混合比**的网络先验，而不是纯磐石 —— 否则量出来的是
-			#   「有先验 vs 没先验」，混进了第二个变量（§119）。
-			#   `b_net` 在外层算好（`ps3` 是唯一例外：它的目的就是拿纯磐石当对照）。
-			e_off.nn_enabled = b_net
-			e_off.time_budget_ms = 60000
-			e_off.threads = 1
-			e_off.root_width = 12
-			if b_net:
-				# 两侧 `nn_weight` 必须相同：否则测的就是"混合比差"而不是"权重/来源差"（§119）
-				e_off.nn_weight = nn_w
-			# ★★ 混合位置也必须**同侧同值**，而且必须显式设：以前这里靠"类默认值恰好
-			#   等于对打的默认值"侥幸一致 —— 2026-11-06 把 `YemaAI.nn_after_prune` 的默认
-			#   改成 `true` 之后，同一句 `--yemaduel --yemaB=...` 就静默变成
-			#   「A 剪枝前 vs B 剪枝后」，量出来的是配置差不是权重差（§119/§113）。
-			#   显式赋值 + 报告头印值，才是"两侧逐项相同"的可验证形态。
-			e_off.nn_after_prune = after_prune
-			e_off.prior_source = 0        # B 侧恒为网络来源（显式写，不靠类默认值）
-			e_off._apply_search_params()
-			e_off.inner.max_playouts = pw_lim
-			# ★ 硬失败：权重没加载成功时 `YemaAI` 会**静默**退化成"磐石"（ext_prior 空），
-			#   于是一场"两个 checkpoint 对打"实际测的是"磐石 vs 磐石"，而报告照样印胜率。
-			#   ⇒ 只要有一侧网络没就绪就直接判失败，不许出数（§106 有效分母为 0 须报红）。
-			#   ★ `ps1`（纯渗流档）不需要 A 侧网络 ⇒ 那一档不检查 A 的 `nn_ready`。
-			if (prior_src == 0 and not e_on.nn_ready) or (b_net and not e_off.nn_ready):
-				print("[yemaduel] ✗ 网络未就绪：A ready=%s err=%s｜B ready=%s err=%s"
-					% [str(e_on.nn_ready), e_on.nn_error, str(e_off.nn_ready), e_off.nn_error])
-				print("[yemaduel] ⇒ 这样打出来的是「磐石 vs 磐石」，没有分辨力 ⇒ 判失败，不出数")
-				komi = komi_bak
-				_quiet_place = quiet_bak
-				get_tree().quit(1)
-				return
-			# 配平自检（§119）：checkpoint 对打时两侧配置必须**逐项相同**，否则胜率差里
-			# 混着配置差。★ 量 `inner` 上的**生效值**，不是 `YemaAI` 的开关字段 ——
-			# 搜索读的是前者（§110 参照物必须同源）。这道闸就是为"类默认值被改、
-			# 对打静默错配"那个坑立的（2026-11-06 真踩到：B 侧没设 `nn_after_prune`，
-			# 改默认值之后同一句命令变成"剪枝前 vs 剪枝后"）。
-			if b_net:
-				var cfg_pairs := {
-					"混合权重": [e_on.inner.w_external_prior, e_off.inner.w_external_prior],
-					"混合位置": [e_on.inner.ext_prior_after_prune, e_off.inner.ext_prior_after_prune],
-					"根宽": [e_on.root_width, e_off.root_width],
-					"pw": [e_on.inner.max_playouts, e_off.inner.max_playouts],
-				}
-				var cfg_diff: Array[String] = []
-				for k in cfg_pairs:
-					var pv2: Array = cfg_pairs[k]
-					if pv2[0] != pv2[1]:
-						cfg_diff.append("%s A=%s B=%s" % [k, str(pv2[0]), str(pv2[1])])
-				if not cfg_diff.is_empty():
-					print("[yemaduel] ✗ 两侧配置不一致 ⇒ 量的是配置差不是权重/来源差：%s" % str(cfg_diff))
-					komi = komi_bak
-					_quiet_place = quiet_bak
-					get_tree().quit(1)
-					return
-			# 反向断言（§119 的另一半）：`psN` 档里**两侧来源必须真的不同**。
-			# 两侧都成 0 的话这场就是"A 打 A"，胜率会印成 50% 而看起来像"无差别结论"。
-			if prior_src != 0 and e_on.prior_source == e_off.prior_source:
-				print("[yemaduel] ✗ 先验来源两侧相同（都 %d）⇒ 这是 A 打 A，不出数" % e_on.prior_source)
-				komi = komi_bak
-				_quiet_place = quiet_bak
-				get_tree().quit(1)
-				return
-			var passes := 0
-			var moves := 0
-			var illegal := 0
-			while passes < 2 and moves < max_moves:
-				var turn_color: int = current_player
-				var on_turn: bool = (turn_color == Stone.BLACK) == on_is_black
-				var mv := -1
-				if on_turn:
-					mv = e_on.choose_move(board, ko_point, turn_color)
-					on_side_moves += 1
-					on_prior_ms += maxi(e_on.last_priors_ms, 0)
-					if e_on.inner.ext_prior_last_mix > 0:
-						on_mix_moves += 1
-				else:
-					mv = e_off.choose_move(board, ko_point, turn_color)
-				if mv < 0 or mv >= tiles.size() or board[mv] != Stone.EMPTY or mv == ko_point:
-					if mv >= 0:
-						illegal += 1
-					passes += 1
-				elif place_stone(mv, false):
-					moves += 1
-					passes = 0
-				else:
-					illegal += 1
-					passes += 1
-				if current_player == turn_color:   # 停一手/被拒不换行棋方 → 手动交换（同 --xgduel）
-					current_player = Stone.WHITE if turn_color == Stone.BLACK else Stone.BLACK
-			var sc: Dictionary = _compute_scores()
-			var pb: int = int(sc.get("total_black", 0))
-			var pw_score: int = int(sc.get("total_white", 0))
-			var on_total: int = pw_score if on_is_black else pb
-			var off_total: int = pb if on_is_black else pw_score
-			# 结构量：**己方被提子数**。`black_prisoners` = 黑提掉的（= 白被提），反之亦然。
-			var on_cap: int = white_prisoners if on_is_black else black_prisoners
-			var off_cap: int = black_prisoners if on_is_black else white_prisoners
-			on_cap_sum += on_cap
-			off_cap_sum += off_cap
-			on_perc_calls += e_on.perc_calls
-			illegal_all += illegal
-			var winner := "和"
-			if on_total > off_total:
-				on_wins += 1
-				winner = on_tag
-			elif off_total > on_total:
-				off_wins += 1
-				winner = off_tag
-			else:
-				draws += 1
-			detail.append("%d手 开%d:%d关 被提%d:%d" % [moves, on_total, off_total, on_cap, off_cap])
-			print("[yemaduel] 局 %d 黑=%s → %s %d : %s %d 胜=%s | 手数=%d 非法=%d | 被提 开%d:关%d"
-				% [gi, on_tag if on_is_black else off_tag, on_tag, on_total, off_tag, off_total,
-					winner, moves, illegal, on_cap, off_cap])
-	komi = komi_bak
-	_quiet_place = quiet_bak
-	var n_dec: int = on_wins + off_wins
-	print("[yemaduel] 总账：%s %d 胜 / %s %d 胜 / 和 %d（%d 局换色）"
-		% [on_tag, on_wins, off_tag, off_wins, draws, gi])
-	print("[yemaduel] ★ 结构量·平均被提子数：%s %.2f / %s %.2f（差 %+.2f；**负 = A 更少被提 = 更好**）"
-		% [on_tag, float(on_cap_sum) / float(maxi(gi, 1)), off_tag,
-			float(off_cap_sum) / float(maxi(gi, 1)),
-			(float(on_cap_sum) - float(off_cap_sum)) / float(maxi(gi, 1))])
-	if n_dec > 0:
-		var z: float = (float(on_wins) - float(n_dec) * 0.5) / sqrt(float(n_dec) * 0.25)
-		print("[yemaduel] 符号检验（只算分出胜负的 %d 局）：%s 胜率 %.1f%% · z=%+.2f%s"
-			% [n_dec, on_tag, 100.0 * float(on_wins) / float(n_dec), z,
-				"（|z|≥1.96 才算有意差；不到就写「未定」，不许拿胜率当结论）"
-					if absf(z) < 1.96 else " ← 显著"])
-	# ★ 先验**存在性**（§96/§138）：整场 `ext_prior_last_mix` 一次都没 > 0 ⇒ 先验压根没进
-	#   根层，此时胜率读起来像"两种先验没差别"，其实可能是"两边都没先验"。
-	var mix_ratio: float = 100.0 * float(on_mix_moves) / float(maxi(on_side_moves, 1))
-	print("[yemaduel] 先验注入 A 侧 %d/%d 手（%.1f%%）· 平均先验耗时 %.1f ms/手%s"
-		% [on_mix_moves, on_side_moves, mix_ratio,
-			float(on_prior_ms) / float(maxi(on_side_moves, 1)),
-			"  ← 一处都没注入，本场数据作废" if on_mix_moves == 0 else ""])
-	if prior_src != 0:
-		# 只查上面那行不够：`prior_source` 被误置回 0 时，网络先验照样让那行是 100%。
-		# 这个计数器读的是 `YemaAI.perc_calls`，只有真调过 `LiushuiAI.prior_of()` 才会涨。
-		print("[yemaduel] 渗流先验调用 %d 次（A 侧共 %d 手）%s"
-			% [on_perc_calls, on_side_moves,
-				"  ← 一次都没调，本场其实是网络档" if on_perc_calls == 0 else ""])
-	print("[yemaduel] 非法着法 %d 次%s" % [
-		illegal_all, "（=0 ⇒ 双方着法全合法）" if illegal_all == 0 else "  ⚠️ >0 ⇒ 数据要打折看"])
-	print("[yemaduel] 明细 %s" % [str(detail)])
-	print("[yemaduel] 耗时 %.1fs" % [float(Time.get_ticks_usec() - t0) / 1000000.0])
-	get_tree().quit()
-
-
 ## 仪器（--aiscale，2026-10-24）：**棋力-预算曲线** —— 同一引擎，两边只差 `max_playouts`。
 ##
 ## ★★ 为什么先做这个测量，而不是先去训网络：
@@ -29888,7 +29861,7 @@ func _yema_duel_probe() -> void:
 ##         多给算力毫无意义，唯一出路是改先验/搜索结构，**自训练才轮得到**。
 ##   不先测这一条就谈自训练 = 不知道自己补的是哪一段。
 ##
-## ★ 口径（同 `--yemaduel`）：**单线程 + 固定 pw + 固定 seed**，时间预算设兜底值
+## ★ 口径（同 `--aiduel`）：**单线程 + 固定 pw + 固定 seed**，时间预算设兜底值
 ##   ⇒ `max_playouts` 是唯一停止条件 ⇒ 可复现、能按同局读配对。
 ##   两边**只差 pw**，其余（种子/根宽/线程）逐项相同（§119）。
 ##
@@ -30080,7 +30053,7 @@ func _ai_scale_probe() -> void:
 ##      `set()` 隐式转换、语义悄悄漂移 ⇒ 类型不符也退出，并提示该写成 `1.0`。
 ##   ③ `a=` 与 `b=` 字面相同 ⇒ 测的是自己打自己 ⇒ **直接拒**（不是警告，是退出）。
 ##
-## ★ 可复现三件套（照抄 `--yemaduel` / `--aiscale`）：固定种子 + 固定 pw + 单线程。
+## ★ 可复现三件套（照抄 `--aiduel` / `--aiscale`）：固定种子 + 固定 pw + 单线程。
 ##   时间预算设成兜底值 ⇒ `max_playouts` 是唯一停止条件 ⇒ 能按同局配对读（§125）。
 ##   两侧共用同一个 `seed_i`：共同随机流 = 共同随机数（CRN），配对方差更小。
 func _ai_spec_probe() -> void:
@@ -30398,7 +30371,7 @@ func _sd_ratio_warn(sa: float, na: int, sb: float, nb: int) -> bool:
 # 仪器（--aiduel，2026-11-04）：**四款 AI 任意两两**配对换色对打
 # ----------------------------------------------------------------------------
 # 用法：`--aiduel=rock-flow:r3:ms200:m260:s20261104`
-#   侧名 rock=磐石(`AIEngine`) / flow=流水(`LiushuiAI`) / yema=野马(`YemaAI`) /
+#   侧名 rock=磐石(`AIEngine`) / flow=流水(`LiushuiAI`) /
 #        xg=疾风(`_xg_choose_move()`，固定算法，不吃预算)
 #   rN 轮数（每轮 2 局换色，默认 2）｜msN 每手预算 ms（默认 `GameConfig.ai_time_ms`）
 #   mN 单局手数上限（默认 260）｜sN 基准种子（第 i 局 = 基准 + i*97）｜tN 线程数（默认生产配置）
@@ -30407,7 +30380,7 @@ func _sd_ratio_warn(sa: float, na: int, sb: float, nb: int) -> bool:
 # 读数只认：胜率 + 符号检验 + 每手耗时。★ **目差不是棋力**（MEMORY #11：被手数带着走）。
 # ★ 为什么另起一个仪器：「流水」立项至今**没有任何对打数据**（只有 `--liushuitest` 接线自检），
 #   而 10-27~11 的磐石改动（cap 0.1 / influence 加固 / 提子项关）让 10 月那批
-#   `--xgduel`(50 局) 与 `--yemaduel`(12 局) 的数字全部过期。
+#   `--xgduel`(50 局) 的旧数字全部过期。
 func _aiduel_make(kind: String, color: int, seed_i: int, budget: int, threads_ov: int):
 	match kind:
 		"rock":
@@ -30417,12 +30390,6 @@ func _aiduel_make(kind: String, color: int, seed_i: int, budget: int, threads_ov
 			e.time_budget_ms = budget
 			e.max_playouts = 1000000          # 兜底，永不到 ⇒ 时间预算是唯一停止条件
 			return e
-		"yema":
-			var y := YemaAI.new()
-			y.setup(adjacency, color, seed_i)
-			y.threads = threads_ov
-			y.time_budget_ms = budget
-			return y
 		"flow":
 			var f := LiushuiAI.new()
 			f.setup(adjacency, color, seed_i)
@@ -30513,8 +30480,6 @@ func _aiduel_apply(e, raw: String, tag: String) -> void:
 func _aiduel_ms(kind: String, e, wall_ms: int) -> int:
 	if kind == "xg":
 		return wall_ms
-	if kind == "yema":
-		return int(e.inner.last_ms)
 	return int(e.last_ms)
 
 
@@ -30540,7 +30505,7 @@ func _ai_duel_probe() -> void:
 			continue
 		var toks: PackedStringArray = a.substr(9).split(":")
 		if toks.size() < 1 or not toks[0].contains("-"):
-			print("[aiduel] ✗ 第一段必须是 `<A>-<B>`（A/B ∈ rock|flow|yema|xg）")
+			print("[aiduel] ✗ 第一段必须是 `<A>-<B>`（A/B ∈ rock|flow|xg）")
 			get_tree().quit(1)
 			return
 		var pair: PackedStringArray = toks[0].split("-")
@@ -30576,8 +30541,8 @@ func _ai_duel_probe() -> void:
 				get_tree().quit(1)
 				return
 	for sd in [side_a, side_b]:
-		if not (sd in ["rock", "flow", "yema", "xg"]):
-			print("[aiduel] ✗ 未知侧名：「%s」（支持 rock/flow/yema/xg）" % sd)
+		if not (sd in ["rock", "flow", "xg"]):
+			print("[aiduel] ✗ 未知侧名：「%s」（支持 rock/flow/xg）" % sd)
 			get_tree().quit(1)
 			return
 	# 同名只允许在**两侧参数不同**时（`pa=`/`pb=`）—— 那是同一引擎的旋钮 A/B，
@@ -30838,7 +30803,7 @@ func _ai_spec_desc(ov: Dictionary) -> String:
 ## ★ 为什么现在做（三条实测同时成立才该做，缺一条都别做）：
 ##   ① `--aiscale`：pw60 vs pw300 = 2:2（z=0.00）、pw60 vs pw240 = 1:3（z=+1.00）
 ##      ⇒ **算力换棋力已饱和**。（⚠️ n=4 无分辨力，要断言饱和须补到 16 局，先记着）
-##   ② `--yemaduel` v2：开 NN 18.8%、z=−2.50 ⇒ 现有 argmax 蒸馏出来的先验是**负资产**。
+##   ② 早期策略先验 A/B：开 NN 18.8%、z=−2.50 ⇒ 现有 argmax 蒸馏出来的先验是**负资产**。
 ##   ③ 同特征线性基线 22.95% vs 网络 38.03% ⇒ 信息确实在局面里，是 argmax 标签把分布形状丢光了。
 ##   ⇒ 唯一剩下的方向：让**标签携带更多信息**，而不是让搜索更久。
 ##
@@ -30849,9 +30814,9 @@ func _ai_spec_desc(ov: Dictionary) -> String:
 ## ★ 采样落子（AlphaZero 标准做法，别改成 argmax）：前 `tau0` 手按 `visits^(1/tau)` 采样，
 ##   之后降到 tau=0.25 转贪。全程 argmax 会让每局棋谱高度相似 ⇒ 数据多样性塌掉，
 ##   这是自对弈最常见的静默失败（指标全绿、模型没长进）。
-##   ⚠️ 采样 RNG **独立**于引擎 rng，否则污染引擎可复现性（同 `--yemaduel` 三件套）。
+##   ⚠️ 采样 RNG **独立**于引擎 rng，否则污染引擎可复现性（同 `--aiduel` 三件套）。
 ##
-## ★ 成本（**首跑必须自己实测，别信这行注释**）：按 `--yemaduel`（pw=50、16 局、479s）
+## ★ 成本（**首跑必须自己实测，别信这行注释**）：按 `--aiduel`（pw=50、16 局、479s）
 ##   反推约 4.6ms/playout ⇒ 一局 ≈ 130 手 × pw × 4.6ms。pw=50 → ~30s/局，pw=200 → ~120s/局。
 ##   先 `g=1` 量真实速度，再按可用时间倒推规模。
 ##
@@ -30874,7 +30839,7 @@ func _selfplay_probe() -> void:
 	var max_moves := 260
 	var gid0 := 0
 	# ★ 自对弈**不需要**严格可复现（数据多样性反而更好），所以可以开多线程提速。
-	#   对比 `--yemaduel` 必须单线程：那是配对判据，复现性优先。
+	#   对比 `--aiduel` 必须单线程：那是配对判据，复现性优先。
 	var threads := 1
 	var bt: int = GameConfig.BOARD_PENROSE
 	# `--selfplay=` = 11 个字符（`--` 2 + `selfplay` 8 + `=` 1）。
@@ -30943,7 +30908,7 @@ func _selfplay_probe() -> void:
 	var e_w := AIEngine.new()
 	for e in [e_b, e_w]:
 		e.threads = maxi(threads, 1)
-		e.time_budget_ms = 60000     # 真正兜底的是 max_playouts（同 --yemaduel）
+		e.time_budget_ms = 60000     # 真正兜底的是 max_playouts（同 --aiduel）
 		e.max_playouts = pw_lim
 	var samp := RandomNumberGenerator.new()
 	var t0: int = Time.get_ticks_usec()
@@ -31029,7 +30994,7 @@ func _selfplay_probe() -> void:
 			else:
 				n_illegal += 1
 				passes += 1
-			if current_player == tc:     # 停一手/被拒不换行棋方 → 手动交换（同 --yemaduel）
+			if current_player == tc:     # 停一手/被拒不换行棋方 → 手动交换（同 --aiduel）
 				current_player = Stone.WHITE if tc == Stone.BLACK else Stone.BLACK
 		var sc: Dictionary = _compute_scores()
 		var tb: int = int(sc.get("total_black", 0))

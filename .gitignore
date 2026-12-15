@@ -21,6 +21,10 @@ addons/godotsteam/
 # 训练/调研工作区（2.5G，含 .pt 与 Python venv），不进版本库
 /bohrium/
 
+# 调研网页存档与商店物料工具：不进开源仓库（本地保留）
+/web/
+/store/
+
 # WorkBuddy 会话数据
 /.workbuddy/
 
@@ -31,3 +35,7 @@ addons/godotsteam/
 #（实测 godotsteam 的 4.3MB dll 副本留了两份，其中一份还躺在 git status 里当未跟踪文件）。
 # 它们是正式 dll 的**同字节副本**，删掉不损失任何东西；但不该进版本库，也不该进导出包。
 ~*.dll
+
+# ONNX Runtime SDK 中与 bin/ 运行时字节相同的两份 DLL（重建时从 bin/onnxruntime_tgn.dll 改名即可）
+addons/tgn_native/third_party/onnxruntime/runtimes/win-x64/native/onnxruntime.dll
+addons/tgn_native/third_party/onnxruntime/runtimes/win-x64/native/onnxruntime_providers_shared.dll
