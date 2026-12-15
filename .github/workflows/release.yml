@@ -15,7 +15,11 @@ jobs:
     name: Export Windows x64
     runs-on: windows-latest
     env:
-      GODOT_VERSION: "4.8"
+      # ⚠️ setup-godot 的 version 必须是 **三段式 semver**（major.minor.patch）。
+      #    写 "4.8" 会直接抛 `Invalid version: 4.8`（动作内部用严格的 semver 正则校验），
+      #    表现为 Setup Godot 步骤红。2026-12-15 v1.0.0 首发实测踩过这个坑。
+      #    第三段为 0 时动作自己会把下载地址拼成 `4.8-stable`（不写 `.0`），所以写 "4.8.0" 正好。
+      GODOT_VERSION: "4.8.0"
       PRESET: "Windows Desktop (Lite)"
       OUT_EXE: "dist/Tilingo.exe"
       ZIP_NAME: "Tilingo-windows-x64.zip"
