@@ -12,11 +12,12 @@
 *.status
 
 # ── Steam / Valve 专有二进制：开源版**不进版本库**（本地文件保留在磁盘，游戏靠反射降级运行）──
-# 想自己接 Steam 联机：自行下载 GodotSteam 放到 addons/godotsteam/，并放 steam_appid.txt。
-addons/godotsteam/
+# 想自己接 Steam 联机：自行下载 GodotSteam 放到 game/addons/godotsteam/，并放 game/steam_appid.txt。
+game/addons/godotsteam/
 /steam_api64.dll
 /libgodotsteam.*.dll
 /steam_appid.txt
+game/steam_appid.txt
 
 # 训练/调研工作区（2.5G，含 .pt 与 Python venv），不进版本库
 /bohrium/
@@ -37,5 +38,15 @@ addons/godotsteam/
 ~*.dll
 
 # ONNX Runtime SDK 中与 bin/ 运行时字节相同的两份 DLL（重建时从 bin/onnxruntime_tgn.dll 改名即可）
-addons/tgn_native/third_party/onnxruntime/runtimes/win-x64/native/onnxruntime.dll
-addons/tgn_native/third_party/onnxruntime/runtimes/win-x64/native/onnxruntime_providers_shared.dll
+ai/native/third_party/onnxruntime/runtimes/win-x64/native/onnxruntime.dll
+ai/native/third_party/onnxruntime/runtimes/win-x64/native/onnxruntime_providers_shared.dll
+
+# Python 训练脚本的缓存与产出
+__pycache__/
+*.pyc
+/ai/training/out/
+/ai/training/out_*/
+/ai/training/onnx_check.json
+/ai/training/tgn_golden.json
+/ai/training/p4b.pt
+/ai/training/*.pt

@@ -1,0 +1,7 @@
+# TGN 训练/导出依赖（CPU 版即可）
+numpy>=2.0
+torch>=2.2
+onnx>=1.16
+onnxruntime>=1.18
+# 可选：装了 numba 后 tg_fast 的规则/特征内核会自动 JIT 加速（没装则退回纯 numpy）
+numba>=0.60

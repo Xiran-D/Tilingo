@@ -9,12 +9,12 @@ licenses and are **not** covered by that MIT grant.
 
 ## 字体 / Fonts
 
-- `art/font/LXGWWenKai-Light.subset.ttf`
-- `art/font/LXGWWenKai-Regular.subset.ttf`
-- `art/font/LXGWWenKai-Medium.subset.ttf`
+- `game/art/font/LXGWWenKai-Light.subset.ttf`
+- `game/art/font/LXGWWenKai-Regular.subset.ttf`
+- `game/art/font/LXGWWenKai-Medium.subset.ttf`
 
   **霞鹜文楷 LXGW WenKai** — SIL Open Font License 1.1。
-  授权全文见 `art/font/LXGWWenKai-OFL.txt`，来源与子集化说明见 `art/font/README.md`。
+  授权全文见 `game/art/font/LXGWWenKai-OFL.txt`，来源与子集化说明见 `game/art/font/README.md`。
 
 ## 引擎 / Engine
 
@@ -24,9 +24,9 @@ licenses and are **not** covered by that MIT grant.
 ## 天工原生后端 / TGN native backend
 
 - **ONNX Runtime** 1.20.1 — MIT License（https://github.com/microsoft/onnxruntime）。
-  以 `addons/tgn_native/bin/onnxruntime_tgn.dll`（重命名副本）与
+  以 `ai/native/bin/onnxruntime_tgn.dll`（重命名副本）与
   `onnxruntime_providers_shared.dll` 随包分发。
-- `addons/tgn_native/bin/libtgn_native.*.dll` 为本仓库源码（`addons/tgn_native/src/`）的编译产物。
+- `ai/native/bin/libtgn_native.*.dll` 为本仓库源码（`ai/native/src/`）的编译产物。
 
 ## 说明 / Note
 

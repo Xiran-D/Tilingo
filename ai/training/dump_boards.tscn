@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://ai/training/dump_boards.gd" id="1"]
+
+[node name="DumpBoards" type="Node"]
+script = ExtResource("1")
