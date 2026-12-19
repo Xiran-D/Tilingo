@@ -10,7 +10,7 @@ the extension are present; otherwise it falls back to the GDScript forward.
 - `bin/onnxruntime_tgn.dll` — ONNX Runtime 1.20.1, renamed to avoid the older
   `onnxruntime.dll` that may exist in `C:\Windows\System32`
 - `bin/onnxruntime_providers_shared.dll`
-- `res://ai/tgn.onnx` — P4b / gen 41, fixed penrose_m 170-point graph
+- `res://ai/tgn.onnx` — P4b / gen 41, dynamic topology (`n`/`deg_max` inputs, 170 and 360 points)
 
 The import library is generated from the two ORT exports (`OrtGetApiBase`,
 `OrtSessionOptionsAppendExecutionProvider_CPU`) with `lib /def:... /name:onnxruntime_tgn.dll`.
@@ -42,5 +42,6 @@ using MSVC, otherwise `godot-cpp` method binding fails.
 - logits / value / own: max abs error vs PyTorch < 5e-6
 - feature build: ~3 ms
 
-GDScript fallback remains available and is selected automatically for board
-sizes other than 170 or when the extension/model is absent.
+GDScript fallback remains available and is selected automatically when the
+extension/model is absent; the native backend itself supports dynamic topology
+sizes (tested on 170-point `penrose_m` and 360-point `penrose_l`).

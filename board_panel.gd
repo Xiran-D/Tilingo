@@ -248,19 +248,110 @@ static func draw(ci: CanvasItem, poly: PackedVector2Array, face: Color,
 	ci.draw_polyline(ring, edge, maxf(edge_w, 1.0), true)
 
 
-## 画一颗**圆棋子**（圆 + 同色压暗描边）—— 图模式下**对局盘与设置页预览共用**的唯一实现。
+## 画一颗**圆棋子**（立体球面：受光 + 边缘压暗 + 高光）—— 图模式下**对局盘与设置页预览共用**的唯一实现。
 ##
-## ★ 描边不是装饰：圆棋子四周是空的（不像整块染色的瓷砖有格线兜着），
-##   白子在浅底上只有亮度差、没有轮廓就只是一片"淡色糊"。
-## ★ 描边用**同色压暗**而不是固定的格线色：霓虹 / 赛博那类主题的线是荧光色，套到棋子上会变味。
-## ★ 描边 alpha 跟着棋子走（`oc.a = col.a`）：提子渐隐时不许留下一圈"空壳"。
+## ★ 2026-12-19 用户口令「你做的圆形棋子还挺好看，把它做成纹路-圆的棋子吧」：
+##   原先是「平涂圆 + 同色压暗描边」，现改成商店贴图那套**立体圆子** ——
+##   左上受光的球面明暗、边缘压暗、左上椭圆高光（暗子另带右下柔反光；亮子不加）。
+##   受光参数真源 = `GameConfig.round_stone_*`，逐项对齐 `store_art.py::stone_sprite`。
+## ★ 为什么走**贴图**而不是 `draw_circle/draw_arc` 叠层：球面明暗是逐像素的（法线·光向），
+##   矢量叠层的色带在亮底（白子）上会露成同心圆；贴图一色一张、只生成一次，之后
+##   `draw_texture_rect` 一算完事。半径任意缩放（领地小圆点 / 悬浮预览 / 卡片小图同一张）。
+## ★ 透明/渐隐：贴图自带抗锯齿 alpha，棋子 alpha 由 modulate 透传 ⇒ 提子渐隐不留空壳。
 ## ★ 与 `_draw_cell()`（面模式：整块菱形染色 + 轮廓）是两套并列的画法，
 ##   由调用方那一侧分叉 —— 本函数只管"一颗圆棋子长什么样"，不管谁该画。
+static var _round_stone_tex_cache: Dictionary = {}
+
+## 改完 `GameConfig.round_stone_*` 后调用；否则仍画缓存里的旧贴图。
+static func round_stone_clear_cache() -> void:
+	_round_stone_tex_cache.clear()
+
 static func round_stone(ci: CanvasItem, center: Vector2, col: Color, r: float) -> void:
 	if r <= 0.5:
 		return
-	ci.draw_circle(center, r, col)
-	var ow: float = maxf(1.6, r * 0.13)
-	var oc: Color = col.darkened(0.45)
-	oc.a = col.a
-	ci.draw_arc(center, maxf(r - ow * 0.5, 0.6), 0.0, TAU, 28, oc, ow, true)
+	var tex: Texture2D = _round_stone_texture(col)
+	ci.draw_texture_rect(tex, Rect2(center.x - r, center.y - r, r * 2.0, r * 2.0), false,
+		Color(1.0, 1.0, 1.0, col.a))
+
+## 读一个 `GameConfig.round_stone_*` 参数。
+## ★ 为什么不能直接写 `GameConfig.xxx`：BoardPanel 全是 static 函数，GDScript 的静态上下文
+##   解析不到 autoload 名（实测 Compile Error: Identifier not found: GameConfig）⇒ 只能经
+##   场景树取节点。只在生成贴图时读一次（不在每帧路径上），所以开销无所谓。
+static func _rs_param(key: String, fallback: Variant) -> Variant:
+	var ml: MainLoop = Engine.get_main_loop()
+	if ml is SceneTree:
+		var root: Window = (ml as SceneTree).root
+		if root != null:
+			var cfg: Node = root.get_node_or_null("GameConfig")
+			if cfg != null:
+				var v: Variant = cfg.get("round_stone_" + key)
+				if v != null:
+					return v
+	return fallback
+
+## 按棋子色生成（并缓存）一张球面圆棋子贴图：像素圆心居中、半径 = n/2 - 1（留 1px 抗锯齿边）。
+## ★ 每条公式都照 `store_art.py::stone_sprite`：
+##   z = √(1-d²)（半球法线）、nd = max(0, n·l)（漫反射）、val = amb + (1-amb)·nd、
+##   边缘压暗从 0.80 起线性到 0.38、高光 exp(-((dx-cx)/sx)² - ((dy-cy)/sy)²)。
+##   亮/暗按 `col` 亮度分档（不是按黑白语义：霓虹主题的「黑子」可能是荧光亮色）。
+static func _round_stone_texture(col: Color) -> Texture2D:
+	var key: int = (roundi(col.r * 255.0) << 16) | (roundi(col.g * 255.0) << 8) | roundi(col.b * 255.0)
+	if _round_stone_tex_cache.has(key):
+		return _round_stone_tex_cache[key] as Texture2D
+	var n: int = clampi(int(_rs_param("tex_size", 256)), 32, 512)
+	var img: Image = Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var c: float = float(n) * 0.5 - 0.5
+	var rr: float = float(n) * 0.5 - 1.0
+	var light: Vector2 = _rs_param("light", Vector2(-0.45, -0.55))
+	var lx: float = light.x
+	var ly: float = light.y
+	var lz: float = float(_rs_param("light_z", 0.70))
+	var ll: float = maxf(sqrt(lx * lx + ly * ly + lz * lz), 0.0001)
+	lx /= ll
+	ly /= ll
+	lz /= ll
+	var bright: bool = col.get_luminance() > float(_rs_param("luma_split", 0.50))
+	var amb: float = float(_rs_param("ambient_light" if bright else "ambient_dark", 0.62 if bright else 0.50))
+	var edge_start: float = clampf(float(_rs_param("edge_start", 0.80)), 0.0, 0.99)
+	var edge_span: float = maxf(1.0 - edge_start, 0.0001)
+	var edge_k: float = float(_rs_param("edge_darken", 0.38))
+	var spec_off: Vector2 = _rs_param("spec_offset", Vector2(-0.36, -0.40))
+	var spec_rad: Vector2 = _rs_param("spec_radius", Vector2(0.24, 0.20))
+	var scx: float = spec_off.x
+	var scy: float = spec_off.y
+	var srx: float = maxf(spec_rad.x, 0.001)
+	var sry: float = maxf(spec_rad.y, 0.001)
+	var spec_a: float = float(_rs_param("spec_light" if bright else "spec_dark", 0.216 if bright else 0.451))
+	var glow_off: Vector2 = _rs_param("glow_offset", Vector2(0.30, 0.34))
+	var gcx: float = glow_off.x
+	var gcy: float = glow_off.y
+	var gr: float = maxf(float(_rs_param("glow_radius", 0.30)), 0.001)
+	var glow_a: float = 0.0 if bright else float(_rs_param("glow_dark", 0.047))
+	for py in n:
+		var dy: float = (float(py) - c) / rr
+		for px in n:
+			var dx: float = (float(px) - c) / rr
+			var d2: float = dx * dx + dy * dy
+			if d2 >= 1.0:
+				continue      # 圆外保持透明（`Image.create` 初始就是透明黑）
+			var d: float = sqrt(d2)
+			var z: float = sqrt(1.0 - d2)
+			var nd: float = maxf(dx * lx + dy * ly + z * lz, 0.0)
+			var val: float = amb + (1.0 - amb) * nd
+			var es: float = 1.0 - edge_k * clampf((d - edge_start) / edge_span, 0.0, 1.0)
+			var su: float = (dx - scx) / srx
+			var sv: float = (dy - scy) / sry
+			var add: float = exp(-(su * su + sv * sv)) * spec_a
+			if glow_a > 0.0:
+				var gu: float = (dx - gcx) / gr
+				var gv: float = (dy - gcy) / gr
+				add += exp(-(gu * gu + gv * gv)) * glow_a
+			var alpha: float = clampf((1.0 - d) * rr / 1.5, 0.0, 1.0)
+			img.set_pixel(px, py, Color(
+				clampf(col.r * val * es + add, 0.0, 1.0),
+				clampf(col.g * val * es + add, 0.0, 1.0),
+				clampf(col.b * val * es + add, 0.0, 1.0),
+				alpha))
+	var tex: Texture2D = ImageTexture.create_from_image(img)
+	_round_stone_tex_cache[key] = tex
+	return tex

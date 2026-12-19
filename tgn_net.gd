@@ -15,7 +15,8 @@ extends RefCounted
 ##   整网一次前向约 **82 M 乘加** ⇒ 单线程 ~5.5 s。多线程可压到 0.4~0.7 s。
 ##   **2026-12-14 起优先走 ONNX Runtime 原生后端**（`res://ai/tgn.onnx` +
 ##   `addons/tgn_native`，C++ GDExtension）：同一盘面实测 **2~4 ms/次**，
-##   是 GDScript 的 ~1000 倍；原生后端缺失/换盘时自动回退本文件 GDScript 实现。
+##   是 GDScript 的 ~1000 倍；原生后端缺失时自动回退本文件 GDScript 实现。
+##   ONNX 的拓扑输入是动态的（adj/nb/dist 按当前 n 传入），170 与 360 点共用同一份模型。
 ##   因此每手一次前向不再是瓶颈，32 sims 搜索约 80 ms，已可讨论游戏内搜索。
 ##
 ## 【与训练侧的一致性（唯一真源）】
@@ -127,10 +128,16 @@ func set_topology(p_adj_pad: PackedInt32Array, p_nb_mask: PackedByteArray,
 	dist_bin = p_dist_bin
 	n = p_n
 	deg_max = p_deg_max
-	if _native != null and n != 170:
-		# 当前 ONNX 是按 penrose_m 170 点固定导出的；换盘回退 GDScript。
-		_native = null
-		last_backend = "gdscript"
+	if n <= 0:
+		return
+	if _native != null:
+		# ONNX 的拓扑输入是动态的（x/adj/nb/dist 都按当前 n 传入）；
+		# 170 点与 360 点共用同一份模型，不再因换盘退回 GDScript。
+		var ok_top: bool = bool(_native.set_topology(adj_pad, nb_mask, dist_bin, n, deg_max))
+		if not ok_top:
+			push_warning("[TGNNet] 原生拓扑绑定失败，回退 GDScript：%s" % str(_native.get_last_error()))
+			_native = null
+			last_backend = "gdscript"
 
 # ---------------------------------------------------------------- 基础算子
 ## 多线程配置：`threads<=1` 或不划算时走单线程原路（数值完全一致，只影响耗时）。

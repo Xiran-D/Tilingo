@@ -151,6 +151,12 @@ extends Node2D
 ## ★ 两者都是 `@export`：换到霓虹 / 赛博这类深底主题时，白点与底色的关系会整个翻面，得就地调。
 @export var territory_black_color: Color = Color(0.30, 0.30, 0.33, 0.95)
 @export var territory_white_color: Color = Color(0.97, 0.97, 0.97, 0.95)
+## 终局领地花纹呼吸：速度（Hz，一个完整呼吸周期 = 1/speed 秒）与幅度（alpha 最低 = 1 - depth）。
+@export_range(0.0, 2.0, 0.05) var territory_breath_speed: float = 0.4
+@export_range(0.0, 0.8, 0.05) var territory_breath_depth: float = 0.45
+var _terr_breath_time: float = 0.0
+var _eye_anim: Dictionary = {}       # 单眼格 → 已播秒数（成形动画）
+var _eye_known: Dictionary = {}      # 当前存在的单眼格集合
 
 # ====== 瓦片釉面（2026-12-02 本轮：让盘读成"木 + 釉"而不是扁平矢量图）======
 ## **瓦片釉面明暗强度**：逐顶点上色，左上受光、右下压暗（Gouraud）。
@@ -174,21 +180,38 @@ extends Node2D
 @export_range(0.0, 0.35, 0.01) var tile_chip_depth: float = 0.16
 ## **眼**的标记：空点被单色围死时，中心镂空的一圈瓷边。0 = 关。
 @export_range(0.0, 1.0, 0.05) var tile_eye_mark: float = 0.90
-## 真眼中心镂空的比例（同形内缩：0.46 = 中心 46% 的小砖被挖空）。
-@export_range(0.15, 0.75, 0.01) var tile_eye_hole: float = 0.46
-## 棋子「花纹纹样」强度：贴砖形的边框刻槽 + 中心点 + 每边中点连线。
+## 真眼镂空形状 = 漩涡纹路向内第几层四边形（1~10）：镂空边界与纹路四边形重合。
+@export_range(1, 10, 1) var tile_eye_hole_layer: int = 4
+## 无纹样风格的经典眼中心镂空内缩比例。
+@export_range(0.20, 0.80, 0.01) var tile_eye_plain_hole: float = 0.56
+## 真眼成形动画时长（秒）：从最外圈起逐圈向内描出纹路，最后中心镂空淡入。0 = 关闭动画。
+@export_range(0.0, 3.0, 0.05) var tile_eye_grow_time: float = 0.9
+## 棋子「涡流纹样」强度：嵌套旋转多边形漩涡 + 中心收束点 + 同色邻格共享边接桥。
 ## 读的是 `get_group()/get_liberties()`，不另算一套棋块（规则与美术不许各有一份块）。
 ## 块越大纹路越深（深度由块点数映射到 `stone_pattern_depth_low`..1）。
-@export_range(0.0, 1.0, 0.05) var stone_value_pattern: float = 0.45
+@export_range(0.0, 1.0, 0.05) var stone_value_pattern: float = 0.48
 ## 花纹刻槽相对棋子色的**压暗幅度**：越小越保本色，不会把黑白子染成灰。
-@export_range(0.05, 0.62, 0.01) var stone_mark_shift: float = 0.30
-## 花纹几何：边框刻槽的外/内缩比（相对砖形心）、中心点比例、连线粗细倍数（0 = 不连线）。
-@export_range(0.40, 0.95, 0.01) var stone_pattern_ring_out: float = 0.84
-@export_range(0.20, 0.95, 0.01) var stone_pattern_ring_in: float = 0.72
-@export_range(0.06, 0.55, 0.01) var stone_pattern_core: float = 0.28
-@export_range(0.0, 2.0, 0.05) var stone_pattern_spoke: float = 1.0
+@export_range(0.05, 0.62, 0.01) var stone_mark_shift: float = 0.36
+## 漩涡花纹：每层顶点沿本边推进的比例（0.5 = 边中点不旋；越大旋转越强、收束越快）。
+@export_range(0.04, 0.40, 0.01) var stone_pattern_twist: float = 0.14
+## 靠近中心时扭转逐步增大到该值（< base 时不起作用）：让最内圈收缩更小、漩涡更自然。
+@export_range(0.05, 0.49, 0.01) var stone_pattern_twist_core: float = 0.46
+## 漩涡花纹层数（1~10）：层数越少纹路越简，内圈再向中心点收束。
+@export_range(1, 10, 1) var stone_pattern_rings: int = 8
+## 漩涡线条粗细倍数（0 = 不画线）。
+@export_range(0.0, 2.0, 0.05) var stone_pattern_width: float = 0.7
+## 中心收束点半径比例（相对内切半径；0 = 用默认小点 0.06，漩涡仍汇聚到中心）。
+@export_range(0.0, 0.30, 0.01) var stone_pattern_core: float = 0.0
+## ── 经典纹样（接手前那版：外暗环 + 内亮心三层套叠）──
+## 强度（对齐接手前的默认 0.85）：越大外暗环越暗、内亮心越亮。
+@export_range(0.0, 1.0, 0.05) var stone_pattern_classic: float = 0.85
+## 外暗环 / 内亮心的内缩比按块大小 tier 在 [low, high] 间插值（孤子小、大块大）。
+@export_range(0.40, 0.95, 0.01) var stone_pattern_classic_rim_low: float = 0.70
+@export_range(0.40, 0.95, 0.01) var stone_pattern_classic_rim_high: float = 0.84
+@export_range(0.20, 0.90, 0.01) var stone_pattern_classic_core_low: float = 0.44
+@export_range(0.20, 0.90, 0.01) var stone_pattern_classic_core_high: float = 0.60
 ## 小块（孤子）的花纹深度系数：块越大越深，满块 = 1.0。深度 = 墨色 alpha。
-@export_range(0.0, 1.0, 0.05) var stone_pattern_depth_low: float = 0.45
+@export_range(0.0, 1.0, 0.05) var stone_pattern_depth_low: float = 0.55
 ## 打吃侵蚀：气越少，对方颜色从砖边咬进来越深（气 3 → 0，气 1 → 明显，气 0 → 满）。
 @export_range(0.0, 1.0, 0.05) var stone_erosion: float = 0.85
 ## 同块连接带：同一块棋的相邻子之间盖同一层淡雾，让整块读成一体而不是散子。
@@ -14680,7 +14703,11 @@ func _record_players() -> Dictionary:
 		return _record_players_override.duplicate()
 	match game_mode:
 		VS_AI:
-			return {"black": "玩家", "white": "AI"}
+			var ai_nm := _ai_opponent_label()
+			return {
+				"black": "你" if PLAYER_COLOR == Stone.BLACK else ai_nm,
+				"white": "你" if PLAYER_COLOR == Stone.WHITE else ai_nm,
+			}
 		ONLINE:
 			return {"black": "房主" if GameConfig.is_host else "我", "white": "对手" if GameConfig.is_host else "房主"}
 		_:
@@ -15015,7 +15042,8 @@ func _ai_try_resign() -> bool:
 		return false
 	print("[AI 认输] 落后 %d 点 | 剩余空点 %d | 安全余量 %d | 已落 %d 手（门槛 %d）" % [
 		ev["deficit"], ev["empties"], ev["margin"], ev["played"], ev["min_played"]])
-	_resign_game(AI_COLOR, "AI 判断大势已去：落后 %d 点，剩余空点全拿也只到 %d 点" % [
+	_resign_game(AI_COLOR, "%s 判断大势已去：落后 %d 点，剩余空点全拿也只到 %d 点" % [
+		_ai_opponent_label(),
 		ev["deficit"], ev["empties"]])
 	return true
 
@@ -15317,9 +15345,12 @@ func _tgn_smoke_test() -> void:
 		bad.append("tgn_play_mode=false 但 ai_tgn 非空（状态不一致）")
 	if ai_tgn.n != adjacency.size():
 		bad.append("n=%d ≠ 邻接表 %d" % [ai_tgn.n, adjacency.size()])
+	var tgn_backend: String = "gdscript"
+	if ai_tgn._net != null:
+		tgn_backend = str(ai_tgn._net.last_backend)
 	print("[tgntest] 盘 n=%d 度数首点=%d 前向=%s" % [
 		ai_tgn.n, adjacency[0].size() if adjacency.size() > 0 else -1,
-		"纯 GDScript（本进程）"])
+		tgn_backend])
 
 	# ② 空盘起手（拓扑若还没绑，这一步里会等盘）
 	var t0 := Time.get_ticks_msec()
@@ -16680,6 +16711,8 @@ func reset_game(quiet: bool = false) -> void:
 	# 悬浮预览也要清：棋盘换了（或棋清了）之后 _hover_tile 可能指向另一块砖 —— 鼠标没动时
 	# 没有任何 motion 事件来纠正它，会画出一块「没跟踪鼠标」的鬼影。
 	_hover_tile = -1
+	_eye_anim.clear()
+	_eye_known.clear()
 	_terr_mark.clear()
 	_clear_result_overlay()
 	_clear_count_prompt()
@@ -17555,7 +17588,7 @@ func _update_hud() -> void:
 		#   现在统一按**行棋方**报回合：白方在算棋就写「轮到 AI」—— 陈述事实，不是提示它在想。
 		#   ⚠️ 不许把分支删掉了事让它落到「轮到你」：白方算棋时写「轮到你」是假话
 		#     （§127 判据要正负成对：只断「玩家回合写轮到你」会绿，AI 回合写错没人管）。
-		_hud_turn_label.text = "轮到你" if current_player != AI_COLOR else "轮到 AI"
+		_hud_turn_label.text = "轮到你" if current_player != AI_COLOR else "轮到" + _ai_opponent_label()
 	else:
 		_hud_turn_label.text = "轮到" + ("黑方" if current_player == Stone.BLACK else "白方")
 
@@ -18894,6 +18927,21 @@ func _ai_opponent_label() -> String:
 		return "天工"
 	return "磐石"
 
+## 按颜色取称呼：人机/联机用"你 / AI 档名 / 对手名"，本地双人保留"黑方 / 白方"。
+func _side_name(color: int) -> String:
+	if game_mode == VS_AI:
+		return "你" if color == PLAYER_COLOR else _ai_opponent_label()
+	if game_mode == ONLINE:
+		return "你" if color == _net_color else _display_name_for(1)
+	return "黑方" if color == Stone.BLACK else "白方"
+
+## 带颜色的称呼："黑方·天工" / "白方·你"；本地双人就是"黑方 / 白方"。
+func _side_label(color: int) -> String:
+	var col := "黑方" if color == Stone.BLACK else "白方"
+	if game_mode == LOCAL:
+		return col
+	return "%s·%s" % [col, _side_name(color)]
+
 
 func _identity_state_text(slot: int) -> String:
 	var col := _color_for_slot(slot)
@@ -19308,9 +19356,8 @@ func _tick_clock(delta: float) -> void:
 	# 联机战绩、棋谱终局条目、结果浮层，各写一遍迟早会漏一处）。
 	if not game_over and _clk.timed_out != 0:
 		var loser: int = _clk.timed_out
-		var who := "黑方" if loser == Stone.BLACK else "白方"
 		var why := "读秒用尽" if _clk.mode == GameClock.MODE_BYOYOMI else "用时耗尽"
-		_resign_game(loser, "%s超时判负（%s）" % [who, why])
+		_resign_game(loser, "%s超时判负（%s）" % [_side_label(loser), why])
 
 
 ## 棋钟那一行文字。★ 文案的**唯一拼装处**是 `GameClock.hud_text()`（UI 不自己拼时间：
@@ -19923,6 +19970,7 @@ func _resign_game(loser: int, reason: String = "") -> void:
 	if game_over:
 		return
 	game_over = true
+	_terr_breath_time = 0.0
 	is_ai_thinking = false
 	_clear_count_prompt()
 	# ★ 联机战绩（2026-10-01）：认输方 loser 告负 ⇒ 我赢了 = loser 不是我。
@@ -19930,19 +19978,18 @@ func _resign_game(loser: int, reason: String = "") -> void:
 	if game_mode == ONLINE:
 		GameConfig.add_record_result(loser != _net_color)
 	var verdict := ""
-	if game_mode == VS_AI:
-
-		if loser == PLAYER_COLOR:
-			verdict = "你已认输，白方（AI）获胜"
-		else:
-			verdict = "AI 已认输，黑方（你）获胜"
+	if game_mode == VS_AI or game_mode == ONLINE:
+		var winner := _opposite_stone(loser)
+		verdict = "%s已认输，%s获胜" % [_side_label(loser), _side_label(winner)]
 	else:
 		verdict = ("黑方认输" if loser == Stone.BLACK else "白方认输") + "，对方获胜"
 	var details := PackedStringArray()
 	if reason != "":
 		details.append(reason)
 	var scores: Dictionary = _compute_scores()
-	details.append("盘面：黑 %d，白 %d" % [scores["total_black"], scores["total_white"]])
+	details.append("盘面：%s %d，%s %d" % [
+		_side_label(Stone.BLACK), scores["total_black"],
+		_side_label(Stone.WHITE), scores["total_white"]])
 	# ★ 2026-11-02：删掉「按 R 或点右下角「重新开始」再来一局」—— 终局会自动拉开两侧抽屉，
 	#   「重新开始」就在右抽屉里，用不着在结算面板上再讲一遍操作步骤。
 	# ★ 棋谱终局条目（阶段①）。**认输也必须写**：这是复盘时最需要保留的一局
@@ -19999,9 +20046,9 @@ func _finish_game() -> void:
 	var total_w: int = scores["total_white"]
 	var verdict := ""
 	if total_b > total_w:
-		verdict = "黑方（你）获胜"
+		verdict = "%s获胜" % _side_label(Stone.BLACK)
 	elif total_w > total_b:
-		verdict = "白方（AI）获胜"
+		verdict = "%s获胜" % _side_label(Stone.WHITE)
 	else:
 		verdict = "平局"
 
@@ -20013,10 +20060,12 @@ func _finish_game() -> void:
 				or (_net_color == Stone.WHITE and total_w > total_b))
 
 	var details := PackedStringArray()
-	details.append("黑方（你）：盘面 %d + 领地 %d + 提子 %d = %d" % [
-		scores["stones_black"], scores["territory_black"], black_prisoners, total_b])
-	details.append("白方（AI）：盘面 %d + 领地 %d + 提子 %d + 贴目 %d = %d" % [
-		scores["stones_white"], scores["territory_white"], white_prisoners, komi, total_w])
+	details.append("%s：盘面 %d + 领地 %d + 提子 %d = %d" % [
+		_side_label(Stone.BLACK), scores["stones_black"], scores["territory_black"],
+		black_prisoners, total_b])
+	details.append("%s：盘面 %d + 领地 %d + 提子 %d + 贴目 %d = %d" % [
+		_side_label(Stone.WHITE), scores["stones_white"], scores["territory_white"],
+		white_prisoners, komi, total_w])
 	# ★ 2026-11-02：删掉「按 R 或点右下角「重新开始」再来一局」（同 `_resign_game()`）。
 	# ★ 棋谱终局条目（阶段①）。与 `_resign_game()` **共用** `_record_finish()`（铁律 8）：
 	#   两个终局路径的口径必须一致（winner 怎么判、比分怎么算、reason 怎么写），
@@ -20096,7 +20145,7 @@ func _show_count_prompt(passer: int) -> void:
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", GameConfig.dialog_title_color())
 	vb.add_child(title)
-	var who := "黑方" if passer == Stone.BLACK else "白方"
+	var who := _side_label(passer)
 	var body := Label.new()
 	body.text = "%s已停一手，是否进入数子终局？" % who
 	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -20185,11 +20234,9 @@ func _start_banner_allowed() -> bool:
 ## ★ 2026-11-02：删掉「点击棋盘落子 / 请稍候」这类操作说明 —— 横幅是"告诉你是谁先行"，
 ##   怎么落子玩家看一眼棋盘就知道。
 func _start_banner_subtitle() -> String:
-	var who := "黑方" if current_player == Stone.BLACK else "白方"
 	if game_mode == VS_AI:
-		if current_player == PLAYER_COLOR:
-			return "%s先行（你）" % who
-		return "%s先行（AI）" % who
+		return "%s先行" % _side_label(current_player)
+	var who := "黑方" if current_player == Stone.BLACK else "白方"
 	return "%s先行" % who
 
 func _show_start_banner() -> void:
@@ -20717,6 +20764,13 @@ func _process(delta: float) -> void:
 	#   放后面 ⇒ 冷却永远不恢复（发送入口一直锁着）、回看后永远拉不回最新（同棋钟那条病）。
 	_tick_chat(delta)
 	_tick_chat_bubble(delta)
+	# 终局领地呼吸：静默终局动画表恒空 ⇒ 必须早于下面的 early return
+	if game_over and not _terr_mark.is_empty() and territory_breath_depth > 0.001 \
+			and territory_breath_speed > 0.001:
+		_terr_breath_time += delta
+		queue_redraw()
+	# 真眼成形动画同样要在 early return 之前
+	_tick_eye_grow(delta)
 	# ★★ 抽屉悬停 + 拉出/推入动画：必须也在 early return 之前（静默对局里
 	#   `_place_anims` 恒空 ⇒ 放后面就是"抽屉永远不动"，与棋钟同族）。
 	_tick_drawers(delta)
@@ -20950,9 +21004,8 @@ func _draw():
 	# 几何尚未就绪（如 headless 自测尚未填充 tile_centers）时跳过，避免空数组越界
 	if tiles.is_empty() or tile_centers.is_empty() or tile_centers.size() != tiles.size():
 		return
-	# ★★ 图模式（设置页「显示」开关）走**另一条完整画序**，见 `_draw_graph_mode()` 的长注释。
-	#   两套的画序语义是**相反**的（面模式：线压棋子；图模式：棋子压线）⇒ 不能挤进一个函数。
-	if GameConfig.graph_mode:
+	# 纹样「圆」= 网格棋盘 + 圆形棋子，走另一条画序（棋子压线，与面模式相反）
+	if _pattern_is_round():
 		_draw_graph_mode()
 		return
 	# 背景
@@ -21235,9 +21288,16 @@ func _terr_link_color(owner: int) -> Color:
 	return out
 
 
-## 面模式的终局领地：每格套用棋子同一套花纹（`_draw_tile_motif`）——
-## 中心点是归属点，每边中点的连线只连向同归属邻格 ⇒ 相邻格连成一张网（点与连线一起出来）。
+## 终局领地呼吸 alpha：1 峰（实）→ 1-depth 谷（淡），随时间正弦起伏。
+func _terr_breath_alpha() -> float:
+	if territory_breath_depth <= 0.001 or territory_breath_speed <= 0.001:
+		return 1.0
+	var ph: float = sin(_terr_breath_time * TAU * territory_breath_speed)
+	return 1.0 - territory_breath_depth * (0.5 - 0.5 * ph)
+
+## 面模式的终局领地：每格套用棋子同一套漩涡花纹（`_draw_tile_motif`），纹路用纯棋子色提高区分度并呼吸。
 func _draw_terr_motifs() -> void:
+	var breath: float = _terr_breath_alpha()
 	for tid in _terr_mark.keys():
 		var t: int = int(tid)
 		if t < 0 or t >= tiles.size():
@@ -21253,8 +21313,33 @@ func _draw_terr_motifs() -> void:
 			var b: int = int(tvs[(k + 1) % pts.size()])
 			var nb: int = int(_edge_neighbor.get(mini(a, b) * 1000000 + maxi(a, b), -1))
 			mask.append(nb >= 0 and _terr_mark.has(nb) and int(_terr_mark[nb]) == owner)
-		_draw_tile_motif(pts, Vector2.ZERO, _terr_link_color(owner),
-			_terr_mark_color(owner), mask)
+		var pure: Color = piece_color_black if owner == Stone.BLACK else piece_color_white
+		# 整格先罩一层同色釉面薄雾（走同一套瓷砖釉面/受光），纹路再随盘面暗角衰减 ⇒ 与棋盘同一图层
+		var wash: Color = pure
+		wash.a = breath * 0.16
+		_fill_tile_glazed(pts, wash, t)
+		var ink: Color = _vignette_tile_color(t, pure)
+		var dot: Color = ink
+		if _pattern_is_none():
+			# 无纹样：领地只留同色薄罩 + 中心点
+			dot.a = minf(breath + 0.1, 1.0)
+			draw_colored_polygon(_inset_pts(pts, 0.12, Vector2.ZERO), dot)
+			continue
+		if _pattern_is_classic():
+			# 经典纹样：同一套暗环 + 亮心套叠，整块随呼吸淡入淡出
+			_draw_classic_motif(pts, Vector2.ZERO, ink, 1.0, breath)
+			dot.a = minf(breath + 0.1, 1.0)
+			draw_colored_polygon(_inset_pts(pts, _classic_core_inset(1.0), Vector2.ZERO), dot)
+			continue
+		ink.a = breath
+		dot.a = minf(breath + 0.1, 1.0)
+		# 白纹在浅木底上补一圈暗晕，保持纯白同时可读
+		if owner == Stone.WHITE:
+			var halo: Color = pure.darkened(0.60)
+			halo.a = breath * 0.45
+			_draw_tile_motif(pts, Vector2.ZERO, halo, Color(0, 0, 0, 0), mask, 1.8)
+		_draw_tile_motif(pts, Vector2.ZERO, ink, Color(0, 0, 0, 0), mask, 1.0)
+		draw_colored_polygon(_inset_pts(pts, 0.12, Vector2.ZERO), dot)
 
 
 ## 画**一整片领地标记**（图模式用：圆点 + 同色邻点连线）。
@@ -22472,6 +22557,8 @@ func _rebuild_stone_deco_cache() -> void:
 	_stone_deco_cache.clear()
 	if stone_value_pattern <= 0.001 and stone_erosion <= 0.001 \
 			and stone_group_band <= 0.001 and tile_eye_mark <= 0.001:
+		_eye_anim.clear()
+		_eye_known.clear()
 		return
 	var seen: Dictionary = {}
 	for i in board.size():
@@ -22523,6 +22610,20 @@ func _rebuild_stone_deco_cache() -> void:
 			continue
 		var cd: Dictionary = _capture_anims[k]
 		_stone_deco_cache[ck] = {"n": int(cd.get("n", 1)), "lib": 3}
+	# 单眼成形动画同步：新出现的单眼从 0 开始播；消失的立刻移除
+	var eye_now: Dictionary = {}
+	for eid in _stone_deco_cache.keys():
+		var einfo: Dictionary = _stone_deco_cache[eid]
+		if einfo.has("eye") and int(einfo.get("region", 0)) == 1:
+			eye_now[int(eid)] = true
+	for k in _eye_anim.keys():
+		if not eye_now.has(k):
+			_eye_anim.erase(k)
+	if tile_eye_grow_time > 0.001:
+		for k in eye_now.keys():
+			if not _eye_known.has(k):
+				_eye_anim[k] = 0.0
+	_eye_known = eye_now
 
 ## 花纹墨色：一律往棋子本色**压暗**刻槽（白瓷灰纹 / 黑瓷深纹）—— 提亮会把黑白子都染成灰。
 ## 返回的 alpha = 纹路深度 k × 棋子 alpha。
@@ -22572,19 +22673,89 @@ func _draw_stone_deco(i: int, col: Color, off: Vector2, scale: float = 1.0,
 	var c: Vector2 = tile_centers[i] + off
 	_draw_stone_material(pts, col, off, tier, n, lib, c, i)
 
-## 贴砖形的花纹（棋子 / 终局领地共用）：边框刻槽 + 中心点 + 每边中点连线。
-## 几何只跟砖形走（不随块大小改内缩比）；连线画到边中点 ⇒ 相邻同色砖 / 同归属领地在共享边中点接成网。
-## mask：按边给是否画连线（空 = 全画；领地只连同归属邻格）。
+## 棋子四边的接桥遮罩：k = 该边另一侧是否为同归属（棋子/单眼），true 才画到边中点的接桥。
+func _stone_bridge_mask(t: int, own: int) -> Array:
+	var mask: Array = []
+	if t < 0 or t >= tiles.size():
+		return mask
+	var tvs: Array = tiles[t]
+	var nn: int = tvs.size()
+	for k in nn:
+		var a: int = int(tvs[k])
+		var b: int = int(tvs[(k + 1) % nn])
+		var nb: int = int(_edge_neighbor.get(mini(a, b) * 1000000 + maxi(a, b), -1))
+		mask.append(nb >= 0 and _seam_owner(nb) == own)
+	return mask
+
+## 第 l 层（0 起）的扭转比例：外层用 `stone_pattern_twist`，向中心按平方曲线增到 `stone_pattern_twist_core`。
+func _motif_twist_at(l: int, levels: int) -> float:
+	var base: float = clampf(stone_pattern_twist, 0.03, 0.48)
+	var core: float = maxf(base, clampf(stone_pattern_twist_core, 0.03, 0.49))
+	var u: float = float(l) / float(maxi(levels - 1, 1))
+	return lerpf(base, core, u * u)
+
+## 取漩涡花纹向内第 `steps` 层多边形（与 `_draw_tile_motif` 同一套推进与扭转曲线），供眼镂空对齐纹路。
+func _tile_motif_layer(pts: PackedVector2Array, steps: int) -> PackedVector2Array:
+	var levels: int = clampi(stone_pattern_rings, 1, 12)
+	var cur: PackedVector2Array = pts
+	var n: int = pts.size()
+	for l in clampi(steps, 0, levels):
+		var tw: float = _motif_twist_at(l, levels)
+		var nxt := PackedVector2Array()
+		for k in n:
+			nxt.push_back(cur[k].lerp(cur[(k + 1) % n], tw))
+		cur = nxt
+	return cur
+
+## 是否使用经典纹样（接手前那版：外暗环 + 内亮心三层套叠）。
+func _pattern_is_classic() -> bool:
+	return int(GameConfig.pattern_style) == GameConfig.PATTERN_CLASSIC
+
+## 无纹样：棋子/眼/领地都不画纹路（领地只留淡罩与中心点）。
+func _pattern_is_none() -> bool:
+	return int(GameConfig.pattern_style) == GameConfig.PATTERN_NONE
+
+## 纹样「圆」：网格棋盘 + 圆形棋子（原图模式）。
+func _pattern_is_round() -> bool:
+	return int(GameConfig.pattern_style) == GameConfig.PATTERN_ROUND
+
+func _classic_rim_inset(tier: float) -> float:
+	return lerpf(stone_pattern_classic_rim_low, stone_pattern_classic_rim_high, clampf(tier, 0.0, 1.0))
+
+func _classic_core_inset(tier: float) -> float:
+	return lerpf(stone_pattern_classic_core_low, stone_pattern_classic_core_high, clampf(tier, 0.0, 1.0))
+
+## 经典纹样（接手前那版棋子纹样）：外暗环 + 内亮心，内缩比按块大小 tier 插值。
+## `col` 是棋子/归属本色；`alpha` 乘进两层（呼吸/成形动画），`core_alpha < 0` 时跟 `alpha`。
+func _draw_classic_motif(pts: PackedVector2Array, off: Vector2, col: Color, tier: float,
+		alpha: float = 1.0, core_alpha: float = -1.0) -> void:
+	var k: float = clampf(stone_pattern_classic, 0.0, 1.0)
+	if pts.size() < 3 or k <= 0.001 or alpha <= 0.001:
+		return
+	var ca: float = alpha if core_alpha < 0.0 else core_alpha
+	var tier_c: float = clampf(tier, 0.0, 1.0)
+	var rim: Color = col.darkened(0.20 * k)
+	rim.a = col.a * 0.92 * alpha
+	var core: Color = col.lightened(lerpf(0.05, 0.15, tier_c) * k)
+	core.a = col.a * ca
+	draw_colored_polygon(_inset_pts(pts, _classic_rim_inset(tier_c), off), rim)
+	if ca > 0.001:
+		draw_colored_polygon(_inset_pts(pts, _classic_core_inset(tier_c), off), core)
+
+## 贴砖形的漩涡花纹（棋子 / 终局领地 / 眼共用）：每层顶点沿本边推进 `twist` 连成内层多边形
+## （顶点始终落在上一层边上 ⇒ 线条连续不分离），内圈再收束到中心点。
+## mask[k] 为真的一侧在首层画「内环落点 → 边中点」接桥，相邻同归属砖在共享边中点接成浮雕。
+## `levels_override > 0` 只画外圈几层且不画中心收束（眼用）。
 func _draw_tile_motif(pts: PackedVector2Array, off: Vector2, ink: Color, dot_col: Color,
-		mask: Array = []) -> void:
+		mask: Array = [], width_scale: float = 1.0, levels_override: int = -1) -> PackedVector2Array:
 	var n: int = pts.size()
 	if n < 3 or (ink.a <= 0.001 and dot_col.a <= 0.001):
-		return
+		return PackedVector2Array()
 	var c := Vector2.ZERO
 	for p in pts:
 		c += p
 	c /= float(n)
-	# 内切半径 r = 2A/周长：线宽 / 槽宽按它缩放，薄砖厚砖同一比例
+	# 内切半径 r = 2A/周长：线宽按它缩放，薄砖厚砖同一比例
 	var peri := 0.0
 	var cross := 0.0
 	for k in n:
@@ -22594,37 +22765,43 @@ func _draw_tile_motif(pts: PackedVector2Array, off: Vector2, ink: Color, dot_col
 		cross += p1.x * p2.y - p1.y * p2.x
 	var r_in: float = absf(cross) / maxf(peri, 1e-6)
 	if r_in <= 0.01:
-		return
-	# ① 连线：中心 → 各边中点
-	if stone_pattern_spoke > 0.001:
-		var sw: float = maxf(r_in * 0.10 * stone_pattern_spoke, 1.0)
+		return PackedVector2Array()
+	var full: bool = levels_override <= 0
+	var levels: int = clampi(stone_pattern_rings if full else mini(levels_override, stone_pattern_rings), 1, 12)
+	var lw: float = maxf(r_in * 0.10 * stone_pattern_width * width_scale, 1.0)
+	var draw_lines: bool = stone_pattern_width > 0.001 and ink.a > 0.001
+	var cur: PackedVector2Array = pts
+	for l in levels:
+		var tw: float = _motif_twist_at(l, levels)
+		var nxt := PackedVector2Array()
 		for k in n:
-			if not mask.is_empty() and (k >= mask.size() or not bool(mask[k])):
-				continue
-			var m: Vector2 = (pts[k] + pts[(k + 1) % n]) * 0.5 + off
-			draw_line(c + off, m, ink, sw, true)
-	# ② 边框刻槽（沿砖形的闭合带）
-	var ro: float = clampf(stone_pattern_ring_out, 0.05, 1.0)
-	var ri: float = clampf(stone_pattern_ring_in, 0.02, maxf(ro - 0.02, 0.02))
-	var po := PackedVector2Array()
-	var pi := PackedVector2Array()
-	for p in pts:
-		po.push_back(c + off + (p - c) * ro)
-		pi.push_back(c + off + (p - c) * ri)
-	for k in n:
-		var k2: int = (k + 1) % n
-		draw_colored_polygon(PackedVector2Array([po[k], po[k2], pi[k2], pi[k]]), ink)
-	# ③ 中心点：同形小砖
-	var cr: float = clampf(stone_pattern_core, 0.04, 0.8)
-	var core := PackedVector2Array()
-	for p in pts:
-		core.push_back(c + off + (p - c) * cr)
-	draw_colored_polygon(core, dot_col)
+			nxt.push_back(cur[k].lerp(cur[(k + 1) % n], tw))
+		if draw_lines:
+			for k in n:
+				draw_line(nxt[k] + off, nxt[(k + 1) % n] + off, ink, lw, true)
+			if l == 0 and not mask.is_empty():
+				for k in n:
+					if k < mask.size() and bool(mask[k]):
+						var mid: Vector2 = (pts[k] + pts[(k + 1) % n]) * 0.5
+						draw_line(nxt[k] + off, mid + off, ink, lw, true)
+		cur = nxt
+	if not full:
+		return cur
+	# 内圈汇到中心点：从最内层顶点向中心收束 + 中心小点
+	if draw_lines:
+		for k in n:
+			draw_line(cur[k] + off, c + off, ink, lw, true)
+	var core_col: Color = dot_col if dot_col.a > 0.001 else ink
+	if core_col.a > 0.001:
+		var cr: float = maxf(r_in * stone_pattern_core, 1.5) if stone_pattern_core > 0.001 else maxf(r_in * 0.06, 1.5)
+		draw_circle(c + off, cr, core_col)
+	return cur
 
 ## 棋子**材质层**（花纹 + 薄雾 + 打吃），与危险覆盖分开：
 ## ★ 抽出来是为了让**悬浮预览**用同一个实现 —— 预览与落下的那块砖必须长得一模一样。
 func _draw_stone_material(pts: PackedVector2Array, col: Color, off: Vector2,
-		tier: float, n: int, lib: int, c: Vector2, i_stone: int = -1, scale: float = 1.0) -> void:
+		tier: float, n: int, lib: int, c: Vector2, i_stone: int = -1, scale: float = 1.0,
+		mask: Array = []) -> void:
 	if pts.size() < 3:
 		return
 	# ① 棋块薄雾：同块每一颗都盖同一层极淡的雾 ⇒ 整块读成一整片材料（不靠连线）
@@ -22632,11 +22809,18 @@ func _draw_stone_material(pts: PackedVector2Array, col: Color, off: Vector2,
 		var mist: Color = _stone_mark_color(col, stone_group_band * lerpf(0.06, 0.14, tier))
 		draw_colored_polygon(pts, mist)
 	# ② 花纹：块越大纹路越深（深度 = 墨色 alpha），内缩比固定
-	if stone_value_pattern > 0.001:
-		var k: float = clampf(stone_value_pattern, 0.0, 1.0)
-		var dep: float = k * lerpf(stone_pattern_depth_low, 1.0, tier)
-		_draw_tile_motif(pts, off, _stone_mark_color(col, dep),
-			_stone_mark_color(col, minf(dep * 1.15, 1.0)))
+	if stone_value_pattern > 0.001 and not _pattern_is_none():
+		if _pattern_is_classic():
+			_draw_classic_motif(pts, off, col, tier)
+		else:
+			var k: float = clampf(stone_value_pattern, 0.0, 1.0)
+			var dep: float = k * lerpf(stone_pattern_depth_low, 1.0, tier)
+			var core_col: Color = _stone_mark_color(col, minf(dep * 1.15, 1.0))
+			var bmask: Array = mask
+			if bmask.is_empty() and i_stone >= 0 and i_stone < board.size() \
+					and board[i_stone] != Stone.EMPTY:
+				bmask = _stone_bridge_mask(i_stone, int(board[i_stone]))
+			_draw_tile_motif(pts, off, _stone_mark_color(col, dep), core_col, bmask)
 	# ③ 危险：整块被对方色覆盖（kifubara 的"红色叠加层"同款），气 2 淡、气 1 深
 	if stone_erosion > 0.001 and lib < 3:
 		# 气 2 几乎不染（只留一档极淡提示），气 1 才明显；平方曲线防止两边棋子常年发灰
@@ -22687,7 +22871,135 @@ func _draw_tile_chips(i: int, col: Color, off: Vector2 = Vector2.ZERO) -> void:
 		draw_colored_polygon(PackedVector2Array([
 			v, v + da, v + (c - v).normalized() * depth, v + db]), hole)
 
-## **眼**：被单色围死的空点。单眼（真眼）= 中心镂空的瓷砖（只留一圈归属色瓷边）；眼位空间 = 只淡铺。
+## 真眼成形动画驱动：每帧推进 `_eye_anim`，播完即移除（之后走静态完整眼）。
+func _tick_eye_grow(delta: float) -> void:
+	if _eye_anim.is_empty() or _anim_freeze:
+		return
+	var dur: float = maxf(tile_eye_grow_time, 0.01)
+	for k in _eye_anim.keys():
+		_eye_anim[k] = float(_eye_anim[k]) + delta
+		if float(_eye_anim[k]) >= dur:
+			_eye_anim.erase(k)
+	queue_redraw()
+
+## 沿闭合多边形从首顶点起按比例 `progress` 描边（眼纹“一圈一圈长出来”）。
+func _draw_polyline_partial(pts: PackedVector2Array, progress: float, col: Color, w: float) -> void:
+	var n: int = pts.size()
+	if n < 2 or progress <= 0.001:
+		return
+	var pr: float = clampf(progress, 0.0, 1.0)
+	if pr >= 0.999:
+		var loop_full: PackedVector2Array = pts.duplicate()
+		loop_full.push_back(pts[0])
+		draw_polyline(loop_full, col, w, true)
+		return
+	var total: float = 0.0
+	for k in n:
+		total += pts[k].distance_to(pts[(k + 1) % n])
+	if total <= 0.001:
+		return
+	var remain: float = total * pr
+	for k in n:
+		var a: Vector2 = pts[k]
+		var b: Vector2 = pts[(k + 1) % n]
+		var seg: float = a.distance_to(b)
+		if seg <= 0.0001:
+			continue
+		if remain >= seg:
+			draw_line(a, b, col, w, true)
+			remain -= seg
+		else:
+			draw_line(a, a.lerp(b, remain / seg), col, w, true)
+			return
+
+## 真眼中心镂空多边形：漩涡 = 纹路第 N 层四边形；基线 = 同形内缩菱形。
+func _eye_hole_poly(pts: PackedVector2Array, off: Vector2) -> PackedVector2Array:
+	if _pattern_is_none():
+		return _inset_pts(pts, clampf(tile_eye_plain_hole, 0.12, 0.80), off)
+	if _pattern_is_classic():
+		return _inset_pts(pts, _classic_core_inset(1.0), off)
+	var hole_steps: int = clampi(tile_eye_hole_layer, 1, clampi(stone_pattern_rings, 1, 12))
+	var hole_pts: PackedVector2Array = _tile_motif_layer(pts, hole_steps)
+	if off != Vector2.ZERO:
+		for k in hole_pts.size():
+			hole_pts[k] += off
+	return hole_pts
+
+## 中空镂空 + 暗内沿（amount 0~1 供成形动画淡入）。
+func _draw_eye_hole_cut(i: int, pts: PackedVector2Array, off: Vector2, own: Color, amount: float) -> void:
+	if amount <= 0.001:
+		return
+	var hole_pts: PackedVector2Array = _eye_hole_poly(pts, off)
+	var hc: Color = _tile_draw_color(i)
+	hc.a = amount
+	_fill_tile_glazed(hole_pts, hc, i)
+	var edge: Color = _vignette_tile_color(i, own).lightened(tile_bevel_lift).darkened(0.45)
+	edge.a = amount
+	var loop: PackedVector2Array = hole_pts.duplicate()
+	loop.push_back(loop[0])
+	draw_polyline(loop, edge, maxf(_min_tile_r * 0.10, 1.2), true)
+
+## 真眼成形：外层各圈依次沿边描出（由外向内），描完后中心镂空淡入。
+func _draw_eye_grow(i: int, pts: PackedVector2Array, off: Vector2, own: Color,
+		own_int: int, t: float) -> void:
+	var levels: int = clampi(stone_pattern_rings, 1, 12)
+	var hole_layer: int = clampi(tile_eye_hole_layer, 1, levels)
+	# 瓷面先淡入
+	var face_a: float = clampf(t * 3.5, 0.0, 1.0)
+	var own_face: Color = own
+	own_face.a = clampf(tile_eye_mark * 1.2, 0.0, 1.0) * face_a
+	_fill_tile_glazed(pts, own_face, i)
+	_draw_tile_chips(i, own_face)
+	# 与 `_draw_tile_motif` 同一口径的线宽
+	var n: int = pts.size()
+	var peri := 0.0
+	var cross := 0.0
+	for k in n:
+		var p1: Vector2 = pts[k]
+		var p2: Vector2 = pts[(k + 1) % n]
+		peri += p1.distance_to(p2)
+		cross += p1.x * p2.y - p1.y * p2.x
+	var r_in: float = absf(cross) / maxf(peri, 1e-6)
+	var lw: float = maxf(r_in * 0.10 * stone_pattern_width, 1.0)
+	var ink: Color = _stone_mark_color(own, clampf(tile_eye_mark * 0.95, 0.0, 1.0))
+	var mask: Array = _stone_bridge_mask(i, own_int)
+	var span: float = 0.72
+	if _pattern_is_none():
+		# 无纹样：只有瓷面淡入，随后中心镂空淡入
+		if t > 0.35:
+			_draw_eye_hole_cut(i, pts, off, own, clampf((t - 0.35) / 0.65, 0.0, 1.0))
+		return
+	if _pattern_is_classic():
+		# 经典纹样：外暗环先淡入 → 内亮心跟上 → 最后中心镂空淡入
+		var rim_a: float = clampf(t / (span * 0.6), 0.0, 1.0)
+		var core_a: float = clampf((t - span * 0.35) / (span * 0.65), 0.0, 1.0)
+		_draw_classic_motif(pts, off, own, 1.0, rim_a, core_a)
+		if t > span:
+			_draw_eye_hole_cut(i, pts, off, own, clampf((t - span) / (1.0 - span), 0.0, 1.0))
+		return
+	var seg_t: float = span / float(hole_layer)
+	var tvs: Array = tiles[i]
+	for k in range(1, hole_layer + 1):
+		var start: float = seg_t * float(k - 1)
+		var rp: float = clampf((t - start) / seg_t, 0.0, 1.0)
+		if rp <= 0.0:
+			continue
+		var lp: PackedVector2Array = _tile_motif_layer(pts, k)
+		if off != Vector2.ZERO:
+			for q in lp.size():
+				lp[q] += off
+		# 外圈接桥：从共享边中点向内连到首层内环顶点（跟着首圈一起长出）
+		if k == 1 and not mask.is_empty():
+			for e in n:
+				if e < mask.size() and bool(mask[e]):
+					var mid: Vector2 = (pts[e] + pts[(e + 1) % n]) * 0.5 + off
+					draw_line(mid, mid.lerp(lp[e], rp), ink, lw, true)
+		_draw_polyline_partial(lp, rp, ink, lw)
+	if t <= span:
+		return
+	_draw_eye_hole_cut(i, pts, off, own, clampf((t - span) / (1.0 - span), 0.0, 1.0))
+
+## **眼**：被单色围死的空点。单眼（真眼）= 归属色瓷面 + 当前风格纹样，中心镂空（涡流=纹路第 N 层四边形，经典=内亮心边界，无纹样=固定内缩）；眼位空间 = 只淡铺。
 func _draw_eye_mark(i: int, off: Vector2 = Vector2.ZERO) -> void:
 	if tile_eye_mark <= 0.001 or not _stone_deco_cache.has(i) or _capture_anims.has(i):
 		return
@@ -22714,22 +23026,24 @@ func _draw_eye_mark(i: int, off: Vector2 = Vector2.ZERO) -> void:
 		return
 	var own: Color = piece_color_black if int(info["eye"]) == Stone.BLACK else piece_color_white
 	var region: int = int(info.get("region", 1))
-	# ② 单眼（1 格）：中心镂空的瓷砖 —— 外圈归属色瓷边，中心露出底砖；内沿压一道暗边读成切口
+	# ② 单眼（1 格）：整格归属色瓷面 + 漩涡纹路，只把中心挖空一个同形大菱形（露出底砖）
 	if region == 1:
-		var hole: float = clampf(tile_eye_hole, 0.12, 0.80)
-		# 整格用棋子同款填充（底色 + 浮雕面 + 釉面/暗角），颜色与相邻棋砖完全一致；
-		# 中心再盖一块底砖同色的小多边形 = 镂空。alpha 直接取 tile_eye_mark 让 0 以外的档位可淡入。
+		if _eye_anim.has(i) and tile_eye_grow_time > 0.001:
+			var gt: float = clampf(float(_eye_anim[i]) / tile_eye_grow_time, 0.0, 1.0)
+			if gt < 1.0:
+				_draw_eye_grow(i, pts, off, own, int(info["eye"]), gt)
+				return
 		var own_face: Color = own
 		own_face.a = clampf(tile_eye_mark * 1.2, 0.0, 1.0)
 		_fill_tile_glazed(pts, own_face, i)
 		_draw_tile_chips(i, own_face)
-		var hole_pts: PackedVector2Array = _inset_pts(pts, hole, off)
-		_fill_tile_glazed(hole_pts, _tile_draw_color(i), i)
-		var edge: Color = _vignette_tile_color(i, own).lightened(tile_bevel_lift).darkened(0.45)
-		edge.a = 1.0
-		var loop: PackedVector2Array = hole_pts.duplicate()
-		loop.push_back(loop[0])
-		draw_polyline(loop, edge, maxf(_min_tile_r * 0.10, 1.2), true)
+		if _pattern_is_classic():
+			_draw_classic_motif(pts, off, own, 1.0, clampf(tile_eye_mark, 0.0, 1.0))
+		elif not _pattern_is_none():
+			var eye_mask: Array = _stone_bridge_mask(i, int(info["eye"]))
+			var ink: Color = _stone_mark_color(own, clampf(tile_eye_mark * 0.95, 0.0, 1.0))
+			_draw_tile_motif(pts, off, ink, Color(0, 0, 0, 0), eye_mask, 1.0)
+		_draw_eye_hole_cut(i, pts, off, own, 1.0)
 		return
 	# ③ 眼位空间（≥2 格）：只淡铺，不点 —— 空间大小由面积自己说
 	var wash: Color = own
@@ -23083,8 +23397,9 @@ func _draw_hover_preview() -> void:
 	#    ⇒ 落在这里会连成多大一块，预览时就长成多大一块（"所见即落子所得"）。
 	var vn: int = _preview_group_size(_hover_tile)
 	var vpts: PackedVector2Array = _tile_points_for_draw(_hover_tile)
+	var pmask: Array = _stone_bridge_mask(_hover_tile, current_player)
 	_draw_stone_material(vpts, c, st["off"], clampf(float(vn) / 6.0, 0.0, 1.0), vn, 99,
-		tile_centers[_hover_tile] + st["off"], -1)
+		tile_centers[_hover_tile] + st["off"], -1, 1.0, pmask)
 	_draw_tile_chips(_hover_tile, c, st["off"])
 
 ## 这一手会不会提子：四邻若有对方块、且那一块**只剩这一口气** ⇒ 会提。

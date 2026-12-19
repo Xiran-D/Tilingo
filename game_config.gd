@@ -215,15 +215,45 @@ var _appearance_save_blocked: int = 0
 var stone_color_black: Color = Color(0.06, 0.06, 0.08)
 var stone_color_white: Color = Color(0.90, 0.90, 0.95)
 
-# ====== 图模式（设置页「显示」组的开关）======
-## 开 = **网格棋盘 + 圆形棋子**（经典围棋的观感）：瓷砖不铺面、所有瓷砖边画成完整网格，
-##     棋子从「整块瓷砖染色」改成「画在格心的圆」；
-## 关 = 现状（实心瓷砖面 + 整块染色棋子）。
-## ★ 「保留棋盘关系」是硬约束：落子单元 / 邻接 / 盘型一律不变，换的只是**画法**。
-## ★ 只是**本地显示偏好**：不进联机快照，对手看到的是他自己的设置。
-## 落盘位置 = appearance.cfg 的 `appearance/graph_mode`；与主题同文件但**不属于任何预设**
-## ——「恢复默认主题」不该把玩家选的显示方式一起抹掉。
-var graph_mode: bool = false
+# ====== 纹样风格（设置页「外观」组的选择）======
+## 0 = 经典（接手前那版：外暗环 + 内亮心三层套叠）；1 = 涡流（嵌套旋转漩涡、逐圈收束）；
+## 2 = 无纹样；3 = 圆（网格棋盘 + 圆形棋子，原图模式）。
+## 本地显示偏好：存 appearance.cfg 的 appearance/pattern_style，不随主题重置。
+const PATTERN_CLASSIC: int = 0
+const PATTERN_VORTEX: int = 1
+const PATTERN_NONE: int = 2
+const PATTERN_ROUND: int = 3
+var pattern_style: int = PATTERN_VORTEX
+
+# ====== 圆棋子立体受光（纹样 = 圆）======
+## 2026-12-19 用户口令「你做的圆形棋子还挺好看，把它做成纹路-圆的棋子吧」：把商店贴图
+## `store/steam_art_v1` 那套「球面受光 + 边缘压暗 + 左上高光」的圆棋子搬进对局。
+## ★ 公式与商店图生成脚本 `store_art.py::stone_sprite` 逐项一致（参数单位都是归一化半径）。
+## ★ 这些都是运行期 `var`（同光标/语音那套）：改完要 `BoardPanel.round_stone_clear_cache()`，
+##   否则棋子仍画旧贴图（贴图按 RGB 缓存，一张只生成一次）。
+## 主光方向（x, y；z = light_z）—— 左上打光（与浮起高光同侧）。
+var round_stone_light: Vector2 = Vector2(-0.45, -0.55)
+var round_stone_light_z: float = 0.70
+## 背光面保留的底色比例：亮子 / 暗子分开（暗子黑得发闷，留得少；亮子留得多才像瓷）。
+var round_stone_ambient_light: float = 0.62
+var round_stone_ambient_dark: float = 0.50
+## 边缘压暗：从 edge_start·r 起到 r 边总共压暗 edge_darken（0 = 不压）。
+var round_stone_edge_start: float = 0.80
+var round_stone_edge_darken: float = 0.38
+## 左上高光：椭圆中心偏移 / 半轴（相对半径），叠加白量（0~1）。
+var round_stone_spec_offset: Vector2 = Vector2(-0.36, -0.40)
+var round_stone_spec_radius: Vector2 = Vector2(0.24, 0.20)
+var round_stone_spec_light: float = 0.216
+var round_stone_spec_dark: float = 0.451
+## 暗子右下的一点柔反光（大圈、很淡）；亮子不加。
+var round_stone_glow_offset: Vector2 = Vector2(0.30, 0.34)
+var round_stone_glow_radius: float = 0.30
+var round_stone_glow_dark: float = 0.047
+## 亮/暗判定阈值（棋子色亮度高于它 → 按亮子取环境光与高光档）。
+var round_stone_luma_split: float = 0.50
+## 球面贴图边长（px）：越大越锐、首次生成越慢；一色一张，之后走缓存。
+var round_stone_tex_size: int = 256
+
 # 显示模式（设置页改；启动时由 apply_window_mode() 应用）
 # 0=窗口  1=全屏（独占）  2=无边框全屏（borderless，切出更流畅，推荐）
 var window_mode: int = 0
@@ -1770,13 +1800,78 @@ func style_theme_native_body(ctrl: Control, host_bg: Color, icon_scale: float = 
 				ctrl.add_theme_stylebox_override(sn, _recolor_stylebox(src, pair[0], pair[1]))
 		elif key.begins_with(NATIVE_IC_PREFIX):
 			var icn: StringName = StringName(key.substr(NATIVE_IC_PREFIX.length()))
-			var tex: ImageTexture = _recolor_icon(def.get_icon(icn, cls), pair[0], pair[1])
-			if tex != null and icon_scale > 1.001:
-				tex = _scale_icon_texture(tex, icon_scale, pair[0], pair[1])
+			var tex: ImageTexture = null
+			if icon_scale > 1.001:
+				# 放大的图标直接矢量重画（源图只有 32×16 / 16×16，位图插值放大 1.6 倍边缘成阶梯）
+				tex = _crisp_native_icon(cls, String(icn), icon_scale, pair[0], pair[1])
+			if tex == null:
+				tex = _recolor_icon(def.get_icon(icn, cls), pair[0], pair[1])
+				if tex != null and icon_scale > 1.001:
+					tex = _scale_icon_texture(tex, icon_scale, pair[0], pair[1])
 			if tex != null:
 				ctrl.add_theme_icon_override(icn, tex)
 	# 与按钮/输入框共用同一个"表面"键：判据只认它（一个键，一处写）
 	ctrl.set_meta(BTN_META_HOST, host_bg)
+
+## 放大档位专用的**矢量重画**图标：开关胶囊（CheckButton checked/unchecked 族）与滑条手柄（grabber 族）。
+## 几何对齐引擎默认 32×16 / 16×16 图标比例，用 SDF 覆盖率做 1px 抗锯齿 ⇒ 放大后轮廓平滑不糊不阶梯。
+## 其余图标返回 null，退回 `_scale_icon_texture()`。
+func _crisp_native_icon(cls: String, icon_name: String, scale_f: float,
+		main: Color, alt: Color) -> ImageTexture:
+	var src_w: int = 0
+	var src_h: int = 0
+	var kind: String = ""
+	if cls == "CheckButton" and (icon_name.begins_with("checked") or icon_name.begins_with("unchecked")):
+		src_w = 32
+		src_h = 16
+		kind = "toggle"
+	elif cls.ends_with("Slider") and icon_name.begins_with("grabber"):
+		src_w = 16
+		src_h = 16
+		kind = "knob"
+	else:
+		return null
+	var w: int = maxi(1, int(round(float(src_w) * scale_f)))
+	var h: int = maxi(1, int(round(float(src_h) * scale_f)))
+	var img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	if kind == "knob":
+		var kr: float = float(h) * 0.4375
+		var kc := Vector2(float(w) * 0.5, float(h) * 0.5)
+		for y in h:
+			for x in w:
+				var d: float = Vector2(float(x) + 0.5, float(y) + 0.5).distance_to(kc) - kr
+				var cov: float = clampf(0.5 - d, 0.0, 1.0)
+				if cov > 0.001:
+					img.set_pixel(x, y, Color(main.r, main.g, main.b, cov))
+		return ImageTexture.create_from_image(img)
+	# 开关：胶囊轨道(main) + 圆钮(alt)；镜像版圆钮换到另一侧
+	var on: bool = icon_name.contains("checked") and not icon_name.contains("unchecked")
+	var mirrored: bool = icon_name.contains("mirrored")
+	var inset_x: float = float(w) / 32.0
+	var inset_y: float = float(h) / 16.0
+	var rad: float = (float(h) - inset_y * 2.0) * 0.5
+	var cx: float = float(w) * 0.5
+	var cy: float = float(h) * 0.5
+	var half_len: float = maxf(0.0, float(w) * 0.5 - inset_x - rad)
+	var knob_r: float = float(h) * 0.375
+	var knob_x: float = float(w) * (0.75 if on else 0.25)
+	if mirrored:
+		knob_x = float(w) - knob_x
+	for y in h:
+		for x in w:
+			var p := Vector2(float(x) + 0.5, float(y) + 0.5)
+			var qx: float = clampf(p.x, cx - half_len, cx + half_len)
+			var a_t: float = clampf(0.5 - (p.distance_to(Vector2(qx, cy)) - rad), 0.0, 1.0)
+			var a_k: float = clampf(0.5 - (p.distance_to(Vector2(knob_x, cy)) - knob_r), 0.0, 1.0)
+			if a_t <= 0.001 and a_k <= 0.001:
+				continue
+			var out_a: float = a_k + a_t * (1.0 - a_k)
+			if out_a <= 0.001:
+				continue
+			# RGB 只贴 main / alt 两档（同 `_scale_icon_texture` 的色档口径：混色会被主题审计读成第三档）
+			var c: Color = alt if a_k >= 0.5 else main
+			img.set_pixel(x, y, Color(c.r, c.g, c.b, out_a))
+	return ImageTexture.create_from_image(img)
 
 ## 把一张**已经上好色**的图标按倍数放大（只用于"图标要更大"的档位）。
 ##
@@ -2366,7 +2461,10 @@ func load_appearance(path: String = APPEARANCE_PATH) -> void:
 	board_color = _read_color(cf, "board_color", board_color)
 	line_color = _read_color(cf, "line_color", line_color)
 	bg_brightness = float(cf.get_value("appearance", "bg_brightness", bg_brightness))
-	graph_mode = bool(cf.get_value("appearance", "graph_mode", graph_mode))
+	var style_val: int = int(cf.get_value("appearance", "pattern_style", pattern_style))
+	if bool(cf.get_value("appearance", "graph_mode", false)):
+		style_val = PATTERN_ROUND      # 旧版「图模式」开关并入纹样，且旧版优先
+	pattern_style = clampi(style_val, PATTERN_CLASSIC, PATTERN_ROUND)
 	appearance_preset = String(cf.get_value("appearance", "preset", appearance_preset))
 	appearance_preset = _migrate_preset_name(appearance_preset)
 	accent_override = _read_color(cf, "accent_color", accent_override)
@@ -2450,7 +2548,8 @@ func save_appearance(path: String = APPEARANCE_PATH) -> void:
 	cf.set_value("appearance", "board_color", board_color)
 	cf.set_value("appearance", "line_color", line_color)
 	cf.set_value("appearance", "bg_brightness", bg_brightness)
-	cf.set_value("appearance", "graph_mode", graph_mode)
+	cf.set_value("appearance", "pattern_style", pattern_style)
+	cf.set_value("appearance", "graph_mode", pattern_style == PATTERN_ROUND)
 	cf.set_value("appearance", "preset", appearance_preset)
 	cf.set_value("appearance", "accent_color", accent_override)
 	cf.set_value("display", "window_mode", window_mode)

@@ -651,10 +651,9 @@ var _shot_scroll_bottom: bool = false
 # 为什么这三个要存成员变量：headless 自检（`--settest`）要在**真实交互路径**上操作它们，
 # 而设置页是运行时构建的 —— 没有稳定引用就只能靠遍历树找控件，那样一旦改排版就会漏判上游逻辑。
 var _cursor_cb: CheckButton = null        # 开关：true = 用自定义三角刮刀，false = 系统箭头
-## 图模式开关（2026-10-19）：「显示」组那颗 CheckButton。
-## 语义 = 棋盘画成**完整网格**、棋子画成**圆形**（密铺的落子单元与邻接不变）。
-## 真源是 `GameConfig.graph_mode`，这里只存控件引用（同步走 `_sync_graph_control()`）。
-var _graph_cb: CheckButton = null
+## 「纹样」选择卡片（外观组：经典 / 涡流 / 圆 / 无纹样）：真源是 `GameConfig.pattern_style`。
+var _pattern_btns: Array[Button] = []
+var _pattern_labels: Array[Label] = []
 var _cursor_sl: HSlider = null            # 滑条：**值是 0..3 的档位下标**（不是像素！见 GameConfig.cursor_size_for_index）
 var _cursor_val: Label = null             # 当前档文案（如「96 px」）
 
@@ -704,6 +703,8 @@ var _shape_gen: Node = null      # 离树生成器实例（懒创建；不进场
 # 一行 7 个：72×48 + 12 间距 + 行首 28 标签 = 604，内容列 616 刚好容纳且不溢出
 const SWATCH_W: float = 72.0
 const SWATCH_H: float = 48.0
+## 纹样选择卡片（外观组）：内含一枚小砖预览 + 名字。
+const PATTERN_CARD_H: float = 86.0
 
 ## 顶部错误提示的字色。★ 抽成常量是**有意**的：`--steamuitest` 要读出「刚才那条提示到底显示了什么」，
 ## 而它靠这个颜色在子节点里认人。两处各写一份 `Color(1.0,0.45,0.45)` 的话，
@@ -4905,28 +4906,6 @@ func _build_display_group() -> VBoxContainer:
 		btns.append(b)
 	box.add_child(r_mode[0])
 	_refresh_display_buttons(btns)
-
-	# —— 图模式（2026-10-19 用户需求：「设置里加一个图模式开关，打开后棋盘以经典棋盘
-	#    （点线）方式展示」）——
-	# 归「显示」组而不是「外观」组：它是「进对局后画面怎么呈现」，与配色预设互不相干
-	# （「恢复默认主题」不会把它一起抹掉）。
-	#
-	# ★ 同理，下面那行「开：网格棋盘 + 圆形棋子（经典观感）；关：显示瓷砖面」改成 tooltip。
-	#   ⚠️ 与 2026-11-10 那条的关系：当时删顶部飘条时，这行**常驻说明**是"图模式状态"的承载处之一；
-	#     现在屏幕上仍有两处说状态 ——**开关态本身**（一眼看出开还是关）+ 进对局看到的样子。
-	#     删掉的是"开是什么意思"这句解释，不是状态显示。
-	var r_graph := _ui_setting_row("图模式",
-		"开：网格棋盘与圆形棋子；关：显示瓷砖面")
-	_graph_cb = CheckButton.new()
-	_style_setting_toggle(_graph_cb)
-	# ★ 与 `_cursor_cb` 同一套写法：`toggled(bool)` + 回调开头的幂等守卫。
-	#   （`_sync_graph_control()` 用**普通赋值**写 `button_pressed` —— 只有它会刷新
-	#     CheckButton 的视觉，见 `_sync_cursor_controls()` 的实测记录 —— 而普通赋值**会**
-	#     回调到这里 ⇒ 没有守卫的话「打开设置页」就等于写了一次盘。）
-	_graph_cb.toggled.connect(_on_graph_mode_toggled)
-	(r_graph[2] as HBoxContainer).add_child(_graph_cb)
-	box.add_child(r_graph[0])
-	_sync_graph_control()
 	return box
 
 ## 应用模式 + 存盘 + 刷新按钮选中态
@@ -4947,36 +4926,28 @@ func _on_display_mode_pressed(m: int, btns: Array[Button]) -> void:
 ## ★★ 选中/未选**两套样式都在这里套**（同一处派生）：建控件时套一次、刷新时只改 `button_pressed`
 ##   的话，切模式之后"被按下的那个按钮"仍挂着**未选**的盒子 —— 按下态只有引擎默认主题给的
 ##   一点点明度差，"当前是哪个模式"就退化成看不出来（本页是"三个里选一个"，看不出等于没选）。
-## 「图模式」开关：翻一下 → 立即落盘（进对局时 `game.gd::_draw()` 读
-## `GameConfig.graph_mode` 决定铺不铺瓷砖面）。
-## ★ 幂等守卫不可删，理由与 `_on_cursor_toggled()` 完全相同：`_sync_graph_control()`
-##   用普通赋值写 `button_pressed`（普通赋值才会刷新视觉），那一下会回调到这里 ⇒
-##   值没变就必须直接返回，否则「打开设置页」就写了一次盘
-##   （`--settest` 的「打开设置页不写盘」守的正是这件事）。
+## 纹样选择（设置页「外观」组）：点卡片换风格并立即落盘。
+func _on_pattern_selected(style: int) -> void:
+	if style != GameConfig.pattern_style:
+		GameConfig.pattern_style = style
+		GameConfig.mark_appearance_dirty()
+		GameConfig.save_appearance()
+	_refresh_pattern_cards()
 
-
-func _on_graph_mode_toggled(on: bool) -> void:
-	if on == GameConfig.graph_mode:
-		return
-	GameConfig.graph_mode = on
-	GameConfig.mark_appearance_dirty()      # 用户操作 ⇒ 置脏（第 0 步）
-	GameConfig.save_appearance()
-	# ★ 自己再同步一次（与 `_on_cursor_toggled()` 一致）：
-	#   真机上点开关时引擎已经把 `button_pressed` 翻好了，但 `--settest` 是用
-	#   `toggled.emit()` 模拟的 —— 那条路上没人翻它 ⇒ 少了这句，判据量到的是"没接上"。
-	_sync_graph_control()
-	# ★ 2026-11-10 用户口令「不出现再屏幕上即可」：原来的 `_tip("图模式：…")` 已删 ——
-	#   CheckButton 的开关态 + 它下面那行常驻说明（「开：网格棋盘 + 圆形棋子…」）
-	#   已经把状态讲清了，顶部再飘一条是纯冗余。
-
-## 开关状态 ← `GameConfig.graph_mode`（唯一真源）。
-## ★ 用普通赋值（不是 `set_pressed_no_signal()`）：后者不刷新 CheckButton 的视觉，
-##   状态对了但画成灰的（`_sync_cursor_controls()` 那条注释里有实测记录）。
-
-
-func _sync_graph_control() -> void:
-	if is_instance_valid(_graph_cb):
-		_graph_cb.button_pressed = GameConfig.graph_mode
+## 卡片选中态与重绘 ← `GameConfig.pattern_style`（唯一真源）。
+func _refresh_pattern_cards() -> void:
+	var pal: Dictionary = GameConfig.button_palette(_page_surface())
+	for i in _pattern_btns.size():
+		var b: Button = _pattern_btns[i]
+		if not is_instance_valid(b):
+			continue
+		var sel: bool = int(b.get_meta("pattern_style", -1)) == GameConfig.pattern_style
+		b.set_pressed_no_signal(sel)
+		b.queue_redraw()
+		if i < _pattern_labels.size():
+			var lb: Label = _pattern_labels[i]
+			if is_instance_valid(lb):
+				lb.add_theme_color_override("font_color", pal["ink_sel"] if sel else pal["ink"])
 
 
 func _refresh_display_buttons(btns: Array[Button]) -> void:
@@ -5006,7 +4977,7 @@ func _apply_appearance() -> void:
 	#   它的唯一读者是已删除的黑砖族 ⇒ 赋值一并删除（只写不读的成员）。
 	if is_instance_valid(_title):
 		_title.add_theme_color_override("font_color", _accent)
-	_sync_graph_control()      # 图模式开关也与外观同源（`GameConfig.graph_mode`）
+	_refresh_pattern_cards()
 	# ★★ 2026-10-19 修用户报「设置页选主题后整体主题立即应用，但设置页内的按钮没变」：
 	#   必须先重套按钮的 **StyleBox**，再刷字色 —— 二者管的是两层，缺一层就是
 	#   "字换色了、框还是上一个主题的"。位置放在 `_refresh_settings_ink()` **之前**：
@@ -5774,7 +5745,7 @@ func _settings_layout_test() -> void:
 	#   为什么这条值得有：删一行 `_ui_label()` 是**零输出**的改动 —— 提交时看不出少了什么，
 	#   而"说明真的丢了"要等玩家来问才会发现。
 	#   ★ 不断言具体文案：文案会改，判据绑死文案就成了"每次改文案都要改判据"的负担。
-	var tip_want: Array[String] = ["屏幕模式", "图模式", "说话音量"]
+	var tip_want: Array[String] = ["屏幕模式", "说话音量"]
 	var tip_ok: int = 0
 	for c3 in all_ctrls:
 		if c3 is Label:
@@ -6008,33 +5979,31 @@ func _settings_layout_test() -> void:
 		GameConfig.cursor_size = saved_cur_size
 		GameConfig.save_appearance()
 		_sync_cursor_controls()
-	# —— 图模式开关（2026-10-19）——
-	# ★ 与「自定义指针」同一套：开关 → GameConfig → 落盘（**自检盘**）→ 还原。
-	#   为什么这条必须有：它整条链断了（没接线 / 没写盘 / 写到用户配置上）在设置页上
-	#   只表现为"点了没反应"，而效果要到**进对局**才看得见 ⇒ 是所有旋钮里最难靠人眼发现的。
-	#   ⚠️ 落盘那条**必须在还原之前**读：`save_appearance()` 在收尾会把值盖回去
-	#   （与 cursor 段同一条坑，见那里的注释）。
-	var saved_graph: bool = GameConfig.graph_mode
-	var graph_ready: bool = is_instance_valid(_graph_cb)
-	var ok_graph: bool = graph_ready and _graph_cb.button_pressed == saved_graph
-	var graph_txt: String = "控件在=%s 初值=%s" % [str(graph_ready), str(saved_graph)]
-	if graph_ready:
-		var want_graph: bool = not saved_graph
-		_graph_cb.toggled.emit(want_graph)
-		var gcf := ConfigFile.new()
-		var g_disk_ok: bool = gcf.load(GameConfig.APPEARANCE_SELFTEST_PATH) == OK
-		var g_disk: bool = bool(gcf.get_value("appearance", "graph_mode", not want_graph))
-		ok_graph = ok_graph and GameConfig.graph_mode == want_graph \
-				and _graph_cb.button_pressed == want_graph \
-				and g_disk_ok and g_disk == want_graph
-		graph_txt += " 拨到=%s 内存=%s 自检盘=%s" % [
-			str(want_graph), str(GameConfig.graph_mode), str(g_disk)]
-		GameConfig.graph_mode = saved_graph
+	# —— 纹样卡片（含「圆」）——
+	var saved_pattern: int = GameConfig.pattern_style
+	var want_style: int = GameConfig.PATTERN_ROUND \
+			if saved_pattern != GameConfig.PATTERN_ROUND else GameConfig.PATTERN_VORTEX
+	var pick_idx: int = -1
+	for i in _pattern_btns.size():
+		if int(_pattern_btns[i].get_meta("pattern_style", -1)) == want_style:
+			pick_idx = i
+	var ok_pattern: bool = _pattern_btns.size() == 4 and pick_idx >= 0
+	var pattern_txt: String = "卡片数=%d 初值=%d" % [_pattern_btns.size(), saved_pattern]
+	if ok_pattern:
+		_pattern_btns[pick_idx].pressed.emit()
+		var pcf := ConfigFile.new()
+		var p_disk_ok: bool = pcf.load(GameConfig.APPEARANCE_SELFTEST_PATH) == OK
+		var p_disk: int = int(pcf.get_value("appearance", "pattern_style", -1))
+		ok_pattern = GameConfig.pattern_style == want_style and p_disk_ok and p_disk == want_style \
+				and _pattern_btns[pick_idx].button_pressed
+		pattern_txt += " 拨到=%d 内存=%d 自检盘=%d 按钮态=%s" % [
+			want_style, GameConfig.pattern_style, p_disk, str(_pattern_btns[pick_idx].button_pressed)]
+		GameConfig.pattern_style = saved_pattern
 		GameConfig.save_appearance()
-		_sync_graph_control()
-	if not ok_graph:
+		_refresh_pattern_cards()
+	if not ok_pattern:
 		ok = false
-	print("[settest]   图模式开关 %s（%s）" % ["✓" if ok_graph else "✗", graph_txt])
+	print("[settest]   纹样卡片 %s（%s）" % ["✓" if ok_pattern else "✗", pattern_txt])
 	# 屏幕模式：三个按钮必须存在、与当前模式对齐，且点击能改 GameConfig 并回存盘
 	var mb := _find_display_buttons()
 	var saved_mode: int = GameConfig.window_mode
@@ -6337,6 +6306,9 @@ func _build_appearance_group(root: VBoxContainer) -> Control:
 	(r_reset[2] as HBoxContainer).add_child(reset)
 	root.add_child(r_reset[0])
 
+	# 纹样风格：经典 / 涡流（带预览）
+	_build_pattern_rows(root)
+
 	# —— 鼠标指针（2026-09-30 用户要求：设置里加「光标开关」+「光标大小调节」）——
 	# 放在外观组末尾：它和配色同属"屏幕上看得见的观感项"，但它自成一个语义块，
 	# 所以直接排在「恢复默认主题」**之后** —— 挨着放会让人以为按钮也把指针一并恢复掉。
@@ -6426,6 +6398,134 @@ func _refresh_preset_swatches() -> void:
 	for b in _preset_btns:
 		if is_instance_valid(b):
 			b.queue_redraw()
+
+## 「纹样」一行：经典 / 涡流 两张带预览的卡片。
+func _build_pattern_rows(root: VBoxContainer) -> void:
+	_pattern_btns.clear()
+	_pattern_labels.clear()
+	var r_pat := _ui_setting_row("纹样")
+	var mid: HBoxContainer = r_pat[2]
+	mid.add_theme_constant_override("separation", 10)
+	for style in [GameConfig.PATTERN_CLASSIC, GameConfig.PATTERN_VORTEX,
+			GameConfig.PATTERN_ROUND, GameConfig.PATTERN_NONE]:
+		var card := Button.new()
+		card.flat = true
+		card.focus_mode = Control.FOCUS_NONE
+		card.toggle_mode = true
+		card.text = ""
+		card.custom_minimum_size = Vector2(0.0, PATTERN_CARD_H)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		card.set_meta("pattern_style", style)
+		var nm: String = _pattern_style_name(style)
+		card.tooltip_text = nm
+		card.pressed.connect(_on_pattern_selected.bind(style))
+		card.draw.connect(func() -> void: _draw_pattern_card(card, style))
+		card.mouse_entered.connect(card.queue_redraw)
+		card.mouse_exited.connect(card.queue_redraw)
+		# 名字用 Label（自绘 draw_string 在窗口缩放时不做字体过采样，笔画会发糊发阶梯）
+		var lb := Label.new()
+		lb.text = nm
+		lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lb.anchor_left = 0.0
+		lb.anchor_top = 0.0
+		lb.anchor_right = 1.0
+		lb.anchor_bottom = 1.0
+		lb.offset_left = 4.0
+		lb.offset_top = 52.0
+		lb.offset_right = -4.0
+		lb.offset_bottom = -3.0
+		lb.add_theme_font_override("font", UITheme.body_font())
+		lb.add_theme_font_size_override("font_size", 18)
+		card.add_child(lb)
+		mid.add_child(card)
+		_pattern_btns.append(card)
+		_pattern_labels.append(lb)
+	root.add_child(r_pat[0])
+	_refresh_pattern_cards()
+
+func _pattern_style_name(style: int) -> String:
+	if style == GameConfig.PATTERN_CLASSIC:
+		return "经典"
+	if style == GameConfig.PATTERN_ROUND:
+		return "圆"
+	if style == GameConfig.PATTERN_NONE:
+		return "无纹样"
+	return "涡流"
+
+## 纹样卡片：圆角底 + 直接摆黑白两枚小棋子（不再垫预览底板），名字由子 Label 画。
+func _draw_pattern_card(card: Button, style: int) -> void:
+	var pal: Dictionary = GameConfig.button_palette(_page_surface())
+	var sel: bool = GameConfig.pattern_style == style
+	var fill: Color = pal["fill_sel"] if sel else (pal["fill_hover"] if card.is_hovered() else pal["fill"])
+	var border: Color = pal["border_sel"] if sel else pal["border"]
+	var r := Rect2(Vector2.ZERO, card.size)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = fill
+	sb.border_color = border
+	sb.set_border_width_all(2 if sel else 1)
+	sb.set_corner_radius_all(10)
+	card.draw_style_box(sb, r)
+	var cy: float = 30.0
+	var hh: float = 19.0
+	var hw: float = hh * 0.68
+	var cx: float = r.size.x * 0.5
+	_preview_pattern_tile(card, Vector2(cx - 18.0, cy), hw, hh, GameConfig.stone_color_black, style)
+	_preview_pattern_tile(card, Vector2(cx + 18.0, cy), hw, hh, GameConfig.stone_color_white, style)
+
+## 预览小砖：底色 + 经典暗环亮心 / 涡流嵌套旋转线 / 圆棋子 / 无纹样纯色（与对局同一套参数，等比缩小）。
+func _preview_pattern_tile(ci: CanvasItem, center: Vector2, hw: float, hh: float, col: Color, style: int) -> void:
+	if style == GameConfig.PATTERN_ROUND:
+		BoardPanel.round_stone(ci, center, col, hh * 0.78)
+		return
+	var pts := PackedVector2Array([
+		center + Vector2(0.0, -hh), center + Vector2(hw, 0.0),
+		center + Vector2(0.0, hh), center + Vector2(-hw, 0.0)])
+	_preview_fill(ci, pts, col)
+	if style == GameConfig.PATTERN_CLASSIC:
+		var k: float = 0.85
+		var rim: Color = col.darkened(0.20 * k)
+		rim.a = 0.92
+		var core: Color = col.lightened(0.15 * k)
+		core.a = 1.0
+		_preview_fill(ci, _preview_inset(pts, center, 0.84), rim)
+		_preview_fill(ci, _preview_inset(pts, center, 0.60), core)
+		return
+	if style == GameConfig.PATTERN_NONE:
+		return
+	var levels: int = 6
+	var ink: Color = col.darkened(0.36) if col.get_luminance() > 0.45 else col.lightened(0.36)
+	ink.a = 0.95
+	var cur: PackedVector2Array = pts
+	for l in levels:
+		var u: float = float(l) / float(maxi(levels - 1, 1))
+		var tw: float = lerpf(0.14, 0.46, u * u)
+		var nxt := PackedVector2Array()
+		for j in 4:
+			nxt.push_back(cur[j].lerp(cur[(j + 1) % 4], tw))
+		for j in 4:
+			ci.draw_line(nxt[j], nxt[(j + 1) % 4], ink, 1.5, true)
+		cur = nxt
+	for j in 4:
+		ci.draw_line(cur[j], center, ink, 1.5, true)
+	ci.draw_circle(center, maxf(hh * 0.07, 1.4), ink, true, -1.0, true)
+
+## 填充多边形 + 同色抗锯齿描边：draw_colored_polygon 边缘在非整数缩放下会出阶梯。
+func _preview_fill(ci: CanvasItem, pts: PackedVector2Array, col: Color) -> void:
+	ci.draw_colored_polygon(pts, col)
+	if pts.size() < 2:
+		return
+	var loop: PackedVector2Array = pts.duplicate()
+	loop.push_back(pts[0])
+	ci.draw_polyline(loop, col, 1.0, true)
+
+func _preview_inset(pts: PackedVector2Array, center: Vector2, ratio: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in pts:
+		out.push_back(center + (p - center) * ratio)
+	return out
 
 ## 预设按钮 = 纯色块（不带文字）。
 ## 方块内：左半＝背景色、右半＝棋盘色（二者直接相邻，明度差一眼可见），
@@ -9050,6 +9150,7 @@ func _refresh_settings_ink() -> void:
 	var ink := GameConfig.ink_color()
 	var accent := GameConfig.accent_color()
 	_apply_ink_recursive(_settings_root, ink, accent, SET_NATIVE_ICON_SCALE)
+	_refresh_pattern_cards()      # 递归墨水会把选中卡片名字刷成普通墨色，这里按选中态补回
 
 ## 棋谱面板同理。★ 为什么单独一条而不是把两棵树塞进一个循环：
 ##   两个面板**永远只有一个存在**（切页时另一个已销毁），写成一个循环反而要多处理

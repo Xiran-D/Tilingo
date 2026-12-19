@@ -3,7 +3,9 @@
 #include <godot_cpp/godot.hpp>
 #include <gdextension_interface.h>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 
 #include <onnxruntime_cxx_api.h>
@@ -50,9 +52,15 @@ class TGNBackend : public RefCounted {
 	struct Impl {
 		std::unique_ptr<Ort::Env> env;
 		std::unique_ptr<Ort::Session> session;
-		std::array<const char *, 2> in_names{ "x", "g" };
+		std::array<const char *, 5> in_names{ "x", "g", "adj", "nb", "dist" };
 		std::array<const char *, 3> out_names{ "logits", "value", "own" };
 		std::mutex mu;
+		// 当前盘面的静态拓扑（int64，按 ONNX 输入口径缓存；换盘时更新）
+		std::vector<int64_t> t_adj;
+		std::vector<int64_t> t_nb;
+		std::vector<int64_t> t_dist;
+		int64_t deg_max = 0;
+		bool topo_ready = false;
 	};
 
 	Impl *impl = nullptr;
@@ -66,6 +74,8 @@ class TGNBackend : public RefCounted {
 protected:
 	static void _bind_methods() {
 		ClassDB::bind_method(D_METHOD("load_model", "path", "threads"), &TGNBackend::load_model, DEFVAL(4));
+		ClassDB::bind_method(D_METHOD("set_topology", "adj", "nb", "dist", "n", "deg_max"),
+				&TGNBackend::set_topology);
 		ClassDB::bind_method(D_METHOD("forward", "x", "g"), &TGNBackend::forward);
 		ClassDB::bind_method(D_METHOD("is_loaded"), &TGNBackend::is_loaded);
 		ClassDB::bind_method(D_METHOD("get_last_error"), &TGNBackend::get_last_error);
@@ -131,6 +141,51 @@ public:
 		}
 	}
 
+	bool set_topology(const PackedInt32Array &p_adj, const PackedByteArray &p_nb,
+			const PackedInt32Array &p_dist, int p_n, int p_deg_max) {
+		if (!loaded || impl == nullptr) {
+			last_error = "model not loaded";
+			return false;
+		}
+		if (p_n <= 0 || p_deg_max <= 0) {
+			last_error = "bad topology shape";
+			return false;
+		}
+		const int64_t want_adj = int64_t(p_n) * p_deg_max;
+		const int64_t want_dist = int64_t(p_n) * p_n;
+		if (int64_t(p_adj.size()) != want_adj || int64_t(p_nb.size()) != want_adj ||
+				int64_t(p_dist.size()) != want_dist) {
+			last_error = String("bad topology size: adj=") + String::num_int64(p_adj.size()) +
+					" nb=" + String::num_int64(p_nb.size()) +
+					" dist=" + String::num_int64(p_dist.size()) +
+					" want=" + String::num_int64(want_adj) + "/" + String::num_int64(want_dist);
+			return false;
+		}
+		try {
+			std::lock_guard<std::mutex> lock(impl->mu);
+			const int32_t *ap = p_adj.ptr();
+			const uint8_t *bp = p_nb.ptr();
+			const int32_t *dp = p_dist.ptr();
+			impl->t_adj.resize(static_cast<size_t>(want_adj));
+			impl->t_nb.resize(static_cast<size_t>(want_adj));
+			impl->t_dist.resize(static_cast<size_t>(want_dist));
+			for (int64_t i = 0; i < want_adj; ++i) {
+				impl->t_adj[static_cast<size_t>(i)] = int64_t(ap[i]);
+				impl->t_nb[static_cast<size_t>(i)] = bp[i] ? 1 : 0;
+			}
+			for (int64_t i = 0; i < want_dist; ++i) {
+				impl->t_dist[static_cast<size_t>(i)] = int64_t(dp[i]);
+			}
+			impl->deg_max = p_deg_max;
+			impl->topo_ready = true;
+			n = p_n;
+			return true;
+		} catch (const std::exception &e) {
+			last_error = String("C++: ") + e.what();
+			return false;
+		}
+	}
+
 	Dictionary forward(const PackedFloat32Array &x, const PackedFloat32Array &g) {
 		Dictionary ret;
 		if (!loaded || impl == nullptr) {
@@ -146,15 +201,28 @@ public:
 		}
 		try {
 			std::lock_guard<std::mutex> lock(impl->mu);
+			if (!impl->topo_ready) {
+				ret["error"] = String("topology not set");
+				return ret;
+			}
 			auto t0 = std::chrono::steady_clock::now();
 			Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 			std::array<int64_t, 3> x_shape{ 1, n, f_in };
 			std::array<int64_t, 2> g_shape{ 1, g_in };
-			std::array<Ort::Value, 2> inputs{
+			const int64_t deg = impl->deg_max;
+			std::array<int64_t, 2> adj_shape{ n, deg };
+			std::array<int64_t, 2> dist_shape{ n, n };
+			std::array<Ort::Value, 5> inputs{
 				Ort::Value::CreateTensor<float>(mem, const_cast<float *>(x.ptr()), x.size(),
 						x_shape.data(), x_shape.size()),
 				Ort::Value::CreateTensor<float>(mem, const_cast<float *>(g.ptr()), g.size(),
-						g_shape.data(), g_shape.size())
+						g_shape.data(), g_shape.size()),
+				Ort::Value::CreateTensor<int64_t>(mem, impl->t_adj.data(), impl->t_adj.size(),
+						adj_shape.data(), adj_shape.size()),
+				Ort::Value::CreateTensor<int64_t>(mem, impl->t_nb.data(), impl->t_nb.size(),
+						adj_shape.data(), adj_shape.size()),
+				Ort::Value::CreateTensor<int64_t>(mem, impl->t_dist.data(), impl->t_dist.size(),
+						dist_shape.data(), dist_shape.size())
 			};
 			auto outputs = impl->session->Run(Ort::RunOptions{ nullptr },
 					impl->in_names.data(), inputs.data(), inputs.size(),
