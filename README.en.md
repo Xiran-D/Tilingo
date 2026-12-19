@@ -1,8 +1,10 @@
-# Tilingo
+# Tilingo-TGN — Tiangong (TGN)
 
 [中文](README.md) | English
 
 **Tilingo** = *tiling* + *go*: Go played on **aperiodic tilings**. No corners. No edges. Every cell has a different number of neighbours.
+
+The repo name **Tilingo-TGN** = the game *Tilingo* + the model *TGN*.
 
 The star of this repository is **Tiangong (TGN, Tile Graph Net)** — a small Go neural network
 (~0.47 M parameters) for arbitrary planar tilings, trained from scratch by AlphaZero-style
@@ -251,8 +253,8 @@ What's left: **board + rules + AI**. The full version (12 themes, records/replay
 Needs **Godot 4.8** (GL Compatibility, no C#, no compile step).
 
 ```bash
-git clone https://github.com/Xiran-D/Tilingo.git
-cd Tilingo
+git clone https://github.com/Xiran-D/Tilingo-TGN.git
+cd Tilingo-TGN
 godot --path .
 ```
 

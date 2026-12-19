@@ -114,7 +114,7 @@ x (n×28), g (7)  ──►  Linear 96  +  g 广播相加
 如果这个模型对你的研究有用，请引用本仓库：
 
 ```
-Tilingo / TGN (Tile Graph Net) — https://github.com/Xiran-D/Tilingo
+Tilingo-TGN / TGN (Tile Graph Net) — https://github.com/Xiran-D/Tilingo-TGN
 ```
 
 问题与改进方向见 README「🎯 来做这个 AI 吧」以及「训练死路」清单（那些结论请别再花算力重做）。

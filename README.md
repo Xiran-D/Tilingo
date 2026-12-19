@@ -1,8 +1,10 @@
-# Tilingo · 瓷砖围棋
+# Tilingo-TGN · 天工（TGN）· 瓷砖围棋
 
 中文 | [English](README.en.md)
 
 **Tilingo** = *tiling* + *go*：在**非周期密铺**棋盘上下的围棋。没有角，没有边，每一格的邻居数都不一样。
+
+仓库名 **Tilingo-TGN** = 游戏 Tilingo + 模型 TGN（天工）。
 
 这个仓库的主角是 **天工（TGN，Tile Graph Net）** —— 一个为任意平面镶嵌图设计的围棋神经网络（约 0.47 M 参数），
 AlphaZero 式纯自对弈从零训出，一次前向 2~4 ms 下一手。模型权重、推理示例、C++ 原生加速、训练管线都在本仓库；
@@ -245,8 +247,8 @@ godot --headless --path . -- --aispec=r16:pw100:a=count_prisoners=false:b=count_
 需要 **Godot 4.8**（GL Compatibility，无 C#、无编译步骤）。
 
 ```bash
-git clone https://github.com/Xiran-D/Tilingo.git
-cd Tilingo
+git clone https://github.com/Xiran-D/Tilingo-TGN.git
+cd Tilingo-TGN
 godot --path .
 ```
 
